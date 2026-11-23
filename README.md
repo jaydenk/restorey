@@ -143,25 +143,12 @@ Release build doesn't compile it at all, and `scripts/ci.sh` fails if one contai
 
 ## Building from source
 
-Prerequisites: macOS 27, Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
-xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256) and
-[Go](https://go.dev/dl) 1.25.8 or later, to build restic (`brew install go`; CI installs 1.27.4 from go.dev, checked
-against its published SHA-256).
+Prerequisites: macOS 27, Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
+xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256).
 
-1. Put the pinned binaries into the gitignored `vendor/` folder. rest-server 0.14.0 (only the tests use it) is the
-   upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.19.1
-   release's source archive, checked against the same `SHA256SUMS`, with Restorey's one patch applied
-   (`patches/restic-0.19.1-restorey.1.patch`): a backup leaves out the extended attributes named in the environment
-   variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
-   restoring: its issue #21775, a duplicate of #3643, "Store large extended attributes as data blobs"). It is
-   built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
-   itself as `restic 0.19.1-restorey.1`, which is also the `program_version` of every snapshot it makes. Go fetches
-   restic's modules itself and checks them against the `go.sum` inside the verified archive. A cached binary is
-   reused only while it still matches the checksum recorded when it was made (`vendor/<name>.sha256`) and, for
-   restic, the patch it was built from (`vendor/restic.patch.sha256`); otherwise it is fetched or built again.
-   `scripts/verify-bundle.sh` refuses an app whose restic isn't that build, and
-   `ResticInvocationAcceptanceTests.aBackupLeavesOutTheNamedExtendedAttributes` fails if an upstream restic is
-   swapped in. See "What a backup leaves out" for why:
+1. Fetch the pinned upstream binaries (restic 0.19.1 and rest-server 0.14.0, checked against each release's
+   `SHA256SUMS`) into the gitignored `vendor/` folder. A cached binary is reused only while it still matches
+   the checksum recorded when it was extracted (`vendor/<name>.sha256`); otherwise it is downloaded again:
 
    ```sh
    scripts/fetch-binaries.sh
@@ -1084,6 +1071,14 @@ outcome, the icon, an alert or a ping, and it is there to tell which exclusion w
 printing a line per item adds CPU time to every backup (measured on a 100k-file test, `BiggestAdditionsMeasurement`,
 run only with `RESTOREY_MEASURE_16D=1`).
 
+On a home folder the folder listings are often about 1 GB a backup, and that is one attribute. macOS keeps
+`com.apple.data-container-personality` on every folder in `~/Library/Containers` (the app's icon and its name in every
+language, up to several megabytes each), restic stores a folder's attributes inside the listing of the folder above
+it, and upstream restic can't leave an attribute out of a backup. So the one listing of `~/Library/Containers` is
+uploaded and kept again whenever any app's container changes. Restorey ships the upstream restic, so this is a known
+cost for now (design spec §12, item 9); leaving `~/Library/Containers` out of a plan avoids it, and with it the data
+of sandboxed apps.
+
 Every restic run has its own log in `~/Library/Logs/Restorey/runs/<plan ID>/` (`Restorey-Dev` for Debug builds),
 with secrets redacted. A log starts with the restic command (values hidden) and ends with the outcome; a
 `forget` log holds one line per snapshot group, `Group host <host>, paths <paths>, tags <tags>: kept N,
@@ -1120,15 +1115,6 @@ reasons are in the design spec, §5.7):
   `Plan.fileTypePatterns`): the same files, with fewer patterns, because restic tries every such pattern against
   every part of every path it walks. In a benchmark of an unchanged backup (175,000 items) the default 24 file
   types were about a third of the walk; they fold to 18.
-- **One extended attribute**, `com.apple.data-container-personality` (`DefaultExclusions.extendedAttributes`).
-  macOS keeps it on every folder in `~/Library/Containers`: a property list with the app's icon and its name in
-  every language, up to several megabytes each (866 MB over 630 folders on the Mac it was measured on). restic
-  stores a file's attributes inside the listing of the folder that holds it, so the single listing of
-  `~/Library/Containers` was about 1 GB, and every backup in which any app's container had changed uploaded all of
-  it again and kept it: about 1 GB more upload, repository and local restic cache per backup. It describes the app,
-  not your data in the container, and macOS writes it again. Every other attribute is backed up. A restore leaves
-  those folders without it. This needs Restorey's build of restic ("Building from source"); snapshots made before
-  it still hold the attribute until retention removes them.
 - **Other filesystems mounted under a source** (`--one-file-system`, on by default), such as `~/OrbStack` or a
   connected iPhone's DeviceFS. A drive listed as a source is still backed up. Their mount-point folders are left out
   too: restic would keep each as an empty folder, but reading it goes to the mounted file system, and DeviceFS fails

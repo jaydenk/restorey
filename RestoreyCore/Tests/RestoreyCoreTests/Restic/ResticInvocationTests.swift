@@ -594,22 +594,6 @@ struct ResticInvocationTests {
         ])
     }
 
-    /// A backup tells Restorey's build of restic which extended attributes to leave out (`DefaultExclusions`); no other
-    /// command reads attributes, and a raw plan's own environment can't replace the list.
-    @Test func aBackupNamesTheAttributesToLeaveOut() {
-        #expect(inv(.backup).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
-        for op in [ResticOperation.check, .prune, .forget(dryRun: false), .stats, .unlock, .snapshots(allHosts: true)] {
-            #expect(inv(op).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == nil, "\(op)")
-        }
-        var raw = plan()
-        raw.repository = .raw(repository: "sftp:nas:/restic", environmentNames: ["RESTIC_BACKUP_EXCLUDE_XATTR"])
-        var context = Self.context
-        context.rawEnvironment = ["RESTIC_BACKUP_EXCLUDE_XATTR": "com.apple.quarantine"]
-        #expect(inv(.backup, raw, context).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
-        // Not a secret: "Copy as restic command" shows it.
-        #expect(displayCommand(inv(.backup)).contains("RESTIC_BACKUP_EXCLUDE_XATTR=com.apple.data-container-personality"))
-    }
-
     /// With what the last complete backup held, restic's scanner (a second walk, only for the totals) is left out.
     @Test func theScannerIsLeftOutOnlyWithAnEstimate() {
         var context = Self.context

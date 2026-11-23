@@ -291,16 +291,8 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         args = ["stats"] + common(context) + ["--mode", "raw-data", "--retry-lock", context.maintenanceRetryLock]
     }
 
-    var environment = environment(plan: plan, context: context)
-    // Only a backup reads attributes; Restorey's build of restic leaves these out (`DefaultExclusions`).
-    if case .backup = op, !DefaultExclusions.extendedAttributes.isEmpty {
-        environment[excludedAttributesVariable] = DefaultExclusions.extendedAttributes.joined(separator: ",")
-    }
-    return ResticInvocation(arguments: args, environment: environment)
+    return ResticInvocation(arguments: args, environment: environment(plan: plan, context: context))
 }
-
-/// The variable Restorey's build of restic reads the attribute names from: exact names, separated by commas.
-let excludedAttributesVariable = "RESTIC_BACKUP_EXCLUDE_XATTR"
 
 /// Which part of a repository's pack files the weekly `check` reads back (`ResticContext.checkReadDataSubset`).
 ///
@@ -356,7 +348,7 @@ private func environment(plan: Plan, context: ResticContext) -> [String: String]
 
 /// Environment variables whose values are shown by `displayCommand`.
 private let visibleEnvironment: Set<String> = [
-    "RESTIC_PROGRESS_FPS", "AWS_SHARED_CREDENTIALS_FILE", excludedAttributesVariable,
+    "RESTIC_PROGRESS_FPS", "AWS_SHARED_CREDENTIALS_FILE",
 ]
 
 /// A shell-pasteable rendering of an invocation for "Copy as restic command". Every environment
