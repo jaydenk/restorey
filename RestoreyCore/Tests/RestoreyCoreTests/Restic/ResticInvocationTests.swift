@@ -44,7 +44,7 @@ struct ResticInvocationTests {
             "backup", "--json", "--cache-dir", Self.cache, "--verbose", "--host=pepper", "--tag=\(tag)",
             "--skip-if-unchanged", "--exclude-cloud-files", "--exclude-caches", "--pack-size", "64",
             "--one-file-system", "--exclude=/Users/x/Library/Caches", "--exclude=**/node_modules",
-        ] + DefaultExclusions.fileTypes.map { "--iexclude=*.\($0)" } + [
+        ] + Plan.fileTypePatterns(DefaultExclusions.fileTypes).map { "--iexclude=\($0)" } + [
             "--", "/Users/x/Documents", "/Users/x/-drafts", "/Users/x/Café Notes",
         ])
     }
@@ -563,10 +563,64 @@ struct ResticInvocationTests {
         let types = args.filter { $0.hasPrefix("--iexclude=") }
         #expect(types == ["--iexclude=*.dmg", "--iexclude=*.vmdk"])
         #expect(args.firstIndex(of: "--iexclude=*.vmdk")! < args.firstIndex(of: "--")!)
-        // A new plan carries the default list.
-        #expect(inv(.backup).arguments.filter { $0.hasPrefix("--iexclude=") }.count == DefaultExclusions.fileTypes.count)
+        // A new plan carries the default list, folded into fewer patterns (`Plan.fileTypePatterns`).
+        #expect(inv(.backup).arguments.filter { $0.hasPrefix("--iexclude=") }
+            == Plan.fileTypePatterns(DefaultExclusions.fileTypes).map { "--iexclude=\($0)" })
         p.fileTypeExclusions = []
         #expect(!inv(.backup, p).arguments.contains { $0.hasPrefix("--iexclude") })
+    }
+
+    /// Extensions that differ only in their last character share one pattern with a character class: the same names
+    /// match (pinned against restic by `ResticInvocationAcceptanceTests`), with fewer patterns for restic to try
+    /// against every component of every path.
+    @Test func fileTypesThatDifferInTheirLastCharacterShareAPattern() {
+        #expect(Plan.fileTypePatterns(["pvm", "pvs", "pvi", "pva"]) == ["*.pv[aims]"])
+        #expect(Plan.fileTypePatterns(["dmg", "hdd", "iso", "hds"]) == ["*.dmg", "*.hd[ds]", "*.iso"])
+        // A different length is a different stem: `vhd` and `vhdx` stay apart, as do `vmx` and `vmxf`.
+        #expect(Plan.fileTypePatterns(["vhd", "vhdx", "vmx", "vmxf", "vmc"]) == ["*.vhd", "*.vhdx", "*.vm[cx]", "*.vmxf"])
+        // Normalised first, duplicates once, invalid entries left out.
+        #expect(Plan.fileTypePatterns([" DMG", "dmg", "*.iso", "", "Dmh"]) == ["*.dm[gh]"])
+        #expect(Plan.fileTypePatterns([]) == [])
+        // One character, and endings a class would give another meaning, keep their own pattern.
+        #expect(Plan.fileTypePatterns(["a", "b", "x-", "x^", "tar.gz", "tar.gx"]) == ["*.[ab]", "*.x-", "*.x^", "*.tar.g[xz]"])
+        // A digit is as good as a letter.
+        #expect(Plan.fileTypePatterns(["qcow2", "qcow3"]) == ["*.qcow[23]"])
+    }
+
+    @Test func theDefaultFileTypesFoldToEighteenPatterns() {
+        #expect(Plan.fileTypePatterns(DefaultExclusions.fileTypes) == [
+            "*.dmg", "*.iso", "*.sparseimage", "*.vmdk", "*.vhd", "*.vhdx", "*.vdi", "*.qcow2", "*.hd[ds]", "*.pv[aims]",
+            "*.fdd", "*.vm[cx]", "*.vmxf", "*.vms[dn]", "*.vmem", "*.nvram", "*.mem", "*.vsv",
+        ])
+    }
+
+    /// A backup tells Restorey's build of restic which extended attributes to leave out (`DefaultExclusions`); no other
+    /// command reads attributes, and a raw plan's own environment can't replace the list.
+    @Test func aBackupNamesTheAttributesToLeaveOut() {
+        #expect(inv(.backup).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
+        for op in [ResticOperation.check, .prune, .forget(dryRun: false), .stats, .unlock, .snapshots(allHosts: true)] {
+            #expect(inv(op).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == nil, "\(op)")
+        }
+        var raw = plan()
+        raw.repository = .raw(repository: "sftp:nas:/restic", environmentNames: ["RESTIC_BACKUP_EXCLUDE_XATTR"])
+        var context = Self.context
+        context.rawEnvironment = ["RESTIC_BACKUP_EXCLUDE_XATTR": "com.apple.quarantine"]
+        #expect(inv(.backup, raw, context).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
+        // Not a secret: "Copy as restic command" shows it.
+        #expect(displayCommand(inv(.backup)).contains("RESTIC_BACKUP_EXCLUDE_XATTR=com.apple.data-container-personality"))
+    }
+
+    /// With what the last complete backup held, restic's scanner (a second walk, only for the totals) is left out.
+    @Test func theScannerIsLeftOutOnlyWithAnEstimate() {
+        var context = Self.context
+        #expect(!inv(.backup, nil, context).arguments.contains("--no-scan"))
+        context.backupEstimate = BackupSize(files: 1_300_000, bytes: 280_000_000_000)
+        let args = inv(.backup, nil, context).arguments
+        #expect(args.contains("--no-scan"))
+        #expect(args.firstIndex(of: "--no-scan")! < args.firstIndex(of: "--")!)
+        for op in [ResticOperation.check, .prune, .forget(dryRun: false), .stats] {
+            #expect(!inv(op, nil, context).arguments.contains("--no-scan"), "\(op)")
+        }
     }
 
     @Test func invalidFileTypesFailValidation() {

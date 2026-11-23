@@ -143,12 +143,25 @@ Release build doesn't compile it at all, and `scripts/ci.sh` fails if one contai
 
 ## Building from source
 
-Prerequisites: macOS 27, Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
-xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256).
+Prerequisites: macOS 27, Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
+xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256) and
+[Go](https://go.dev/dl) 1.25.8 or later, to build restic (`brew install go`; CI installs 1.27.4 from go.dev, checked
+against its published SHA-256).
 
-1. Fetch the pinned upstream binaries (restic 0.19.1 and rest-server 0.14.0, checked against each release's
-   `SHA256SUMS`) into the gitignored `vendor/` folder. A cached binary is reused only while it still matches
-   the checksum recorded when it was extracted (`vendor/<name>.sha256`); otherwise it is downloaded again:
+1. Put the pinned binaries into the gitignored `vendor/` folder. rest-server 0.14.0 (only the tests use it) is the
+   upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.19.1
+   release's source archive, checked against the same `SHA256SUMS`, with Restorey's one patch applied
+   (`patches/restic-0.19.1-restorey.1.patch`): a backup leaves out the extended attributes named in the environment
+   variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
+   restoring: its issue #21775, a duplicate of #3643, "Store large extended attributes as data blobs"). It is
+   built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
+   itself as `restic 0.19.1-restorey.1`, which is also the `program_version` of every snapshot it makes. Go fetches
+   restic's modules itself and checks them against the `go.sum` inside the verified archive. A cached binary is
+   reused only while it still matches the checksum recorded when it was made (`vendor/<name>.sha256`) and, for
+   restic, the patch it was built from (`vendor/restic.patch.sha256`); otherwise it is fetched or built again.
+   `scripts/verify-bundle.sh` refuses an app whose restic isn't that build, and
+   `ResticInvocationAcceptanceTests.aBackupLeavesOutTheNamedExtendedAttributes` fails if an upstream restic is
+   swapped in. See "What a backup leaves out" for why:
 
    ```sh
    scripts/fetch-binaries.sh
@@ -326,7 +339,8 @@ window that doesn't allow them, and there are no tab items: every window opts ou
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
 the README's "Using Restorey" section on GitHub (<https://github.com/jaydenk/restorey#using-restorey>): Restorey has
 no Help Book, and the repository is public. The About panel shows the copyright line and `App/Credits.rtf`, which
-carries restic's BSD 2-Clause licence (verbatim from its v0.19.1 LICENSE) and the EFF word list's attribution;
+carries restic's BSD 2-Clause licence (verbatim from its v0.19.1 LICENSE), a line saying restic is Restorey's own
+build with one change, and the EFF word list's attribution;
 `scripts/verify-bundle.sh` checks both are in every build, Release included. Each kind of window (setup, the main
 window, Settings, recovery kit, Restore Files) opens at most once: asking again brings the open one to the front. A window is
 ordered front and activation asked for once, while the click that opened it is handled. Since macOS 14 that request
@@ -845,12 +859,19 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   and spacing) shows only the size there, not its place again. A menu line is never restic's raw error: a failure from
   restic, a stop's reason or a retry's cause is the item's tooltip and the plan's Overview, one click away (choosing
   the status opens the plan in the main window); Restorey's own short reasons ("Wrong password") do show. A running backup
-  has a progress bar under the status, across the menu's width. restic counts the files while it is already backing
-  them up, so its totals only grow until the count is done and a percentage would read 100% long before the backup
-  is. Until restic reports the count as finished (`verbose_status` `scan_finished`), the bar has no end and the
-  detail reads "Checking for changes… 412,000 files so far", with no percentage and no time left (also under
-  "Finishing the current backup before updating" while the agent updates). After that come the bar and "1.2 of 365 GB
-  · ~6 min". If restic never reports it, the checking line stays until the backup ends. No upload speed: restic
+  has a progress bar under the status, across the menu's width. On a plan's first backup restic counts the files
+  while it is already backing them up, so its totals only grow until the count is done and a percentage would read
+  100% long before the backup is. Until restic reports the count as finished (`verbose_status` `scan_finished`), the
+  bar has no end and the detail reads "Checking for changes… 412,000 files so far", with no percentage and no time
+  left (also under "Finishing the current backup before updating" while the agent updates). After that come the bar
+  and "1.2 of 365 GB · ~6 min". If restic never reports it, the checking line stays until the backup ends. Every
+  backup after a complete one skips that count (`--no-scan`): it is a second walk of every folder whose only product
+  is the totals, and what the last complete backup held is close enough (`PlanRunHistory.completeBackup`,
+  `BackupStatus.estimated`). The bar, the percentage and the time left then show from the start, measured against
+  that; if the backup turns out to hold more than the last one (folders were added), the line goes back to the
+  count so far rather than sit at 100%. restic still has to list every file to find what changed (it has no way to
+  be told), which is most of an unchanged backup's time: about 3,600 files a second on a 1.3-million-file home
+  folder. No upload speed: restic
   0.19.1 reports no count of bytes uploaded, only bytes processed, which counts unchanged files at once. Then the
   plan's own problems, as above: "Finish Setup…" (Setup not finished), "Save Recovery Kit…" (New recovery kit
   needed), "Add Check-In URL…" (No off-Mac monitoring, opening the plan's Schedule tab) with "Don't Show This Again"
@@ -937,9 +958,12 @@ towards "no successful backup in N days", its check-in ping is `/fail` ("incompl
 `prune` are held back ("Old snapshots weren't removed: the last backup is much smaller than the complete one
 before it (1 file, down from 501)."), and the menu, the Overview, History ("Backup incomplete") and the
 notification say "Much smaller than the last complete backup: 1 file, down from 501. A folder may be missing or
-unreadable". It stays measured against the last complete backup, so every run is flagged until one reads
-everything again. A backup that read everything (exit 0) is never flagged, however small: files you deleted are
-yours to delete. Nothing is compared for a last backup under 100 files or 100 MB.
+unreadable". It stays measured against the last complete backup, so every run is flagged until what became
+unreadable can be read again or is left out of the plan. A backup that read everything (exit 0) is never flagged,
+however small: files you deleted are yours to delete. Nor is a warning backup that couldn't read only what the last
+complete backup also couldn't: many home folders have a file or two no backup can read, so every backup there is a
+warning, and deleting a lot of data must not look like a folder gone missing. Nothing is compared for a last backup
+under 100 files or 100 MB.
 
 **Locks.** Restorey runs `restic unlock` (never `--remove-all`) only on evidence: before the next run on a
 repository where its own restic died without removing its lock, at start-up for a plan whose run was interrupted,
@@ -1091,7 +1115,20 @@ reasons are in the design spec, §5.7):
   `sparseimage`) and virtual machine disks and bundles (`vmdk`, `vhdx`, `qcow2`, `pvm` and the like). The list
   is editable per plan (`fileTypeExclusions`): remove `dmg` to back up disk images. An entry must be a bare
   extension (`dmg`, or `tar.gz`), with no leading dot, slash, wildcard or space, or the plan is refused as
-  invalid. The agent stores entries trimmed, in lower case and without duplicates.
+  invalid. The agent stores entries trimmed, in lower case and without duplicates. Extensions that differ only in
+  their last character go to restic as one pattern (`pvm`, `pvs`, `pvi` and `pva` as `*.pv[aims]`,
+  `Plan.fileTypePatterns`): the same files, with fewer patterns, because restic tries every such pattern against
+  every part of every path it walks. In a benchmark of an unchanged backup (175,000 items) the default 24 file
+  types were about a third of the walk; they fold to 18.
+- **One extended attribute**, `com.apple.data-container-personality` (`DefaultExclusions.extendedAttributes`).
+  macOS keeps it on every folder in `~/Library/Containers`: a property list with the app's icon and its name in
+  every language, up to several megabytes each (866 MB over 630 folders on the Mac it was measured on). restic
+  stores a file's attributes inside the listing of the folder that holds it, so the single listing of
+  `~/Library/Containers` was about 1 GB, and every backup in which any app's container had changed uploaded all of
+  it again and kept it: about 1 GB more upload, repository and local restic cache per backup. It describes the app,
+  not your data in the container, and macOS writes it again. Every other attribute is backed up. A restore leaves
+  those folders without it. This needs Restorey's build of restic ("Building from source"); snapshots made before
+  it still hold the attribute until retention removes them.
 - **Other filesystems mounted under a source** (`--one-file-system`, on by default), such as `~/OrbStack` or a
   connected iPhone's DeviceFS. A drive listed as a source is still backed up. Their mount-point folders are left out
   too: restic would keep each as an empty folder, but reading it goes to the mounted file system, and DeviceFS fails

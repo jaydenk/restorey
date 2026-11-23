@@ -481,6 +481,29 @@ struct PlanRunnerTests {
         #expect(after == [.backup, .check], "\(after)")
     }
 
+    /// A plan's first backup lets restic count what there is (its scanner); every backup after a complete one leaves
+    /// the scanner out, since the totals are known from last time (`ResticContext.backupEstimate`).
+    @Test func onlyTheFirstBackupRunsResticsScanner() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        func backupLog(_ record: RunRecord) throws -> String {
+            try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
+        }
+        try f.write("a.txt", "one")
+        let first = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(!(try backupLog(first)).contains("--no-scan"))
+        #expect(await f.history().completeBackup?.files == 1)
+
+        try f.write("b.txt", "two")
+        let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = second.outcome else {
+            Issue.record("expected a success, got \(second.outcome)")
+            return
+        }
+        #expect((try backupLog(second)).contains("--no-scan"))
+        #expect(await f.history().completeBackup?.files == 2)
+    }
+
     /// A check of a repository in a folder or on a drive also reads back one group in 52 of its pack files
     /// (`CheckSubset`): restic is given the flag, and accepts it.
     @Test func aCheckOfARepositoryOnThisMacReadsBackPartOfItsData() async throws {

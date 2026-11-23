@@ -1,7 +1,10 @@
-Restorey bundles unmodified upstream material. Their licences follow. The same notices are shown in the About
-panel (App/Credits.rtf).
+Restorey bundles upstream material. Their licences follow. The same notices are shown in the About panel
+(App/Credits.rtf).
 
-restic 0.19.1 (https://restic.net, https://github.com/restic/restic)
+restic 0.19.1 (https://restic.net, https://github.com/restic/restic), built by Restorey from the release's source
+with one change (patches/restic-0.19.1-restorey.1.patch): a backup can leave out extended attributes named in the
+environment variable RESTIC_BACKUP_EXCLUDE_XATTR. It reports itself as restic 0.19.1-restorey.1. The EFF word list
+is unmodified.
 Licence text reproduced verbatim from https://github.com/restic/restic/blob/v0.19.1/LICENSE
 
 BSD 2-Clause License

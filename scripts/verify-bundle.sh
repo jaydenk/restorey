@@ -146,7 +146,9 @@ for service in "$label" "$helper"; do
 done
 
 # Capture before matching: `cmd | grep -q` under pipefail fails when grep exits early (SIGPIPE).
-rv=$("$RESTIC" version); [[ "$rv" == "restic 0.19.1 "* ]] || fail "restic is not 0.19.1 ($rv)"
+# Restorey's build of restic 0.19.1 (scripts/fetch-binaries.sh, patches/): backups rely on its
+# RESTIC_BACKUP_EXCLUDE_XATTR, which an upstream binary would silently ignore.
+rv=$("$RESTIC" version); [[ "$rv" == "restic 0.19.1-restorey.1 "* ]] || fail "restic is not 0.19.1-restorey.1 ($rv)"
 
 if [[ $CHECK_SIGNATURE -eq 0 ]]; then
   echo "verify-bundle: OK (signature checks skipped) $APP"

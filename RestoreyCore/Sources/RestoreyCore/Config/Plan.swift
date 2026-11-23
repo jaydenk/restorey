@@ -338,6 +338,41 @@ extension Plan {
         }
     }
 
+    /// The `--iexclude` patterns for `types`: `*.<ext>` for each valid entry, with extensions that differ only in
+    /// their last character folded into one pattern with a character class (`pvm`, `pvs`, `pvi` and `pva` become
+    /// `*.pv[aims]`). They match exactly the same names; there are just fewer of them, which matters because restic
+    /// tries every relative pattern against every component of every path it walks (`internal/filter/filter.go`): in a
+    /// benchmark of an unchanged backup the default 24 file types were about a third of the whole walk. The default
+    /// list folds to 18. Invalid entries are left out (the plan fails validation first); duplicates count once; the
+    /// order is that of each pattern's first extension.
+    ///
+    /// Only an ASCII letter or digit goes in a class: inside `[…]` Go's `filepath.Match` gives `-`, `^`, `]` and `\`
+    /// a meaning of their own, and an extension ending in anything else keeps its own pattern.
+    public static func fileTypePatterns(_ types: [String]) -> [String] {
+        var seen: Set<String> = []
+        let extensions = types.compactMap(normalisedFileType).filter { seen.insert($0).inserted }
+        var order: [String] = []
+        var endings: [String: [Character]] = [:]
+        var patterns: [String: String] = [:]
+        for ext in extensions {
+            guard let last = ext.last, last.isASCII, last.isLetter || last.isNumber else {
+                order.append(ext)
+                patterns[ext] = "*.\(ext)"
+                continue
+            }
+            // Keyed apart from a whole extension, which can't contain "/".
+            let stem = "/" + ext.dropLast()
+            if endings[stem] == nil { order.append(stem) }
+            endings[stem, default: []].append(last)
+        }
+        return order.map { key in
+            if let pattern = patterns[key] { return pattern }
+            let stem = key.dropFirst()
+            let last = endings[key, default: []].sorted()
+            return last.count == 1 ? "*.\(stem)\(last[0])" : "*.\(stem)[\(String(last))]"
+        }
+    }
+
     /// A file-type exclusion normalised (trimmed, lower case), or nil when what is left isn't a bare
     /// extension: empty, a leading dot, a `/`, a glob character or whitespace inside. The pattern restic
     /// gets is built from this form; matching is case-insensitive anyway.

@@ -47,6 +47,11 @@ public struct ResticContext: Sendable {
     /// `--read-data-subset` takes it (`CheckSubset.weekly`: "17/52"). Nil: the check reads no pack data. The runner
     /// sets it for a repository in a folder or on a drive, where reading costs no download.
     public var checkReadDataSubset: String?
+    /// What the plan's last complete backup held (`PlanRunHistory.completeBackup`). With it, `backup` passes
+    /// `--no-scan`: restic's scanner is a second walk of every folder whose only product is the totals behind the
+    /// percentage, and those are known closely enough from last time (`BackupStatus.estimated`). Nil for a first
+    /// backup, which keeps the scanner.
+    public var backupEstimate: BackupSize?
 
     public init(
         cacheDirectory: URL,
@@ -60,7 +65,8 @@ public struct ResticContext: Sendable {
         notForBackupExcludeFile: URL? = nil,
         repositoryLinkTarget: String? = nil,
         otherFileSystemMountPoints: [String] = [],
-        checkReadDataSubset: String? = nil
+        checkReadDataSubset: String? = nil,
+        backupEstimate: BackupSize? = nil
     ) {
         self.cacheDirectory = cacheDirectory
         self.helperExecutable = helperExecutable
@@ -74,6 +80,7 @@ public struct ResticContext: Sendable {
         self.notForBackupExcludeFile = notForBackupExcludeFile
         self.otherFileSystemMountPoints = otherFileSystemMountPoints
         self.checkReadDataSubset = checkReadDataSubset
+        self.backupEstimate = backupEstimate
     }
 }
 
@@ -190,6 +197,8 @@ public enum ResticOperation: Codable, Sendable, Equatable {
 ///   removes only the IDs it is given.
 /// - `unlock` never passes `--remove-all`.
 /// - The repository password is never in the environment, only the command that fetches it.
+/// - A raw plan's own environment values can't replace the variables Restorey sets, the list of attributes a backup
+///   leaves out included.
 /// - S3 plans get a profile in the credentials file and no `AWS_*` key variables.
 public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticContext) -> ResticInvocation {
     let tag = "restorey:\(plan.id.uuidString)"
@@ -203,6 +212,8 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         // `backup --json` prints a `verbose_status` line per file and folder (`internal/ui/backup/json.go`), for the
         // backup's biggest additions (Task 16d). In JSON mode it prints nothing else.
         args = ["backup"] + common(context) + ["--verbose"]
+            // The totals come from the last complete backup instead of a second walk of every folder.
+            + (context.backupEstimate == nil ? [] : ["--no-scan"])
             + ["--host=\(plan.hostLabel)", "--tag=\(tag)",
                "--skip-if-unchanged", "--exclude-cloud-files", "--exclude-caches"]
             + packSize(plan)
@@ -233,9 +244,9 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         // A relative pattern matches a whole path component at any depth (restic 0.19.1
         // internal/filter/filter.go), so `*.pvm` also excludes a `.pvm` bundle directory; `--iexclude`
         // lower-cases pattern and path. Invalid entries never get here: the plan fails validation.
-        for type in plan.fileTypeExclusions {
-            if let ext = Plan.normalisedFileType(type) { args.append("--iexclude=*.\(ext)") }
-        }
+        // Fewer patterns for the same files (`Plan.fileTypePatterns`): restic tries each one against every component
+        // of every path.
+        for pattern in Plan.fileTypePatterns(plan.fileTypeExclusions) { args.append("--iexclude=\(pattern)") }
         args += ["--"] + plan.sources
     case .forget(let dryRun):
         let r = plan.retention
@@ -280,8 +291,16 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         args = ["stats"] + common(context) + ["--mode", "raw-data", "--retry-lock", context.maintenanceRetryLock]
     }
 
-    return ResticInvocation(arguments: args, environment: environment(plan: plan, context: context))
+    var environment = environment(plan: plan, context: context)
+    // Only a backup reads attributes; Restorey's build of restic leaves these out (`DefaultExclusions`).
+    if case .backup = op, !DefaultExclusions.extendedAttributes.isEmpty {
+        environment[excludedAttributesVariable] = DefaultExclusions.extendedAttributes.joined(separator: ",")
+    }
+    return ResticInvocation(arguments: args, environment: environment)
 }
+
+/// The variable Restorey's build of restic reads the attribute names from: exact names, separated by commas.
+let excludedAttributesVariable = "RESTIC_BACKUP_EXCLUDE_XATTR"
 
 /// Which part of a repository's pack files the weekly `check` reads back (`ResticContext.checkReadDataSubset`).
 ///
@@ -336,7 +355,9 @@ private func environment(plan: Plan, context: ResticContext) -> [String: String]
 }
 
 /// Environment variables whose values are shown by `displayCommand`.
-private let visibleEnvironment: Set<String> = ["RESTIC_PROGRESS_FPS", "AWS_SHARED_CREDENTIALS_FILE"]
+private let visibleEnvironment: Set<String> = [
+    "RESTIC_PROGRESS_FPS", "AWS_SHARED_CREDENTIALS_FILE", excludedAttributesVariable,
+]
 
 /// A shell-pasteable rendering of an invocation for "Copy as restic command". Every environment
 /// value is replaced with `<…>` except the progress rate and file paths, because values may be

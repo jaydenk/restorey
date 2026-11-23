@@ -79,6 +79,31 @@ public struct BackupStatus: Codable, Sendable, Equatable {
     }
 }
 
+extension BackupStatus {
+    /// This status with its totals, percentage and time left worked out from `estimate`, what the plan's last
+    /// complete backup held, for a backup run with `--no-scan` (`ResticContext.backupEstimate`): restic then reports
+    /// only what it has done so far (`percent_done` 0, no totals). `elapsed` is the seconds since the backup started.
+    ///
+    /// Marked `scanFinished`, since the totals are as final as they will get. Once the backup has done more than the
+    /// estimate (folders were added since), the estimate says nothing: the status goes back to no totals and
+    /// `scanFinished` false, so the app shows the count so far rather than a bar stuck at 100%.
+    public func estimated(against estimate: BackupSize, elapsed: TimeInterval) -> BackupStatus {
+        var status = self
+        guard estimate.files > 0, estimate.bytes > 0, filesDone <= estimate.files, bytesDone <= estimate.bytes else {
+            status.scanFinished = false
+            return status
+        }
+        status.totalFiles = estimate.files
+        status.totalBytes = estimate.bytes
+        status.percentDone = Double(bytesDone) / Double(estimate.bytes)
+        status.scanFinished = true
+        if bytesDone > 0, elapsed > 0 {
+            status.secondsRemaining = Int((elapsed * Double(estimate.bytes - bytesDone) / Double(bytesDone)).rounded())
+        }
+        return status
+    }
+}
+
 /// The result of a backup (`message_type: "summary"` with `files_new`). Persisted in run records, so
 /// the JSON keys are restic's own names. Counts a restic version omits decode as 0 rather than
 /// failing: a malformed summary on a run that exited 0 would otherwise look like "no summary".

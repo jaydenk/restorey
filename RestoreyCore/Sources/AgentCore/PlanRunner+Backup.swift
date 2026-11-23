@@ -130,6 +130,11 @@ extension PlanRunner {
         }
         var backupSession = session
         backupSession.context.notForBackupExcludeFile = marked.file
+        // With a complete backup to go by, restic's scanner (a second walk of every folder, only for the totals) is
+        // left out and the progress is measured against what that backup held.
+        if let last = try? await deps.state.runInputs(plan.id).history.completeBackup, last.files > 0, last.bytes > 0 {
+            backupSession.context.backupEstimate = last
+        }
         // Queued, not awaited: the notification centre never holds restic up.
         await deps.state.noteBackupStarted(plan, at: deps.now())
         var backup = await runStep(.backup, trigger: trigger, session: backupSession, handle: handle, progress: true)
@@ -144,7 +149,8 @@ extension PlanRunner {
         let previousBackup = before?.lastBackupRecord
         // A warning that holds less than half of the last complete backup is incomplete, not a success (`BackupShrink`).
         backup.record.shrink = BackupShrink.of(
-            outcome: backup.record.outcome, summary: backup.record.summary, baseline: before?.completeBackup)
+            outcome: backup.record.outcome, summary: backup.record.summary,
+            unreadable: backup.record.unreadableItems?.map(\.path) ?? [], baseline: before?.completeBackup)
         if let shrink = backup.record.shrink {
             deps.agentLog(
                 "The backup of plan \(plan.id.uuidString) couldn’t read everything and holds \(shrink.files) files "

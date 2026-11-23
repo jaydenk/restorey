@@ -5,14 +5,41 @@ import Foundation
 public struct BackupSize: Codable, Sendable, Equatable {
     public var files: Int
     public var bytes: Int
+    /// What that backup couldn't read (the paths its record kept, `RunRecord.unreadableItems`): empty for a backup that
+    /// read everything, and in state written before it existed. A later backup is only ever flagged for something
+    /// that wasn't already unreadable then (`BackupShrink.of`).
+    public var unreadable: [String]
 
-    public init(files: Int, bytes: Int) {
+    public init(files: Int, bytes: Int, unreadable: [String] = []) {
         self.files = files
         self.bytes = bytes
+        self.unreadable = unreadable
     }
 
-    public init(_ summary: BackupSummary) {
-        self.init(files: summary.totalFilesProcessed, bytes: summary.totalBytesProcessed)
+    public init(_ summary: BackupSummary, unreadable: [String] = []) {
+        self.init(files: summary.totalFilesProcessed, bytes: summary.totalBytesProcessed, unreadable: unreadable)
+    }
+
+    /// What `record` held, with what it couldn't read; nil when restic gave it no summary.
+    public init?(_ record: RunRecord) {
+        guard let summary = record.summary else { return nil }
+        self.init(summary, unreadable: record.unreadableItems?.map(\.path) ?? [])
+    }
+
+    private enum CodingKeys: String, CodingKey { case files, bytes, unreadable }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        files = try c.decode(Int.self, forKey: .files)
+        bytes = try c.decode(Int.self, forKey: .bytes)
+        unreadable = try c.decodeIfPresent([String].self, forKey: .unreadable) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(files, forKey: .files)
+        try c.encode(bytes, forKey: .bytes)
+        if !unreadable.isEmpty { try c.encode(unreadable, forKey: .unreadable) }
     }
 }
 
@@ -31,9 +58,14 @@ public struct BackupSize: Codable, Sendable, Equatable {
 ///   favour of it;
 /// - the menu, the Overview, History and the notification say so in place of the unreadable count.
 ///
-/// It stays measured against the last *complete* backup until a backup reads everything again (exit 0), so it is
-/// flagged on every run until then, not only the first. A backup that read everything is never flagged, however small:
-/// files a person deleted are theirs to delete, and that backup becomes the new measure.
+/// It stays measured against the last *complete* backup, so it is flagged on every run, not only the first, until
+/// what became unreadable can be read again (or is left out of the plan).
+///
+/// Two things are never flagged, and become the new measure:
+/// - a backup that read everything (exit 0), however small: files a person deleted are theirs to delete;
+/// - a warning backup that couldn't read only what the last complete backup also couldn't. Many home folders have a
+///   file or two no backup can read, so their every backup is a warning; deleting a lot of data there must not look
+///   like a folder gone missing. Only something *newly* unreadable can explain a backup that has shrunk.
 public struct BackupShrink: Codable, Sendable, Equatable {
     /// Below this many files (or bytes) in the last complete backup, a halving says nothing.
     public static let minimumFiles = 100
@@ -52,10 +84,18 @@ public struct BackupShrink: Codable, Sendable, Equatable {
     }
 
     /// The shrink of a backup that ended `outcome` with `summary`, against `baseline`; nil when it isn't one: the backup
-    /// read everything (not a warning), restic gave no summary, there is nothing to measure against, or it holds at
+    /// read everything (not a warning), restic gave no summary, there is nothing to measure against, everything it
+    /// couldn't read (`unreadable`, the paths its record keeps) the baseline couldn't read either, or it holds at
     /// least half as many files and bytes as the baseline (a count or size under the minimum isn't compared).
-    public static func of(outcome: RunOutcome, summary: BackupSummary?, baseline: BackupSize?) -> BackupShrink? {
+    ///
+    /// A warning with no paths to show (restic named none) counts as newly unreadable: what can't be compared isn't
+    /// assumed to be the same.
+    public static func of(
+        outcome: RunOutcome, summary: BackupSummary?, unreadable: [String] = [], baseline: BackupSize?
+    ) -> BackupShrink? {
         guard case .warning = outcome, let summary, let baseline else { return nil }
+        let before = Set(baseline.unreadable)
+        guard unreadable.isEmpty || unreadable.contains(where: { !before.contains($0) }) else { return nil }
         let now = BackupSize(summary)
         let fewerFiles = baseline.files >= minimumFiles && now.files < baseline.files - now.files
         let fewerBytes = baseline.bytes >= minimumBytes && now.bytes < baseline.bytes - now.bytes

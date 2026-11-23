@@ -107,7 +107,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     public mutating func record(_ record: RunRecord) {
         if Self.savedData(record) {
             lastBackupRecord = record
-            if record.shrink == nil, let summary = record.summary { completeBackup = BackupSize(summary) }
+            if record.shrink == nil, let size = BackupSize(record) { completeBackup = size }
         }
         recent.insert(record, at: 0)
         if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
@@ -179,7 +179,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         }
         pendingEarlierRemovalFailures = try c.decodeIfPresent(PendingRemovalFailures.self, forKey: .pendingEarlierRemovalFailures)
         completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
-            ?? lastBackupRecord.flatMap { $0.shrink == nil ? $0.summary.map(BackupSize.init) : nil }
+            ?? lastBackupRecord.flatMap { $0.shrink == nil ? BackupSize($0) : nil }
     }
 }
 

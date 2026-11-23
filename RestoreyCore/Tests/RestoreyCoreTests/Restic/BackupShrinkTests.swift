@@ -57,6 +57,35 @@ struct BackupShrinkTests {
         #expect(BackupShrink.of(outcome: .warning(unreadable: 1), summary: tiny, baseline: baseline) != nil)
     }
 
+    /// A home folder with a file no backup can read is a warning every time. Deleting most of its data must not look
+    /// like a folder gone missing: only something newly unreadable can explain a backup that has shrunk.
+    @Test func onlySomethingNewlyUnreadableMakesAShrink() {
+        let baseline = BackupSize(files: 100_000, bytes: 50_000_000_000, unreadable: ["/Users/me/Library/Always"])
+        let small = Self.summary(files: 20_000, bytes: 9_000_000_000)
+        func shrink(_ unreadable: [String]) -> BackupShrink? {
+            BackupShrink.of(outcome: .warning(unreadable: max(1, unreadable.count)), summary: small, unreadable: unreadable, baseline: baseline)
+        }
+        #expect(shrink(["/Users/me/Library/Always"]) == nil, "the same file as ever: the person deleted the rest")
+        #expect(shrink(["/Users/me/Library/Always", "/Users/me/Documents"]) != nil)
+        #expect(shrink(["/Users/me/Documents"]) != nil)
+        // Nothing named (restic gave no item): it can't be compared, so it isn't assumed to be the same.
+        #expect(shrink([]) != nil)
+    }
+
+    @Test func aRecordsMeasureCarriesWhatItCouldntRead() throws {
+        var warning = Self.record(.warning(unreadable: 1), files: 500)
+        warning.unreadableItems = [UnreadableItem(path: "/Users/me/Library/Always", reason: "operation not permitted")]
+        var history = PlanRunHistory()
+        history.record(warning)
+        #expect(history.completeBackup == BackupSize(files: 500, bytes: 1_000_000_000, unreadable: ["/Users/me/Library/Always"]))
+        let data = try JSONEncoder().encode(history.completeBackup)
+        #expect(try JSONDecoder().decode(BackupSize.self, from: data) == history.completeBackup)
+        // A measure with nothing unreadable, and one from before the field existed, have none.
+        let plain = try JSONEncoder().encode(BackupSize(files: 1, bytes: 2))
+        #expect(!String(decoding: plain, as: UTF8.self).contains("unreadable"))
+        #expect(try JSONDecoder().decode(BackupSize.self, from: Data(#"{"files":1,"bytes":2}"#.utf8)) == BackupSize(files: 1, bytes: 2))
+    }
+
     @Test func nothingToMeasureAgainstIsNoShrink() {
         let tiny = Self.summary(files: 1, bytes: 1)
         #expect(BackupShrink.of(outcome: .warning(unreadable: 1), summary: tiny, baseline: nil) == nil)
@@ -113,6 +142,39 @@ struct BackupShrinkTests {
         object["completeBackup"] = nil
         let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.completeBackup == BackupSize(files: 500, bytes: 1_000_000_000))
+    }
+
+    // MARK: Progress without restic's scanner
+
+    /// With `--no-scan` restic reports only what it has done; the totals, the percentage and the time left come from
+    /// what the last complete backup held.
+    @Test func progressIsMeasuredAgainstTheLastCompleteBackup() {
+        let estimate = BackupSize(files: 1000, bytes: 4000)
+        let status = BackupStatus(filesDone: 250, bytesDone: 1000, currentFiles: ["/a"])
+        let estimated = status.estimated(against: estimate, elapsed: 30)
+        #expect(estimated.totalFiles == 1000)
+        #expect(estimated.totalBytes == 4000)
+        #expect(estimated.percentDone == 0.25)
+        #expect(estimated.scanFinished)
+        #expect(estimated.secondsRemaining == 90)
+        #expect(estimated.filesDone == 250 && estimated.bytesDone == 1000 && estimated.currentFiles == ["/a"])
+        // Nothing done yet: no time left to give.
+        #expect(BackupStatus().estimated(against: estimate, elapsed: 5).secondsRemaining == nil)
+        #expect(BackupStatus().estimated(against: estimate, elapsed: 5).scanFinished)
+        // All of it done reads 100%.
+        #expect(BackupStatus(filesDone: 1000, bytesDone: 4000).estimated(against: estimate, elapsed: 60).percentDone == 1)
+    }
+
+    /// Past the estimate (folders were added since) it says nothing: the count so far is shown, not a full bar.
+    @Test func pastTheEstimateTheProgressHasNoTotals() {
+        let estimate = BackupSize(files: 1000, bytes: 4000)
+        for status in [BackupStatus(filesDone: 1001, bytesDone: 10), BackupStatus(filesDone: 10, bytesDone: 4001)] {
+            let estimated = status.estimated(against: estimate, elapsed: 30)
+            #expect(!estimated.scanFinished)
+            #expect(estimated.totalFiles == 0 && estimated.totalBytes == 0 && estimated.percentDone == 0)
+            #expect(estimated.secondsRemaining == nil)
+        }
+        #expect(!BackupStatus(filesDone: 1).estimated(against: BackupSize(files: 0, bytes: 0), elapsed: 1).scanFinished)
     }
 
     // MARK: Records
