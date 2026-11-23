@@ -181,7 +181,9 @@ final class RunnerFixture: Sendable {
         markedItems: (any MarkedItemsFinding)? = nil,
         markedItemsDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
         linkResolver: LinkResolver = .live,
-        otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] }
+        otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] },
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        preflightDeadline: TimeInterval = RunnerFixture.unreachableDeadline
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
         let base = stableAncestors ? URL(fileURLWithPath: "/Users/Shared", isDirectory: true) : fm.temporaryDirectory
@@ -193,7 +195,8 @@ final class RunnerFixture: Sendable {
                 networkSettings: networkSettings, retryLock: retryLock, cloudOnlySkipped: cloudOnlySkipped,
                 cloudOnlyDeadline: cloudOnlyDeadline, markedItems: markedItems,
                 markedItemsDeadline: markedItemsDeadline, linkResolver: linkResolver,
-                otherFileSystems: otherFileSystems, change: change)
+                otherFileSystems: otherFileSystems, fileExists: fileExists, preflightDeadline: preflightDeadline,
+                change: change)
         } catch {
             // The caller's `defer { remove() }` isn't in place yet.
             try? fm.removeItem(at: root)
@@ -208,6 +211,7 @@ final class RunnerFixture: Sendable {
         cloudOnlyDeadline: TimeInterval,
         markedItems: (any MarkedItemsFinding)?, markedItemsDeadline: TimeInterval, linkResolver: LinkResolver,
         otherFileSystems: @escaping @Sendable ([String]) -> [String],
+        fileExists: @escaping @Sendable (String) -> Bool, preflightDeadline: TimeInterval,
         change: (inout Plan) -> Void
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
@@ -268,12 +272,13 @@ final class RunnerFixture: Sendable {
                 PreflightEnvironment(
                     power: power.value, network: network.value,
                     isMountPoint: { _ in false },
-                    fileExists: { FileManager.default.fileExists(atPath: $0) },
+                    fileExists: fileExists,
                     currentWiFiName: {
                         wiFiNameReads.mutate { $0 += 1 }
                         return wiFiName.value
                     })
             },
+            preflightDeadline: preflightDeadline,
             now: { clock.now },
             interruptGracePeriod: gracePeriod,
             sleepPrevention: sleepPrevention,
@@ -311,6 +316,20 @@ final class RunnerFixture: Sendable {
 
     func history() async -> PlanRunHistory {
         try! await state.runInputs(planID).history
+    }
+
+    /// Marks a backup of the plan as in progress, as an agent that died mid-run leaves it: the next agent's recovery
+    /// records it interrupted and unlocks its repository (the only repositories recovery unlocks).
+    @discardableResult
+    func markBackupInProgress() async throws -> RunRecord {
+        let record = RunRecord(
+            id: UUID(), planID: planID, operation: .backup, trigger: .scheduled, startedAt: clock.now,
+            endedAt: clock.now, outcome: .interrupted, summary: nil, logFile: "")
+        try await state.updateHistory(planID) {
+            $0.runningRecord = record
+            $0.runningRecordID = record.id
+        }
+        return record
     }
 
     /// A second agent (state and runner) reading the same files, as after a restart.

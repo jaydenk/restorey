@@ -44,4 +44,18 @@ public enum RetentionSummary {
     public static let weeklyCheckNote =
         "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not your "
         + "files, so it uses little data."
+
+    /// The weekly check of a repository in a folder or on a drive, which also reads back one part in 52 of the stored
+    /// data (`CheckSubset`), so damage on the drive is found by a check rather than by a restore.
+    public static let weeklyCheckNoteOnThisMac =
+        "Once a week Restorey checks the backup’s structure and reads back part of the stored data, so the whole "
+        + "backup is verified about once a year. If a check fails, old backups are kept until one passes."
+
+    /// The note for `repository`: one on this Mac is also read back; one reached over the network is not, since that
+    /// would be a download.
+    public static func weeklyCheckNote(for repository: Repository) -> String {
+        repository.needsNetwork
+            ? weeklyCheckNote + " If a check fails, old backups are kept until one passes."
+            : weeklyCheckNoteOnThisMac
+    }
 }

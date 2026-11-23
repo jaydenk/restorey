@@ -203,6 +203,14 @@ struct AlertContentTests {
         #expect(finished(.success(snapshotID: nil)) == nil, "a backup always makes a snapshot or is unchanged")
         #expect(finished(.warning(unreadable: 1))?.body == "1 file couldn’t be read")
         #expect(finished(.warning(unreadable: 3))?.body == "3 files couldn’t be read")
+
+        // Much smaller than the last complete backup (`BackupShrink`): never "Backed up".
+        var shrunk = backupRecord(.warning(unreadable: 1), plan: plan)
+        shrunk.shrink = BackupShrink(files: 1, previousFiles: 501, bytes: 1, previousBytes: 2)
+        let incomplete = AlertContent.backupFinished(plan: plan, record: shrunk, calendar: cal, locale: auLocale)
+        #expect(incomplete?.title == "Backup incomplete — \(plan.name)")
+        #expect(incomplete?.body
+            == "Much smaller than the last complete backup: 1 file, down from 501. A folder may be missing or unreadable")
         #expect(finished(.unchanged)?.body == "Nothing new to back up")
         #expect(finished(.unchanged)?.title == "Backed up — Home")
     }

@@ -10,6 +10,13 @@ import Synchronization
 /// never writes either file, so the user's plans survive (Review Focus 2). When only `state.json` is
 /// unreadable the plans are still listed, each stopped with the reason.
 ///
+/// The one exception is a `state.json` that is corrupt (not JSON, or not the shape this version writes): it holds
+/// only what the agent remembers between runs (history, pauses, alert bookkeeping), and stopping every backup until
+/// someone repairs that by hand costs far more than losing it. The file is moved aside untouched
+/// (`VersionedStore.setAside`), the agent starts with an empty history and says so (`stateSetAside`, logged at
+/// start-up). Each plan is then due at once and its maintenance too; nothing is removed that wouldn't have been. A
+/// `state.json` from a newer Restorey is left alone as before: that is a downgrade, and the file is good.
+///
 /// Calls that write are serialised through a FIFO write gate, so two requests arriving together over
 /// XPC can never interleave across the stores' `await`s and lose an update.
 ///
@@ -40,6 +47,9 @@ public actor AgentState {
     let loadError: String?
     /// `config.json` loaded but `state.json` did not: the plans are listed as stopped.
     let onlyStateUnreadable: Bool
+    /// Set when a corrupt `state.json` was moved aside at start-up and a new history begun: the sentence for the
+    /// agent's log, naming the file it went to. Nil otherwise.
+    public let stateSetAside: String?
 
     public internal(set) var isDraining = false
     /// Why the agent is draining, once it is. A drain that ends in an exit (a restart, the system stopping
@@ -223,9 +233,22 @@ public actor AgentState {
                 loadError = Self.describeLoadFailure(error, file: "config.json")
             }
         }
+        var stateSetAside: String?
         if loadError == nil {
             do {
                 runState = try await stateStore.load() ?? RunState()
+            } catch VersionedStoreError.corrupt(let underlying) {
+                // Only history: set aside rather than stop every backup (see the type's documentation). If it can't
+                // even be moved, the config-error state stands, as for any other unreadable file.
+                do {
+                    let moved = try await stateStore.setAside(at: now())
+                    runState = RunState()
+                    stateSetAside = "state.json couldn’t be read (\(underlying)), so it was set aside as "
+                        + "\(moved?.lastPathComponent ?? "a copy") and Restorey started a new run history. Backups carry on; "
+                        + "the earlier history, pauses and any removal of earlier snapshots waiting for a backup are gone"
+                } catch {
+                    loadError = Self.describeLoadFailure(VersionedStoreError.corrupt(underlying: underlying), file: "state.json")
+                }
             } catch {
                 loadError = Self.describeLoadFailure(error, file: "state.json")
             }
@@ -240,6 +263,7 @@ public actor AgentState {
         self.runState = runState ?? RunState()
         self.loadError = loadError
         self.onlyStateUnreadable = config != nil && runState == nil
+        self.stateSetAside = stateSetAside
     }
 
     private static func describeLoadFailure(_ error: any Error, file: String) -> String {
@@ -321,8 +345,8 @@ public actor AgentState {
     }
 
     /// Saves `state.json`; if the save fails, adopts `updated` in memory anyway and rethrows. For the alert
-    /// bookkeeping only: a notification already posted must be remembered as posted, or it would be
-    /// posted again on every round while the disk is failing.
+    /// bookkeeping (a notification already posted must be remembered as posted, or it would be posted again on every
+    /// round while the disk is failing) and the runner's own records (`updateHistory(_:keepingInMemory:_:)`).
     func saveStateKeepingInMemory(_ updated: RunState) async throws {
         do {
             try await saveState(updated)

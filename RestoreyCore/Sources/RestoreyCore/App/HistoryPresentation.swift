@@ -128,7 +128,9 @@ public enum HistoryPresentation {
             outcome = succeeded(record.operation)
             kind = .success
         case .warning(let unreadable):
-            outcome = succeeded(record.operation)
+            // Much smaller than the last complete backup (`BackupShrink`): not "Backed up".
+            outcome = record.shrink == nil ? succeeded(record.operation) : "Backup incomplete"
+            if let shrink = record.shrink { details.append(shrink.sentence(locale: locale)) }
             details.append("\(unreadable) \(unreadable == 1 ? "file" : "files") couldn’t be read")
             kind = .warning
         case .paused:

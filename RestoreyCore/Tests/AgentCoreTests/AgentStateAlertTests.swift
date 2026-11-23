@@ -365,11 +365,12 @@ struct AgentStateAlertTests {
         #expect(!FileManager.default.fileExists(atPath: dir.state.path))
     }
 
-    /// With only state.json unreadable the plans are listed, stopped, but none of their alerts is posted.
+    /// With only state.json unreadable (a newer Restorey's: a corrupt one is set aside and backups carry on) the plans
+    /// are listed, stopped, but none of their alerts is posted.
     @Test func unreadableStatePostsNoPlanAlerts() async throws {
         let world = try await world()
         try await recordBackup(.failed(exitCode: 1, reason: "x"), in: world)
-        try Data("not json".utf8).write(to: world.dir.state)
+        try Data(#"{"schemaVersion": 99, "payload": {"plans": {}}}"#.utf8).write(to: world.dir.state)
         let state = await AgentState(directory: world.dir.url, secrets: InMemorySecretStore(), now: world.clock.function)
         #expect(await state.status().plans.first?.alerts == [.configurationError])
         await state.attach(notifier: world.notifier, log: { _ in })

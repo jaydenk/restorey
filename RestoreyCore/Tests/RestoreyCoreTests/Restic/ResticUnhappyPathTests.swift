@@ -82,6 +82,16 @@ struct ResticUnhappyPathTests {
         let blocked = try await repo.run(.check, transform: TempRepository.withoutRetryLock)
         #expect(blocked.termination.exitCode == 11, "check: \(blocked.termination.stderrTail)")
         #expect(blocked.outcome == .locked)
+        // restic's own words for the lock, which decide whether Restorey may run `unlock` (`RepositoryLock`): pinned
+        // here against the vendored restic. This lock is seconds old, so it is not one Restorey would remove.
+        let lock = try #require(
+            blocked.termination.exitErrorMessage.flatMap(RepositoryLock.parse),
+            "restic's locked message has changed: \(blocked.termination.exitErrorMessage ?? "none")")
+        #expect(lock.pid > 0)
+        #expect(!lock.host.isEmpty)
+        #expect(!lock.exclusive)
+        #expect(lock.age >= 0 && lock.age < 120)
+        #expect(!lock.isStale)
 
         let unlock = try await repo.run(.unlock)
         #expect(unlock.termination.exitCode == 0, "unlock: \(unlock.termination.stderrTail)")

@@ -561,7 +561,7 @@ public enum MenuPresentation {
 
         if let backup = status.lastBackup {
             facts.status = Words.backedUp(backup, format)
-            if let unreadable = Words.unreadable(backup) { flag(unreadable, .warning) }
+            if let unreadable = Words.unreadable(backup, locale: format.locale) { flag(unreadable, .warning) }
         }
         // A first backup that was cut short isn't lost: restic keeps what it uploaded and the next run carries on from it.
         if status.lastBackup == nil, case .idle = status.phase, let next = status.nextRunAt,
@@ -698,8 +698,11 @@ private enum Words {
         failed.map { "Backup failed at \(format.time($0.endedAt))" } ?? "Backup failed"
     }
 
-    static func unreadable(_ backup: RunRecord) -> String? {
+    /// A warning backup's words: what it couldn't read, or, when it came out much smaller than the last complete one
+    /// (`BackupShrink`), that instead, since the count then says the least about it.
+    static func unreadable(_ backup: RunRecord, locale: Locale = .autoupdatingCurrent) -> String? {
         guard case .warning(let unreadable) = backup.outcome else { return nil }
+        if let shrink = backup.shrink { return shrink.sentence(locale: locale) }
         return DisplayFormat.unreadableFiles(unreadable)
     }
 

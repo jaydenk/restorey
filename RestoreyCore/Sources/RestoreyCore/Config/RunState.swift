@@ -95,13 +95,20 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     /// (`PendingRemovalFailures.noticeThreshold`). A lock another client holds during the preview counts too: it is a preview
     /// that failed. Reset when a removal reaches a verdict or the choice is replaced. Nil in state written before it existed.
     public var pendingEarlierRemovalFailures: PendingRemovalFailures?
+    /// What the newest complete backup held: one that saved the data and wasn't flagged as shrunk (`BackupShrink`),
+    /// which the next warning backup is measured against. Set by `record(_:)`. State written before it existed takes
+    /// it from `lastBackupRecord`.
+    public var completeBackup: BackupSize?
 
     public static let recentLimit = 50
 
     /// Puts `record` at the front of `recent` and drops the oldest beyond `recentLimit`. A backup that saved
     /// the data also becomes `lastBackupRecord`.
     public mutating func record(_ record: RunRecord) {
-        if Self.savedData(record) { lastBackupRecord = record }
+        if Self.savedData(record) {
+            lastBackupRecord = record
+            if record.shrink == nil, let summary = record.summary { completeBackup = BackupSize(summary) }
+        }
         recent.insert(record, at: 0)
         if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
     }
@@ -124,7 +131,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
-        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures
+        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -171,6 +178,8 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
             pendingEarlierRemoval = nil
         }
         pendingEarlierRemovalFailures = try c.decodeIfPresent(PendingRemovalFailures.self, forKey: .pendingEarlierRemovalFailures)
+        completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
+            ?? lastBackupRecord.flatMap { $0.shrink == nil ? $0.summary.map(BackupSize.init) : nil }
     }
 }
 

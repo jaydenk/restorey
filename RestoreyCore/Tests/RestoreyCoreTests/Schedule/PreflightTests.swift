@@ -96,7 +96,8 @@ struct PreflightTests {
     }
 
     @Test func aListedWiFiNetworkDoesntSkipAPathPlan() {
-        #expect(preflight(plan: plan(repository: Self.folder), env: wiFi("Home", skipping: ["Home"])) == .run)
+        let p = plan(repository: .raw(repository: "/Users/me/restic", environmentNames: []))
+        #expect(preflight(plan: p, env: wiFi("Home", skipping: ["Home"])) == .run)
     }
 
     /// No network wins over the Wi-Fi rule, and the constrained rule is checked first.
@@ -243,12 +244,13 @@ struct PreflightTests {
 
     @Test func localRepositoryRunsWithNoNetwork() {
         let p = plan(repository: Self.localFolder)
-        #expect(preflight(plan: p, env: env(network: .unsatisfied)) == .run)
+        #expect(preflight(plan: p, env: env(network: .unsatisfied, mounted: ["/Volumes/Backup"])) == .run)
     }
 
     @Test func localRepositoryRunsOnAConstrainedNetwork() {
         let p = plan(repository: Self.localFolder)
-        #expect(preflight(plan: p, env: env(network: .satisfied(constrained: true, expensive: true))) == .run)
+        let e = env(network: .satisfied(constrained: true, expensive: true), mounted: ["/Volumes/Backup"])
+        #expect(preflight(plan: p, env: e) == .run)
     }
 
     @Test func localPrefixedRepositoryRunsWithNoNetwork() {
@@ -266,8 +268,48 @@ struct PreflightTests {
     }
 
     @Test func localRepositoryStillChecksBatteryWithNoNetwork() {
-        let e = env(power: PowerState(onBattery: true, percent: 3), network: .unsatisfied)
+        let e = env(power: PowerState(onBattery: true, percent: 3), network: .unsatisfied, mounted: ["/Volumes/Backup"])
         #expect(preflight(plan: plan(repository: Self.localFolder), env: e) == .skip(.batteryBelow(20)))
+    }
+
+    // MARK: A repository on a drive needs the drive
+
+    /// Without the drive restic would report "no repository" (exit 10), which stops the plan; a skip lets the mount
+    /// start it again.
+    @Test func aRepositoryOnAnUnmountedVolumeSkips() {
+        let p = plan(repository: Self.localFolder)
+        #expect(preflight(plan: p, env: env()) == .skip(.volumeNotMounted("Backup")))
+    }
+
+    @Test func aLocalPrefixedRepositoryOnAnUnmountedVolumeSkips() {
+        let p = plan(repository: .raw(repository: "local:/Volumes/Backup/restic", environmentNames: []))
+        #expect(preflight(plan: p, env: env()) == .skip(.volumeNotMounted("Backup")))
+    }
+
+    /// A stale folder left at the mount point is not the drive.
+    @Test func aRepositoryOnAStaleMountPointFolderSkips() {
+        let p = plan(repository: Self.localFolder)
+        let e = env(existing: ["/Users/me", "/Volumes/Backup", "/Volumes/Backup/restic"])
+        #expect(preflight(plan: p, env: e) == .skip(.volumeNotMounted("Backup")))
+    }
+
+    @Test func aRepositoryOnAMountedVolumeRuns() {
+        let p = plan(repository: Self.localFolder)
+        #expect(preflight(plan: p, env: env(mounted: ["/Volumes/Backup"])) == .run)
+    }
+
+    /// The repository's drive is named before a source's: nothing can be backed up without it.
+    @Test func theRepositorysVolumeIsCheckedBeforeTheSources() {
+        let p = plan(sources: ["/Volumes/Photos/Library"], repository: Self.localFolder)
+        #expect(preflight(plan: p, env: env()) == .skip(.volumeNotMounted("Backup")))
+        #expect(preflight(plan: p, env: env(mounted: ["/Volumes/Backup"])) == .skip(.volumeNotMounted("Photos")))
+    }
+
+    /// A repository in a folder off `/Volumes`, or on another machine, has no volume to wait for.
+    @Test func aRepositoryElsewhereHasNoVolumeToCheck() {
+        #expect(preflight(plan: plan(repository: .raw(repository: "/Users/me/restic", environmentNames: [])), env: env()) == .run)
+        #expect(preflight(plan: plan(repository: Self.b2), env: env()) == .run)
+        #expect(preflight(plan: plan(repository: .raw(repository: "sftp:nas:/Volumes/Backup/restic", environmentNames: [])), env: env()) == .run)
     }
 
     @Test(arguments: [

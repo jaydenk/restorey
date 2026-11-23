@@ -365,16 +365,32 @@ extension AgentState {
 
     /// Changes one plan's history and saves `state.json`, through the write gate. The runner records
     /// every run through this.
+    ///
+    /// `keepingInMemory` is the runner's, for a run's own records: when the save fails (a full disk), the change is
+    /// kept in memory and the error still thrown. Dropped instead, a backup's `lastAttemptAt` would never move, so the
+    /// plan would be due again at every tick for as long as the disk stayed full, each run failing and sending its
+    /// `/fail` ping; and its record would be lost for good. Kept, the schedule and the alerts carry on from what
+    /// really happened, and the next save that succeeds writes all of it (the file is written whole). The app's own
+    /// changes (a pause, a confirmation) are not kept on a failure: the person is told it didn't save, and it didn't.
     @discardableResult
     func updateHistory(
-        _ id: UUID, _ change: @Sendable (inout PlanRunHistory) -> Void
+        _ id: UUID, keepingInMemory: Bool = false, _ change: @Sendable (inout PlanRunHistory) -> Void
     ) async throws -> AgentStatus {
         _ = try requirePlan(id)
         return try await serialisedWrite {
             _ = try requirePlan(id)
             var state = runState
             change(&state.plans[id, default: PlanRunHistory()])
-            try await saveState(state)
+            guard keepingInMemory else {
+                try await saveState(state)
+                return pushStatus()
+            }
+            do {
+                try await saveStateKeepingInMemory(state)
+            } catch {
+                pushStatus()
+                throw error
+            }
             return pushStatus()
         }
     }

@@ -646,9 +646,11 @@ The plan's Retention tab ("Keep" until Task 17c), with a help button at its top 
 with a plain-English summary under them that updates as you type ("Keeps the newest
 backup of each hour for the last 24 hours that have one, each day for the last 30 days that have one, …"; restic
 counts the hours, days, weeks and months that *have* a backup, not the last 24 hours of wall time, a count of 0
-leaves a rule out, and `RetentionSummary` words it); one quiet sentence that the weekly `restic check` (no
-`--read-data`) downloads the repository's snapshots, index and folder lists (tree data) with a temporary cache, never
-your files' contents, so it uses a little download allowance (restic 0.19.1 `check`); the prune switch, and for an
+leaves a rule out, and `RetentionSummary` words it); one quiet sentence about the weekly `restic check`: for a
+repository reached over the network (no `--read-data`), that it downloads the repository's snapshots, index and folder
+lists (tree data) with a temporary cache, never your files' contents, so it uses a little download allowance (restic
+0.19.1 `check`); for one in a folder or on a drive, that it also reads back part of the stored data so the whole backup
+is verified about once a year; and for both, that old backups are kept while a check has failed; the prune switch, and for an
 adopted repository how often old snapshots are tidied. Below
 them, **Earlier snapshots**: a preview, run when the tab appears and after a save changes the folders, host label or
 retention, lists each earlier group of the plan (its previous folder lists, and for an adopted plan this Mac's
@@ -890,7 +892,13 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
 2. Checks the plan's conditions (network, battery, mounted volumes, sources that exist). A skipped run (on
    battery, no network, an unmounted volume) is recorded but sends no check-in ping. The network conditions
    apply only to a repository on another machine (S3, B2, or a raw `sftp:`, `rest:`, `rclone:` and so on): a
-   repository in a local folder or on an external drive (a path, or `local:`) backs up with no network.
+   repository in a local folder or on an external drive (a path, or `local:`) backs up with no network. A
+   repository on a drive (`/Volumes/<name>/…`) needs that drive mounted, like a source there: without it the run
+   is skipped ("<name> isn't connected") and starts when the drive mounts, rather than reaching restic, which
+   would find no repository (exit 10) and stop the plan. The checks ask the file system about each folder, which
+   a network volume that has stopped answering can hold up for good, so they run on a thread of their own with a
+   10-second limit (`PlanRunner.checkedPreflight`): past it the backup fails with "a disk or network volume
+   didn't answer", and the runner stays free for every other plan, pause and cancel.
 3. Checks Full Disk Access by listing a protected folder (`~/Library/Safari`, `Mail` or `Messages`, never a
    file's contents). Without it the run fails with "Full Disk Access is missing" and restic doesn't run,
    because restic would otherwise save a snapshot of empty folders.
@@ -905,18 +913,47 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
    read many more files than the previous backup that saved data: `n >= 2m && n >= m + 100`, `m` being 0 if that
    backup wasn't a warning, and never skipped for a plan's first backup. The skip is its own History row, "Old
    snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.", shown on the Overview until a
-   later tidy runs), `prune` weekly when it is switched on, and a plain
-   `unlock` followed by `check` weekly. A successful prune is followed by `restic stats --mode raw-data`,
+   later tidy runs), `prune` weekly when it is switched on, and `check` weekly. While a plan's last `check`
+   failed, neither `forget` nor `prune` runs: the repository is known to be damaged, so nothing is removed from
+   it until a check passes again (the weekly check carries on). The check of a repository in a folder or on a
+   drive also reads back one part in 52 of the stored data (`--read-data-subset=n/52`, the part moving on each
+   week, `CheckSubset`), so damage on the drive is found by a check within a year rather than by a restore; a
+   repository reached over the network is checked for structure only, since reading it back is a download the
+   provider may charge for. A successful prune is followed by `restic stats --mode raw-data`,
    whose total (the stored size of the data the snapshots use, a little under what the provider counts,
    which includes unused packs and indexes) is the repository size the menu shows with its age. Each is its
    own run with its own log; a failed `check` raises its own alert and never turns the backup into a
    failure, and a failed `stats` raises none and keeps the size measured before (the reason goes to the
    agent log).
-6. Records every step in `state.json` as it ends and raises or clears the alerts.
+6. Records every step in `state.json` as it ends and raises or clears the alerts. If that save fails (a full
+   disk), the record is kept in memory and written by the next save that works, so the schedule moves on from
+   what really happened instead of finding the plan due again every minute.
+
+**An incomplete backup.** restic reports a folder it can't open as one unreadable item, whatever is inside it, so
+"1 file couldn't be read" can mean one file or most of a home folder. Its summary tells them apart: a backup that
+couldn't read everything (exit 3) and holds less than half the files, or half the bytes, of the plan's last
+complete backup is treated as incomplete (`BackupShrink`), not as a success with a footnote. It doesn't count
+towards "no successful backup in N days", its check-in ping is `/fail` ("incomplete backup"), `forget` and
+`prune` are held back ("Old snapshots weren't removed: the last backup is much smaller than the complete one
+before it (1 file, down from 501)."), and the menu, the Overview, History ("Backup incomplete") and the
+notification say "Much smaller than the last complete backup: 1 file, down from 501. A folder may be missing or
+unreadable". It stays measured against the last complete backup, so every run is flagged until one reads
+everything again. A backup that read everything (exit 0) is never flagged, however small: files you deleted are
+yours to delete. Nothing is compared for a last backup under 100 files or 100 MB.
+
+**Locks.** Restorey runs `restic unlock` (never `--remove-all`) only on evidence: before the next run on a
+repository where its own restic died without removing its lock, at start-up for a plan whose run was interrupted,
+and when restic itself reports the lock in its way as more than 40 minutes old (restic calls a lock stale after
+30 minutes without a refresh, and a live restic refreshes every 5; `RepositoryLock`). It is never run as routine,
+because `unlock` also removes a lock made on a machine with this Mac's hostname by a process that isn't running
+here, which can't tell a dead restic on this Mac from a live one on another Mac with the same name.
 
 A wrong repository password, a missing repository or unreadable backup keys (including a password the helper
 couldn't read from the Keychain) stop the plan until its repository or secrets are changed, or a later backup
-succeeds. A plan whose settings fail validation never runs either; only one saved by v0.1 can (a source inside its own
+succeeds. A stopped plan keeps its alert and shows no next run, but the scheduler tries it again by itself a day
+after its last attempt (`nextScheduledRun`), since what stopped it can also pass without anyone opening Settings
+(a share that was away, a keychain that wasn't ready); Back Up Now tries it at once. The agent also checks the
+retention counts itself (each 0 to 9999, not all 0), whatever a client sends. A plan whose settings fail validation never runs either; only one saved by v0.1 can (a source inside its own
 local repository), and it is reported the same way: stopped, with the reason, and the settings alert. Validation, and
 everything else that builds a status or names a folder in it (`SourcePaths.containsByPath`, `standardised`,
 `lastComponent`, `FolderDrop.name`, `DefaultExclusions.pattern(forFolder:)`), is string handling and never reads the
@@ -1034,7 +1071,8 @@ system, which is not a failure (no alert, no check-in ping; the backup is tried 
 started), and exits within 4 seconds, before launchd's 5-second limit (restic gets 2.5 seconds to honour
 SIGINT). A run already being paused keeps its pause, but its restic gets the same 2.5 seconds instead of the pause's 10. If the agent stops mid-run any other way (a crash, `kill -9`), its next start records
 that run as interrupted (an interrupted backup is a failure and sends its `/fail` ping) and runs a plain
-`restic unlock` (never `--remove-all`) once per repository, before it accepts any run. That unlock isn't a run of the plan: the menu and its icon don't show the plan backing up while it runs (a drain waits for it; deleting the plan meanwhile is refused as "still starting up", as Back Up Now is). Before exiting for an update, the agent finishes the restic step in
+`restic unlock` (never `--remove-all`) on that run's repository, before it accepts any run (a repository
+nothing was running against is left alone: see "Locks" above). That unlock isn't a run of the plan: the menu and its icon don't show the plan backing up while it runs (a drain waits for it; deleting the plan meanwhile is refused as "still starting up", as Back Up Now is). Before exiting for an update, the agent finishes the restic step in
 progress (a backup's maintenance waits for the next backup) and then waits up to 3 minutes for queued check-in
 pings.
 
@@ -1224,8 +1262,11 @@ repeat a recent notification. Each call to the notification centre gets 10 s; on
 as not delivered and never holds up a backup; while a call is still waiting for an answer, no second one is
 made, and a permission check that doesn't answer keeps the last answer it gave. A call still waiting after
 10 minutes is abandoned and tried afresh; an abandoned permission check shows "notifications off" until
-macOS answers again. If `config.json` or `state.json` can't be read, the agent posts
-one notification, "Restorey has stopped — its settings can't be read", on the same schedule.
+macOS answers again. If `config.json` can't be read, or `state.json` is from a newer Restorey, the agent posts
+one notification, "Restorey has stopped — its settings can't be read", on the same schedule. A `state.json`
+that is corrupt is different: it holds only the run history, pauses and alert bookkeeping, so the agent moves it
+aside untouched (`state.json.unreadable-<time>`), starts a new history, says so in `agent.log`, and backups
+carry on.
 
 **Which notifications are posted.** Three Mac-wide options (`notifications` in `config.json`) decide it:
 
@@ -1271,15 +1312,20 @@ daylight saving change never moves a run. It also looks again straight away:
 
 - **after waking from sleep**, once the network is back (it waits at most 2 minutes, then goes ahead), so a run
   missed while the Mac slept catches up without failing on a network that isn't up yet;
-- **when the network comes back** (the path goes from offline to online while the Mac is awake), running any
-  plan that was skipped for no network;
-- **when a volume mounts**, running any plan that was skipped because that drive wasn't plugged in;
+- **when the network comes back or changes** (offline to online, or a path that is no longer constrained or
+  expensive, or moves between Wi-Fi and Ethernet, while the Mac is awake), running any plan that was skipped for
+  the network: none, a low data one, or a Wi-Fi network in the skip list;
+- **when mains power comes back**, running any plan that was skipped for the battery;
+- **when a volume mounts**, running any plan that was skipped because that drive wasn't plugged in, whether it
+  holds a folder the plan backs up or the plan's repository;
 - when a plan is saved, its recovery kit is confirmed, or it is resumed.
 
 A skipped run (on battery below the plan's threshold, a constrained or expensive network such as a phone
 hotspot or Low Data Mode while the Mac-wide "skip on a constrained network" setting is on, a Wi-Fi network in
 the Mac-wide skip list, no network, an unmounted volume) is recorded and tried again at the next interval, or
-sooner when the network comes back or the volume mounts, as above. A backup that met another client's lock, was
+sooner when its condition ends, as above (a wake also runs the plans skipped for the network or the battery,
+since either may have changed while the Mac slept). Each goes through the same checks again, so one whose
+condition still holds is skipped again. A backup that met another client's lock, was
 stopped by the system at logout or shutdown, or was interrupted because the agent stopped mid-run, is retried 15
 minutes after it started (not at once, so
 something that kills the agent on every run can't loop); a paused plan runs as soon as its pause is up. One plan

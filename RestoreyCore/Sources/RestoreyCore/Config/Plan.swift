@@ -233,6 +233,12 @@ public enum PlanValidationError: Error, Equatable, Sendable {
     case uploadLimitNotPositive(kiB: Int)
     /// A source that is the plan's own local repository or lies inside it: backing it up would back up the backups.
     case sourceInsideRepository(String)
+    /// A retention count outside `Retention.countRange`. restic refuses a negative `--keep-…` outright, so every
+    /// `forget` would fail.
+    case retentionOutOfRange
+    /// Every retention count is 0: no policy at all. restic refuses to `forget` with none ("no policy was specified"),
+    /// so the plan's snapshots would never be thinned and every tidy would be recorded as a failure.
+    case retentionKeepsNothing
 }
 
 extension PlanValidationError {
@@ -248,6 +254,8 @@ extension PlanValidationError {
         case .uploadLimitNotPositive: "The upload limit must be more than 0 KiB/s"
         case .sourceInsideRepository(let path):
             "“\(FolderDrop.name(path))” is inside this plan’s backup repository. Choose a different folder"
+        case .retentionOutOfRange: "Each number of backups to keep must be a whole number from 0 to 9999"
+        case .retentionKeepsNothing: "Keep at least one snapshot: set one of the numbers to keep above 0"
         }
     }
 }
@@ -292,6 +300,13 @@ extension Plan {
             errors.append(.invalidFileType(type))
         }
         if let uploadLimitKiB, uploadLimitKiB <= 0 { errors.append(.uploadLimitNotPositive(kiB: uploadLimitKiB)) }
+        // The app's form checks these too (`ScheduleForm.retention`), but the agent never trusts a client for them.
+        let counts = [retention.hourly, retention.daily, retention.weekly, retention.monthly]
+        if counts.contains(where: { !Retention.countRange.contains($0) }) {
+            errors.append(.retentionOutOfRange)
+        } else if counts.allSatisfy({ $0 == 0 }) {
+            errors.append(.retentionKeepsNothing)
+        }
         return errors
     }
 
@@ -411,6 +426,9 @@ public enum ForgetCadence: String, Codable, Sendable, Equatable {
 }
 
 public struct Retention: Codable, Sendable, Equatable {
+    /// What each count may be: 0 leaves the rule out. The form's fields and the agent's validation share it.
+    public static let countRange = 0...9999
+
     public var hourly: Int
     public var daily: Int
     public var weekly: Int

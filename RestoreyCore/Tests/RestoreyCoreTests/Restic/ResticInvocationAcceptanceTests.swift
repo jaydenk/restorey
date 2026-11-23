@@ -105,11 +105,14 @@ struct ResticInvocationAcceptanceTests {
             ("forget-snapshots", .forgetSnapshots(ids: [String(repeating: "0", count: 64)])),
             ("prune", .prune),
             ("check", .check),
+            ("check-subset", .check),
             ("stats", .stats),
             ("unlock", .unlock),
         ]
         for (name, op) in sequence {
             if name == "forget" { try await seed() }
+            var context = context
+            if name == "check-subset" { context.checkReadDataSubset = CheckSubset.weekly(at: Date()) }
             let inv = makeInvocation(op, plan: plan, context: context)
             let r = try await run(restic, inv, dir: dir, tag: name)
             #expect(!r.stderr.contains("unknown flag"), "\(name): \(r.stderr)")

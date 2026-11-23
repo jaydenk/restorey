@@ -75,11 +75,16 @@ public enum PreflightResult: Equatable, Sendable {
 }
 
 /// Decides whether a due run should start. The checks run in a fixed order and the first that trips
-/// wins: network, then battery, then volumes and sources. So no network on a low battery is
+/// wins: network, then battery, then the repository's volume, then the sources' volumes and the sources. So no network on a low battery is
 /// `.noNetwork`. The network checks apply only to a repository that needs the network
 /// (`Repository.needsNetwork`), in this order: no network, a constrained or expensive network (when the
 /// Mac-wide `skipOnConstrainedNetwork` is on), then a Wi-Fi network in the Mac-wide skip list, matched
 /// ignoring case (`NetworkSettings.isSkipped(wiFiName:)`). The rules come from `env.networkSettings`.
+///
+/// A repository in a folder on `/Volumes/<name>` (a drive on this Mac) requires `/Volumes/<name>` to be a mount point,
+/// checked before the sources: without the drive restic finds no repository there (exit 10), which would stop the
+/// plan as if its address were wrong, and plugging the drive back in would not start it again. Skipped instead, the
+/// plan runs as soon as the volume mounts (`NudgeReason.volumeMounted`).
 ///
 /// Every source on `/Volumes/<name>` (the path itself or anything below it) requires `/Volumes/<name>`
 /// to be a mount point, whether or not the path exists. When the drive is unplugged, macOS can leave
@@ -116,6 +121,11 @@ public func preflight(plan: Plan, env: PreflightEnvironment) -> PreflightResult 
         }
     }
 
+    if let repositoryPath = plan.repository.localFolderPath, let volume = volumeName(of: repositoryPath),
+        !env.isMountPoint("/Volumes/\(volume)")
+    {
+        return .skip(.volumeNotMounted(volume))
+    }
     for source in plan.sources {
         if let volume = volumeName(of: source), !env.isMountPoint("/Volumes/\(volume)") {
             return .skip(.volumeNotMounted(volume))

@@ -67,6 +67,8 @@ extension PlanRunner {
             context.repositoryLinkTarget = await repositoryLinkTarget(plan)
             context.otherFileSystemMountPoints = await otherFileSystemMountPoints(plan)
         }
+        // A check of a repository on this Mac also reads back part of its pack files (`CheckSubset`).
+        if op == .check, !plan.repository.needsNetwork { context.checkReadDataSubset = CheckSubset.weekly(at: startedAt) }
         var limitLine: String?
         if plan.repository.needsNetwork {
             // Resolved (with a speed test first when one is needed) before this command registers, so a second backup
@@ -119,6 +121,15 @@ extension PlanRunner {
                 summary: finished.summary, errors: finished.messages,
                 droppedArchivalErrors: finished.droppedArchivalErrorCount, exitErrorMessage: finished.exitErrorMessage)
             if finished.terminatedBySignal != nil { needsUnlock.insert(session.key) }
+            // A lock restic itself reports as older than its stale timeout is held by nothing alive, whichever
+            // machine made it: the next run here removes it first (`RepositoryLock`). A younger lock is left alone.
+            if outcome == .locked, let lock = finished.exitErrorMessage.flatMap(RepositoryLock.parse), lock.isStale,
+                needsUnlock.insert(session.key).inserted
+            {
+                deps.agentInfo(
+                    "The lock on the repository of plan \(plan.id.uuidString) is \(Int(lock.age / 60)) minutes old, past "
+                        + "restic’s 30 minutes for a stale lock: the next run there removes stale locks first")
+            }
         } catch {
             outcome = .failed(
                 exitCode: Self.startFailureExitCode, reason: "Restorey couldn’t start restic: \(error.localizedDescription)")

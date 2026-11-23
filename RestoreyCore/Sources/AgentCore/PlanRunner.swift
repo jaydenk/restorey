@@ -7,7 +7,8 @@ import RestoreyCore
 /// 1. refusals that need no restic: an invalid plan (Ruling R7) or an unconfirmed recovery kit;
 /// 2. `preflight`;
 /// 3. the Full Disk Access probe (missing: a failure and the `fullDiskAccessMissing` alert, no restic);
-/// 4. the repository's queue; in its slot, a plain `unlock` first if a restic died there by a signal;
+/// 4. the repository's queue; in its slot, a plain `unlock` first if a restic died there by a signal, or restic
+///    reported a lock there older than its own stale timeout (`needsUnlock`);
 /// 5. the items apps mark as not for backup, looked for (bounded, off the cooperative pool) when the plan skips them,
 ///    and passed to restic in a file of their own, removed when restic has finished (Task 15c);
 /// 6. the backup, classified (there is no check-in `/start` ping, Ruling R57);
@@ -15,8 +16,7 @@ import RestoreyCore
 /// 8. the check-in end ping, as soon as the backup's record is committed (Ruling R37);
 /// 9. in the same queue slot, after a successful backup: setup's confirmed removal of earlier snapshots
 ///    when one is waiting (PlanRunner+EarlierSnapshots.swift), then `forget`, `prune` (then `stats`, for the
-///    repository size, when it succeeded) and a plain `unlock` followed by `check`, when each is due
-///    (`maintenance`).
+///    repository size, when it succeeded) and `check`, when each is due (`maintenance`).
 ///
 /// No restic step starts while the agent is winding down (`isWindingDown`: draining, or its executable
 /// replaced), because restic would run the replaced helper, which this agent refuses (Ruling R55). The
@@ -41,6 +41,8 @@ import RestoreyCore
 public actor PlanRunner {
     static let fullDiskAccessMissing = "Full Disk Access is missing"
     static let keychainUnreadable = "Couldn’t read the backup keys from the Keychain"
+    static let diskNotAnswering =
+        "Restorey couldn’t check this plan’s folders: a disk or network volume didn’t answer"
     /// The exit code of a run that restic never ran for (refused, or restic couldn't start).
     static let startFailureExitCode: Int32 = RunOutcome.notStartedExitCode
     static let day: TimeInterval = 86_400
@@ -63,6 +65,9 @@ public actor PlanRunner {
     /// Set once a backup has logged that the repository's link check got no answer (timed out, or an earlier one is
     /// stuck); cleared by the next check that does answer, so one stuck episode logs one line, not one per backup.
     var loggedStuckLinkCheck = false
+    /// One outstanding set of pre-run checks per plan (`checkedPreflight`): a plan whose volume has stopped answering
+    /// holds one blocked thread, not one more at every attempt, and never another plan's checks.
+    var preflightGates: [UUID: OneOutstandingGate] = [:]
     /// The latest background run `backUpNow` started, by plan.
     var background: [UUID: Task<RunRecord, Never>] = [:]
     /// Plans to back up (trigger `.manual`) as soon as their run, being paused, has ended: a Resume that
@@ -71,8 +76,10 @@ public actor PlanRunner {
     /// The last ping queued, by plan; the next one waits for it.
     var pingTails: [UUID: Task<Void, Never>] = [:]
     /// Repositories where a restic died by a signal (our SIGKILL, a crash), so its lock may be left
-    /// behind: the next run there starts with a plain `unlock`. An honoured SIGINT removes restic's own
-    /// lock (docs/spike-findings.md), so a clean pause doesn't land here.
+    /// behind, or where restic reported a lock older than its stale timeout (`RepositoryLock.isStale`): the next
+    /// run there starts with a plain `unlock`. An honoured SIGINT removes restic's own
+    /// lock (docs/spike-findings.md), so a clean pause doesn't land here. These are the only unlocks besides
+    /// recovery's for an interrupted run: `unlock` is never run as routine.
     var needsUnlock: Set<String> = []
     /// `recoverAfterStart`, while it runs and after: runs wait for it.
     var recovery: Task<Void, Never>?
@@ -188,12 +195,11 @@ public actor PlanRunner {
 
     /// On agent start, before the runner is attached to the state: turns every run still marked in
     /// progress into an `.interrupted` record (an interrupted backup also sends its `/fail` ping), then
-    /// runs a plain `unlock` once per repository, through its queue (Review Focus 3). Calling it again
-    /// waits for the first call.
+    /// runs a plain `unlock` once per repository that had one, through its queue (Review Focus 3). Calling it
+    /// again waits for the first call.
     ///
-    /// Repositories of plans that may run (valid, recovery kit confirmed) and of any plan that had an
-    /// interrupted run are unlocked. A plain unlock removes only stale locks, never another client's
-    /// live one. An unlock that can't run is logged in the agent log.
+    /// Only the repositories of plans that had an interrupted run are unlocked: the restic of that run may have
+    /// died with its lock in place. An unlock that can't run is logged in the agent log.
     public func recoverAfterStart() async {
         if let recovery { return await recovery.value }
         let task = Task { await recover() }

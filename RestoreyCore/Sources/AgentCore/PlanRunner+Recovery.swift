@@ -29,9 +29,11 @@ extension PlanRunner {
             }
         }
 
+        // Only where a run was interrupted: this agent's last restic there may have died with its lock in place. A
+        // repository nothing was running against is left alone, because `unlock` can't tell a dead process here
+        // from a live one on another Mac with this Mac's hostname (`RepositoryLock`).
         var unlocked: Set<String> = []
-        for (plan, _) in entries
-        where plan.validationErrors().isEmpty && (plan.recoveryKitConfirmedAt != nil || interrupted.contains(plan.id)) {
+        for (plan, _) in entries where plan.validationErrors().isEmpty && interrupted.contains(plan.id) {
             let key = RepositoryQueues.key(for: plan.repository)
             guard !unlocked.contains(key) else { continue }
             // Not a run of the plan (L168): registered like the measurement after an adopt, so a drain and the system

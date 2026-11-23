@@ -54,7 +54,7 @@ public struct ScheduleForm: Sendable, Equatable {
     /// A retention count: a whole number from 0 to 9,999.
     public static func countProblem(_ text: String) -> String? {
         let typed = text.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(typed), typed.allSatisfy(\.isASCII), (0...9999).contains(value) else {
+        guard let value = Int(typed), typed.allSatisfy(\.isASCII), Retention.countRange.contains(value) else {
             return "Enter a whole number from 0 to 9999."
         }
         return nil

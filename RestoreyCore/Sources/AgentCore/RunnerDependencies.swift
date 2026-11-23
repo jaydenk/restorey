@@ -24,6 +24,10 @@ public struct RunnerDependencies: Sendable {
     public var logSubsystem: String
     public var fdaProbe: @Sendable () -> FDAProbeResult
     public var preflightEnvironment: @Sendable () async -> PreflightEnvironment
+    /// Seconds a backup's pre-run checks may take (`preflight` asks the file system whether each source exists and
+    /// whether its volume is mounted, which a network volume that has stopped answering can hold up for good) before
+    /// the backup fails as "a disk didn't answer" (`PlanRunner.checkedPreflight`).
+    public var preflightDeadline: TimeInterval
     public var now: @Sendable () -> Date
     /// How long restic gets to honour SIGINT before SIGKILL (global constraints: 10 s).
     public var interruptGracePeriod: Duration
@@ -74,6 +78,7 @@ public struct RunnerDependencies: Sendable {
         cacheDirectory: URL, credentialsDirectory: URL, homeDirectory: URL, logSubsystem: String,
         fdaProbe: @escaping @Sendable () -> FDAProbeResult,
         preflightEnvironment: @escaping @Sendable () async -> PreflightEnvironment,
+        preflightDeadline: TimeInterval = LinkResolver.defaultDeadline,
         now: @escaping @Sendable () -> Date,
         interruptGracePeriod: Duration = .seconds(10),
         sleepPrevention: SleepPrevention? = nil,
@@ -104,6 +109,7 @@ public struct RunnerDependencies: Sendable {
         self.logSubsystem = logSubsystem
         self.fdaProbe = fdaProbe
         self.preflightEnvironment = preflightEnvironment
+        self.preflightDeadline = preflightDeadline
         self.now = now
         self.interruptGracePeriod = interruptGracePeriod
         self.sleepPrevention = sleepPrevention

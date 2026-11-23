@@ -50,6 +50,23 @@ struct HistoryPresentationTests {
             locale: Self.locale).count == 1)
     }
 
+    /// A warning backup much smaller than the last complete one (`BackupShrink`) isn't "Backed up".
+    @Test func aShrunkBackupReadsAsIncomplete() {
+        var shrunk = Self.record(.warning(unreadable: 1))
+        shrunk.shrink = BackupShrink(files: 1, previousFiles: 1_320_000, bytes: 1, previousBytes: 2)
+        let row = Self.row(shrunk)
+        #expect(row.outcome == "Backup incomplete")
+        #expect(row.kind == .warning)
+        #expect(row.note
+            == "Much smaller than the last complete backup: 1 file, down from 1,320,000. A folder may be missing or "
+            + "unreadable · 1 file couldn’t be read")
+
+        let held = Self.row(Self.record(
+            .skipped(.forgetHeldBackShrunk(files: 1, previous: 501)), .forget(dryRun: false), seconds: 0, logFile: ""))
+        #expect(held.operation == "Tidy")
+        #expect(held.kind == .skipped)
+    }
+
     // MARK: Task 16b: the files that couldn't be read
 
     @Test func aWarningRowWithItemsCarriesThemForTheSheet() {

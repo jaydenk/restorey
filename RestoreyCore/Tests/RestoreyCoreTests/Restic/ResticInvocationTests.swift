@@ -311,6 +311,29 @@ struct ResticInvocationTests {
         #expect(inv(.check).arguments == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m"])
     }
 
+    /// A check reads back part of the pack files only when the runner asks for it (a repository on this Mac).
+    @Test func checkReadsBackASubsetOnlyWhenAsked() {
+        var context = Self.context
+        #expect(!inv(.check, nil, context).arguments.contains { $0.hasPrefix("--read-data") })
+        context.checkReadDataSubset = "17/52"
+        #expect(inv(.check, nil, context).arguments
+            == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m", "--read-data-subset=17/52"])
+        // No other command takes it.
+        for op in [ResticOperation.backup, .prune, .forget(dryRun: false), .stats, .unlock] {
+            #expect(!inv(op, nil, context).arguments.contains { $0.hasPrefix("--read-data") }, "\(op)")
+        }
+    }
+
+    /// One group in 52, the next each week, so a year of weekly checks reads every pack once.
+    @Test func theWeeklySubsetMovesOnEachWeekAndCoversEveryGroupInAYear() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let groups = (0..<52).map { CheckSubset.weekly(at: start.addingTimeInterval(Double($0) * 7 * 86_400)) }
+        #expect(Set(groups) == Set((1...52).map { "\($0)/52" }))
+        #expect(CheckSubset.weekly(at: start) == CheckSubset.weekly(at: start.addingTimeInterval(3600)))
+        // Before 1970 still gives a group restic takes (1...52).
+        #expect(CheckSubset.weekly(at: Date(timeIntervalSince1970: -1)) == "52/52")
+    }
+
     /// Ruling P2-9: the repository's size, repository-wide (no `--host`), waiting for a lock like maintenance.
     @Test func statsArguments() {
         let args = inv(.stats).arguments
@@ -554,6 +577,22 @@ struct ResticInvocationTests {
         }
         var p = plan()
         p.fileTypeExclusions = ["DMG", " iso", "tar.gz"]
+        #expect(p.validationErrors().isEmpty)
+    }
+
+    /// The agent checks retention itself, whatever a client sent: restic refuses a negative count and an empty
+    /// policy, so either would fail every `forget` (verified against restic 0.19.1).
+    @Test func retentionIsValidatedByTheAgent() {
+        var p = plan()
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 0)
+        #expect(p.validationErrors() == [.retentionKeepsNothing])
+        p.retention = Retention(hourly: -1, daily: 30, weekly: 52, monthly: 120)
+        #expect(p.validationErrors() == [.retentionOutOfRange])
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 10_000)
+        #expect(p.validationErrors() == [.retentionOutOfRange])
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 1)
+        #expect(p.validationErrors().isEmpty)
+        p.retention = Retention(hourly: 9999, daily: 9999, weekly: 9999, monthly: 9999)
         #expect(p.validationErrors().isEmpty)
     }
 

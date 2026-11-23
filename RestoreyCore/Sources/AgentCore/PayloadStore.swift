@@ -1,3 +1,4 @@
+import Foundation
 import RestoreyCore
 
 /// The payload of `config.json` (schema `ConfigMigrations.currentVersion`): `{"network":{…},"plans":[…]}`.
@@ -32,6 +33,9 @@ public protocol PayloadStore<Payload>: Sendable {
     /// Nil when there is no file.
     func load() async throws -> Payload?
     func save(_ payload: Payload) async throws
+    /// Moves the file aside so a new one can be started (`VersionedStore.setAside`); nil when there was no file.
+    @discardableResult
+    func setAside(at date: Date) async throws -> URL?
 }
 
 extension VersionedStore: PayloadStore {}

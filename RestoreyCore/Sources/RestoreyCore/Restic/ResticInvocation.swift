@@ -43,6 +43,10 @@ public struct ResticContext: Sendable {
     /// actor. With one file system on, `backup` leaves each out as a literal folder, so restic never reads the
     /// mount-point folder from the mounted file system; with it off, restic backs up what is inside them.
     public var otherFileSystemMountPoints: [String]
+    /// The part of the repository's pack files a `check` also reads back and verifies, as restic's
+    /// `--read-data-subset` takes it (`CheckSubset.weekly`: "17/52"). Nil: the check reads no pack data. The runner
+    /// sets it for a repository in a folder or on a drive, where reading costs no download.
+    public var checkReadDataSubset: String?
 
     public init(
         cacheDirectory: URL,
@@ -55,7 +59,8 @@ public struct ResticContext: Sendable {
         maintenanceRetryLock: String = "5m",
         notForBackupExcludeFile: URL? = nil,
         repositoryLinkTarget: String? = nil,
-        otherFileSystemMountPoints: [String] = []
+        otherFileSystemMountPoints: [String] = [],
+        checkReadDataSubset: String? = nil
     ) {
         self.cacheDirectory = cacheDirectory
         self.helperExecutable = helperExecutable
@@ -68,6 +73,7 @@ public struct ResticContext: Sendable {
         self.repositoryLinkTarget = repositoryLinkTarget
         self.notForBackupExcludeFile = notForBackupExcludeFile
         self.otherFileSystemMountPoints = otherFileSystemMountPoints
+        self.checkReadDataSubset = checkReadDataSubset
     }
 }
 
@@ -259,6 +265,8 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         args = ["prune"] + common(context) + cleanupCache + packSize(plan) + ["--retry-lock", context.maintenanceRetryLock]
     case .check:
         args = ["check"] + common(context) + cleanupCache + ["--retry-lock", context.maintenanceRetryLock]
+        // Joined with `=`, like every value that isn't a number of the builder's own.
+        if let subset = context.checkReadDataSubset { args.append("--read-data-subset=\(subset)") }
     case .snapshots(let allHosts):
         args = ["snapshots"] + common(context)
         if !allHosts { args.append("--host=\(plan.hostLabel)") }
@@ -273,6 +281,28 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
     }
 
     return ResticInvocation(arguments: args, environment: environment(plan: plan, context: context))
+}
+
+/// Which part of a repository's pack files the weekly `check` reads back (`ResticContext.checkReadDataSubset`).
+///
+/// A plain `check` verifies the repository's structure: snapshots, index and folder lists, and that every pack file
+/// is there at its expected size. It never reads what is in the packs, so a pack damaged where it is stored (a
+/// failing drive, bit rot) is found only when a restore needs it. `--read-data-subset=n/t` also reads and verifies
+/// the packs of group `n` of `t` (restic 0.19.1 `cmd_check.go`: groups by the pack ID's first byte, `t` up to 256).
+/// One group in 52 a week, the group moving on each week, reads the whole repository about once a year.
+///
+/// Only for a repository on this Mac (`!Repository.needsNetwork`): reading a folder or a drive costs nothing, while
+/// reading from a storage service is a download the provider may charge for, about 2% of the repository a week.
+public enum CheckSubset {
+    public static let groups = 52
+
+    /// "n/52" for the week `date` is in: weeks counted from 1 January 1970, so each week has the next group and
+    /// nothing has to be remembered between checks.
+    public static func weekly(at date: Date) -> String {
+        let week = Int((date.timeIntervalSince1970 / (7 * 86_400)).rounded(.down))
+        let group = ((week % groups) + groups) % groups + 1
+        return "\(group)/\(groups)"
+    }
 }
 
 /// restic's `--cleanup-cache` removes its old cache directories (restic's global flag, present in 0.19.1), so the cache

@@ -52,6 +52,10 @@ public struct AlertContent: Sendable, Equatable {
     /// Both are quiet (`playsSound` false): an hourly backup shouldn’t chime.
     public static func backupFinished(plan: Plan, record: RunRecord, calendar: Calendar, locale: Locale) -> AlertContent? {
         let body: String
+        // Much smaller than the last complete backup (`BackupShrink`): said as that, never as "Backed up".
+        if let shrink = record.shrink {
+            return event(plan: plan, title: "Backup incomplete — \(plan.name)", body: shrink.sentence(locale: locale))
+        }
         switch record.outcome {
         case .success(snapshotID: .some):
             body = "Finished at \(DisplayFormat.time(record.endedAt, calendar: calendar, locale: locale))"

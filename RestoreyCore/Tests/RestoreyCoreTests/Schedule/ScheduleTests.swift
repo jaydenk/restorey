@@ -189,6 +189,47 @@ struct ScheduleTests {
         #expect(nextRunDate(plan: plan(), history: h, now: Self.now) == until)
     }
 
+    // MARK: A stopped plan is tried again once a day (`nextScheduledRun`)
+
+    @Test func theSchedulerTriesAStoppedPlanAgainADayAfterItsLastAttempt() {
+        let last = Self.now.addingTimeInterval(-2 * Self.hour)
+        var h = history(lastAttempt: last, latest: .repositoryMissing)
+        h.stoppedReason = "There’s no restic repository at this plan’s address"
+        // The status still shows no next run.
+        #expect(nextRunDate(plan: plan(), history: h, now: Self.now) == .distantFuture)
+        #expect(nextScheduledRun(plan: plan(), history: h, now: Self.now) == last.addingTimeInterval(24 * Self.hour))
+        // A day on, it is due.
+        let later = last.addingTimeInterval(25 * Self.hour)
+        #expect(nextScheduledRun(plan: plan(), history: h, now: later) == later)
+    }
+
+    @Test func aPlanThatIsntStoppedIsScheduledAsBefore() {
+        let last = Self.now.addingTimeInterval(-600)
+        let h = history(lastAttempt: last)
+        #expect(nextScheduledRun(plan: plan(), history: h, now: Self.now) == nextRunDate(plan: plan(), history: h, now: Self.now))
+    }
+
+    @Test func aStoppedPlanThatMayNotRunIsNeverScheduled() {
+        var h = history(lastAttempt: Self.now.addingTimeInterval(-48 * Self.hour), latest: .wrongPassword)
+        h.stoppedReason = "The repository password is wrong"
+        #expect(nextScheduledRun(plan: plan(confirmed: false), history: h, now: Self.now) == .distantFuture)
+        #expect(nextScheduledRun(plan: plan(sources: []), history: h, now: Self.now) == .distantFuture)
+    }
+
+    @Test func aStoppedPlansPauseIsHonouredFirst() {
+        var h = history(lastAttempt: Self.now.addingTimeInterval(-48 * Self.hour), latest: .wrongPassword)
+        h.stoppedReason = "The repository password is wrong"
+        h.pausedUntil = Self.now.addingTimeInterval(2 * Self.hour)
+        #expect(nextScheduledRun(plan: plan(), history: h, now: Self.now) == Self.now.addingTimeInterval(2 * Self.hour))
+    }
+
+    /// A clock that went backwards counts the day from now, as `nextRunDate` does for the interval.
+    @Test func aStoppedPlansRetryIsCountedFromNowWhenTheClockWentBackwards() {
+        var h = history(lastAttempt: Self.now.addingTimeInterval(72 * Self.hour), latest: .wrongPassword)
+        h.stoppedReason = "The repository password is wrong"
+        #expect(nextScheduledRun(plan: plan(), history: h, now: Self.now) == Self.now.addingTimeInterval(24 * Self.hour))
+    }
+
     @Test func stoppedPlanNeverRuns() {
         var h = PlanRunHistory()
         h.stoppedReason = "Wrong password"

@@ -4,7 +4,8 @@ import Foundation
 /// that an agent being replaced won't start (`agentUpdating`, Ruling R55).
 /// JSON: `{"type":"onBattery"}`, `{"type":"batteryBelow","percent":20}`,
 /// `{"type":"volumeNotMounted","volume":"Backup"}`, `{"type":"agentUpdating"}`,
-/// `{"type":"skippedWiFi","name":"Home"}`, `{"type":"forgetHeldBack","unreadable":412,"previous":3}`.
+/// `{"type":"skippedWiFi","name":"Home"}`, `{"type":"forgetHeldBack","unreadable":412,"previous":3}`,
+/// `{"type":"forgetHeldBackShrunk","files":1,"previous":501}`.
 public enum SkipReason: Codable, Sendable, Equatable {
     case onBattery
     case batteryBelow(Int)
@@ -22,6 +23,10 @@ public enum SkipReason: Codable, Sendable, Equatable {
     /// thin out the good snapshots (`PlanRunner.forgetHeldBack`). Carries this backup's unreadable count and the
     /// previous one's. Recorded on the skipped `forget`, never on a backup.
     case forgetHeldBack(unreadable: Int, previous: Int)
+    /// A backup that couldn't read everything holds less than half of the last complete one (`BackupShrink`), so the
+    /// `forget` (and the prune after it) that would have followed was not run. Carries this backup's file count and
+    /// the last complete one's. Recorded on the skipped `forget`, never on a backup.
+    case forgetHeldBackShrunk(files: Int, previous: Int)
 
     /// The sentence shown for a skipped run, in the menu, run logs and alerts.
     public var summary: String {
@@ -36,10 +41,30 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case .skippedWiFi(let name): "Skipped on Wi-Fi “\(name)”"
         case .forgetHeldBack(let unreadable, let previous):
             "Old snapshots weren’t removed: \(unreadable) files couldn’t be read, up from \(previous) last time."
+        case .forgetHeldBackShrunk(let files, let previous):
+            "Old snapshots weren’t removed: the last backup is much smaller than the complete one before it "
+                + "(\(files) \(files == 1 ? "file" : "files"), down from \(previous))."
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case type, percent, volume, name, unreadable, previous }
+    /// A skip for the network: none, a low data one, or a Wi-Fi network in the skip list. The scheduler runs such a
+    /// plan again when the network comes back or changes.
+    public var isForNetwork: Bool {
+        switch self {
+        case .noNetwork, .constrainedNetwork, .skippedWiFi: true
+        default: false
+        }
+    }
+
+    /// A skip for the battery. The scheduler runs such a plan again when mains power comes back.
+    public var isForPower: Bool {
+        switch self {
+        case .onBattery, .batteryBelow: true
+        default: false
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case type, percent, volume, name, unreadable, previous, files }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +79,9 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case "forgetHeldBack":
             self = .forgetHeldBack(
                 unreadable: try c.decode(Int.self, forKey: .unreadable), previous: try c.decode(Int.self, forKey: .previous))
+        case "forgetHeldBackShrunk":
+            self = .forgetHeldBackShrunk(
+                files: try c.decode(Int.self, forKey: .files), previous: try c.decode(Int.self, forKey: .previous))
         case let other: throw UnknownCase.error(kind: "skip reason", name: other, in: c, forKey: .type)
         }
     }
@@ -77,6 +105,10 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case .forgetHeldBack(let unreadable, let previous):
             try c.encode("forgetHeldBack", forKey: .type)
             try c.encode(unreadable, forKey: .unreadable)
+            try c.encode(previous, forKey: .previous)
+        case .forgetHeldBackShrunk(let files, let previous):
+            try c.encode("forgetHeldBackShrunk", forKey: .type)
+            try c.encode(files, forKey: .files)
             try c.encode(previous, forKey: .previous)
         }
     }
@@ -246,13 +278,17 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
     /// other run, when restic printed no verbose lines, and for records written before it existed. Omitted from JSON
     /// when nil.
     public var biggestAdditions: BiggestAdditions?
+    /// Set on a warning backup that holds less than half of the last complete one (`BackupShrink`): it is incomplete,
+    /// not a success with a footnote. Nil for every other run and for records written before it existed. Omitted from
+    /// JSON when nil.
+    public var shrink: BackupShrink?
 
     public init(
         id: UUID, planID: UUID, operation: ResticOperation, trigger: RunTrigger,
         startedAt: Date, endedAt: Date, outcome: RunOutcome, summary: BackupSummary?, logFile: String,
         droppedLogLines: Int = 0, cloudOnlySkipped: CloudOnlyCount? = nil,
         markedNotForBackupSkipped: Int? = nil, unreadableItems: [UnreadableItem]? = nil,
-        biggestAdditions: BiggestAdditions? = nil
+        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil
     ) {
         self.id = id
         self.planID = planID
@@ -268,18 +304,22 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         self.markedNotForBackupSkipped = markedNotForBackupSkipped
         self.unreadableItems = unreadableItems
         self.biggestAdditions = biggestAdditions
+        self.shrink = shrink
     }
 
     /// True for the record of a `forget` that wasn't run because many more files couldn't be read than last time
-    /// (`SkipReason.forgetHeldBack`): a note on the tidy, not a skipped backup.
+    /// (`SkipReason.forgetHeldBack`) or the backup came out much smaller than the last complete one
+    /// (`SkipReason.forgetHeldBackShrunk`): a note on the tidy, not a skipped backup.
     public var isForgetHeldBack: Bool {
-        if case .skipped(.forgetHeldBack) = outcome { return true }
-        return false
+        switch outcome {
+        case .skipped(.forgetHeldBack), .skipped(.forgetHeldBackShrunk): true
+        default: false
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, planID, operation, trigger, startedAt, endedAt, outcome, summary, logFile, droppedLogLines, cloudOnlySkipped
-        case markedNotForBackupSkipped, unreadableItems, biggestAdditions
+        case markedNotForBackupSkipped, unreadableItems, biggestAdditions, shrink
     }
 
     public init(from decoder: any Decoder) throws {
@@ -298,6 +338,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         markedNotForBackupSkipped = try c.decodeIfPresent(Int.self, forKey: .markedNotForBackupSkipped)
         unreadableItems = try c.decodeIfPresent([UnreadableItem].self, forKey: .unreadableItems)
         biggestAdditions = try c.decodeIfPresent(BiggestAdditions.self, forKey: .biggestAdditions)
+        shrink = try c.decodeIfPresent(BackupShrink.self, forKey: .shrink)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -316,6 +357,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(markedNotForBackupSkipped, forKey: .markedNotForBackupSkipped)
         try c.encodeIfPresent(unreadableItems, forKey: .unreadableItems)
         try c.encodeIfPresent(biggestAdditions, forKey: .biggestAdditions)
+        try c.encodeIfPresent(shrink, forKey: .shrink)
     }
 }
 

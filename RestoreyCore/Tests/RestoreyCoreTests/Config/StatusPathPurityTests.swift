@@ -60,6 +60,8 @@ struct StatusPathPurityTests {
         // queue, and never part of building a status (which reads memory).
         "RestoreyCore/Config/VersionedStore.swift": [
             "FileManager.default.attributesOfItem(atPath: backup.path)", "FileManager.default.fileExists(atPath: fileURL.path)",
+            // `setAside`: once, at start-up, for a `state.json` that couldn't be read, before any status exists.
+            "FileManager.default.fileExists(atPath: target.path)",
         ],
         // The cloud-only count walks the sources on a thread of its own, under a deadline and one walk at a time.
         "RestoreyCore/Restic/CloudOnlyCount.swift": ["(path as NSString).standardizingPath"],

@@ -56,6 +56,7 @@ struct AgentStateTests {
         init(_ inner: VersionedStore<Payload>) { self.inner = inner }
 
         func load() async throws -> Payload? { try await inner.load() }
+        func setAside(at date: Date) async throws -> URL? { try await inner.setAside(at: date) }
 
         func save(_ payload: Payload) async throws {
             saveCount += 1
@@ -1131,17 +1132,59 @@ struct AgentStateTests {
         await state.prepareForRestart()
     }
 
-    @Test func corruptStateFileIsAConfigErrorToo() async throws {
+    /// `state.json` holds only what the agent remembers between runs: a corrupt one is moved aside, untouched, and a
+    /// new history begun, rather than every backup stopping until someone repairs it by hand.
+    @Test func aCorruptStateFileIsSetAsideAndBackupsCarryOn() async throws {
         let dir = try TempDirectory()
         let clock = TestClock()
         let seeded = await Self.makeState(dir, clock: clock)
         let plan = Self.plan(now: clock.now)
         _ = try await seeded.savePlan(Self.request(plan))
+        _ = try await seeded.confirmRecoveryKit(plan.id)
+        _ = try await seeded.pause(plan.id, for: .oneHour)
         try Data("{not json".utf8).write(to: dir.state)
         let configBefore = try Data(contentsOf: dir.config)
 
         let state = await Self.makeState(dir, clock: clock)
         let status = await state.status()
+        #expect(status.configError == nil)
+        #expect(status.plans.map(\.plan.id) == [plan.id])
+        #expect(status.plans.first?.phase == .idle)
+        // Due at once: the history, and the pause in it, are gone.
+        #expect(status.plans.first?.nextRunAt == clock.now)
+
+        // The unreadable file is kept, byte for byte, under a name that says what it is.
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.url.path)
+        let aside = try #require(names.first { $0.hasPrefix("state.json.unreadable-") })
+        #expect(try Data(contentsOf: dir.url.appendingPathComponent(aside)) == Data("{not json".utf8))
+        #expect(await state.stateSetAside?.contains(aside) == true)
+        #expect(!FileManager.default.fileExists(atPath: dir.state.path))
+        #expect(try Data(contentsOf: dir.config) == configBefore)
+
+        // Everything works again, and the next change writes a new state.json.
+        try await state.beginRun(planID: plan.id)
+        await state.endRun(planID: plan.id)
+        _ = try await state.pause(plan.id, for: .oneHour)
+        let reloaded = await Self.makeState(dir, clock: clock)
+        #expect(await reloaded.status().configError == nil)
+        #expect(await reloaded.stateSetAside == nil)
+        #expect(try await reloaded.runInputs(plan.id).history.pausedUntil != nil)
+    }
+
+    /// A `state.json` from a newer Restorey is a downgrade, not damage: left where it is, as before.
+    @Test func aNewerStateFileIsStillAConfigError() async throws {
+        let dir = try TempDirectory()
+        let clock = TestClock()
+        let seeded = await Self.makeState(dir, clock: clock)
+        let plan = Self.plan(now: clock.now)
+        _ = try await seeded.savePlan(Self.request(plan))
+        let newer = Data(#"{"schemaVersion": 99, "payload": {"plans": {}}}"#.utf8)
+        try newer.write(to: dir.state)
+        let configBefore = try Data(contentsOf: dir.config)
+
+        let state = await Self.makeState(dir, clock: clock)
+        let status = await state.status()
+        #expect(await state.stateSetAside == nil)
         #expect(status.configError?.contains("state.json") == true)
         // The plans are still listed, each stopped with the reason.
         #expect(status.plans.map(\.plan) == [plan])
@@ -1158,7 +1201,42 @@ struct AgentStateTests {
         await #expect { try await state.deletePlan(plan.id) } throws: { Self.message($0) == refused }
         await #expect { try await state.beginRun(planID: plan.id) } throws: { Self.message($0) == refused }
         #expect(try Data(contentsOf: dir.config) == configBefore)
-        #expect(try Data(contentsOf: dir.state) == Data("{not json".utf8))
+        #expect(try Data(contentsOf: dir.state) == newer)
+    }
+
+    /// The runner's records survive a save that fails (a full disk): kept in memory, so the schedule moves on, and
+    /// written by the next save that works. The app's own changes are not kept: it is told they didn't save.
+    @Test func aRunsRecordIsKeptInMemoryWhenItsSaveFails() async throws {
+        let dir = try TempDirectory()
+        let clock = TestClock()
+        let stateStore = ControlledStore(AgentState.stateStore(in: dir.url))
+        func make() async -> AgentState {
+            await AgentState(
+                configStore: AgentState.configStore(in: dir.url), stateStore: stateStore, secrets: InMemorySecretStore(),
+                credentialsDirectory: dir.url, now: clock.function)
+        }
+        let state = await make()
+        let plan = Self.plan(now: clock.now)
+        _ = try await state.savePlan(Self.request(plan))
+        let attempted = clock.now
+
+        await stateStore.failNextSave()
+        await #expect(throws: AgentError.self) {
+            try await state.updateHistory(plan.id, keepingInMemory: true) { $0.lastAttemptAt = attempted }
+        }
+        #expect(try await state.runInputs(plan.id).history.lastAttemptAt == attempted)
+
+        // Without it (a pause), a failed save changes nothing.
+        await stateStore.failNextSave()
+        await #expect(throws: AgentError.self) { try await state.pause(plan.id, for: .oneHour) }
+        #expect(try await state.runInputs(plan.id).history.pausedUntil == nil)
+
+        // The next save that works writes what was kept.
+        try await state.updateHistory(plan.id, keepingInMemory: true) { $0.lastSuccessAt = attempted }
+        let reloaded = await make()
+        let history = try await reloaded.runInputs(plan.id).history
+        #expect(history.lastAttemptAt == attempted)
+        #expect(history.lastSuccessAt == attempted)
     }
 
     // MARK: Stops (Ruling R34)

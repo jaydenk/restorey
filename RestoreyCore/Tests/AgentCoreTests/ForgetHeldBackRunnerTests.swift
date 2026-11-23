@@ -87,6 +87,80 @@ struct ForgetHeldBackRunnerTests {
         #expect(status.tidyHeldBack == "Old snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.")
     }
 
+    /// The real restic, and a folder that stops being readable: restic counts the whole folder as one unreadable item
+    /// (so the count says "1 file"), but its summary shows the backup at a fraction of the last complete one. That
+    /// backup is incomplete, not a success: no success for the alert's clock, a `/fail` ping, and retention held back,
+    /// on every run until a backup reads everything again.
+    @Test func aFolderThatCantBeReadMakesTheBackupIncompleteUntilItIsReadAgain() async throws {
+        let f = try await RunnerFixture.make()
+        let folder = f.source.appendingPathComponent("Documents", isDirectory: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            f.remove()
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<300 {
+            try "document \(index)".write(
+                to: folder.appendingPathComponent("\(index).txt"), atomically: true, encoding: .utf8)
+        }
+        try f.write("a.txt", "one")
+        let complete = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = complete.outcome else {
+            Issue.record("expected a success, got \(complete.outcome)")
+            return
+        }
+        #expect(complete.shrink == nil)
+        #expect(await f.history().completeBackup?.files == 301)
+        let succeededAt = try #require(await f.history().lastSuccessAt)
+        let forgotten = try #require(await f.history().lastForgetAt)
+
+        // The folder becomes unreadable (as a folder macOS protects does when access is taken away).
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        for round in 1...2 {
+            f.clock.advance(3600)
+            try f.write("a.txt", "round \(round)")
+            let shrunk = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+            #expect(shrunk.outcome == .warning(unreadable: 1), "restic counts the folder as one item")
+            #expect(shrunk.shrink?.files == 1, "round \(round)")
+            #expect(shrunk.shrink?.previousFiles == 301, "measured against the last complete backup, round \(round)")
+            let history = await f.history()
+            #expect(history.lastSuccessAt == succeededAt, "not a success")
+            #expect(history.lastSnapshotAt == shrunk.endedAt, "but restic did make a snapshot")
+            #expect(history.completeBackup?.files == 301)
+            #expect(history.lastForgetAt == forgotten, "nothing was forgotten")
+            #expect(Self.forgets(history).first?.outcome == .skipped(.forgetHeldBackShrunk(files: 1, previous: 301)))
+        }
+        let pings = await f.pings()
+        #expect(pings.first == .success)
+        #expect(pings.count == 3)
+        for ping in pings.dropFirst() {
+            guard case .fail(let body) = ping else {
+                Issue.record("expected a /fail ping for an incomplete backup, got \(ping)")
+                continue
+            }
+            #expect(body.hasPrefix("incomplete backup\nMuch smaller than the last complete backup: 1 file, down from 301."))
+        }
+        #expect(f.agentLog.value.contains { $0.contains("holds 1 files") && $0.contains("held 301") })
+        let status = try #require(await f.state.status().plans.first { $0.plan.id == f.planID })
+        #expect(status.tidyHeldBack
+            == "Old snapshots weren’t removed: the last backup is much smaller than the complete one before it (1 file, down from 301).")
+
+        // Readable again: a complete backup, a success, and retention carries on.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        f.clock.advance(3600)
+        try f.write("a.txt", "whole again")
+        let whole = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = whole.outcome else {
+            Issue.record("expected a success once the folder was readable, got \(whole.outcome)")
+            return
+        }
+        #expect(whole.shrink == nil)
+        let history = await f.history()
+        #expect(history.lastSuccessAt == whole.endedAt)
+        #expect(try #require(history.lastForgetAt) > forgotten)
+        #expect(await f.pings().last == .success)
+    }
+
     @Test func forgetRunsWhenTheJumpIsSmall() async throws {
         let stub = try Stub()
         defer { stub.remove() }

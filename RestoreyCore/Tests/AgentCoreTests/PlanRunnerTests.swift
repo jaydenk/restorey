@@ -284,15 +284,15 @@ struct PlanRunnerTests {
         #expect(snapshots.count == 7)
     }
 
-    @Test func checkRunsWeeklyAfterPlainUnlock() async throws {
+    @Test func checkRunsWeekly() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
 
-        // The first backup is followed by forget, then a plain unlock and check. Prune waits a week
-        // from the plan's creation.
-        #expect(await f.operations() == [.catConfig, .initRepository, .backup, .forget(dryRun: false), .unlock, .check])
+        // The first backup is followed by forget, then check, with no unlock before it (a routine unlock could
+        // remove another Mac's live lock: `RepositoryLock`). Prune waits a week from the plan's creation.
+        #expect(await f.operations() == [.catConfig, .initRepository, .backup, .forget(dryRun: false), .check])
         let history = await f.history()
         let check = try #require(history.recent.first)
         #expect(check.operation == .check)
@@ -306,12 +306,12 @@ struct PlanRunnerTests {
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         #expect(await f.operations().filter { $0 == .check }.count == 1)
 
-        // A week after the last check (and the plan's creation): prune, then unlock and check again.
+        // A week after the last check (and the plan's creation): prune, then check again.
         f.clock.advance(86_400)
         try f.write("a.txt", "three")
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         let ops = await f.operations()
-        #expect(Array(ops.suffix(6)) == [.backup, .forget(dryRun: false), .prune, .stats, .unlock, .check])
+        #expect(Array(ops.suffix(5)) == [.backup, .forget(dryRun: false), .prune, .stats, .check])
         #expect(ops.filter { $0 == .check }.count == 2)
         #expect(await f.history().lastPruneAt != nil)
         #expect(await f.history().activeAlerts.isEmpty)
@@ -331,7 +331,7 @@ struct PlanRunnerTests {
         f.clock.advance(7 * 86_400)
         try f.write("a.txt", "two")
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(Array(await f.operations().suffix(5)) == [.forget(dryRun: false), .prune, .stats, .unlock, .check])
+        #expect(Array(await f.operations().suffix(4)) == [.forget(dryRun: false), .prune, .stats, .check])
         let history = await f.history()
         let stats = try #require(history.recent.first { $0.operation == .stats })
         #expect(stats.outcome == .success(snapshotID: nil))
@@ -379,7 +379,7 @@ struct PlanRunnerTests {
         let stats = try #require(history.recent.first { $0.operation == .stats })
         #expect(stats.outcome == .failed(exitCode: 1, reason: "Fatal: stats broke"))
         // The steps after it still ran.
-        #expect(Array(await f.operations().suffix(3)) == [.stats, .unlock, .check])
+        #expect(Array(await f.operations().suffix(2)) == [.stats, .check])
         #expect(history.repositorySize == earlier)
         #expect(history.activeAlerts.isEmpty)
         #expect(f.agentLog.value.contains {
@@ -471,6 +471,27 @@ struct PlanRunnerTests {
         #expect(check.outcome == .failed(exitCode: 1, reason: "Fatal: repository contains errors"))
         #expect(Set(history.activeAlerts.keys) == [.checkFailed])
         #expect(await f.status().alerts == [.checkFailed])
+
+        // While the check's failure stands, nothing is removed: the next backup is followed by no forget (and no
+        // prune, though a week has passed), only by the check that has fallen due again.
+        f.clock.advance(8 * 86_400)
+        try f.write("a.txt", "two")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let after = Array(await f.operations().drop { $0 != .check }.dropFirst())
+        #expect(after == [.backup, .check], "\(after)")
+    }
+
+    /// A check of a repository in a folder or on a drive also reads back one group in 52 of its pack files
+    /// (`CheckSubset`): restic is given the flag, and accepts it.
+    @Test func aCheckOfARepositoryOnThisMacReadsBackPartOfItsData() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        try f.write("a.txt", "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let check = try #require(await f.history().recent.first { $0.operation == .check })
+        #expect(check.outcome == .success(snapshotID: nil))
+        let log = try String(contentsOf: f.logs.appendingPathComponent(check.logFile), encoding: .utf8)
+        #expect(log.contains("--read-data-subset=\(CheckSubset.weekly(at: f.clock.now))"), "\(log)")
     }
 
     /// Ruling R37: the end ping reports the backup alone, so it goes out before maintenance starts and a
@@ -517,7 +538,7 @@ struct PlanRunnerTests {
             return
         }
         #expect(await f.pings() == [.success]) // maintenance added nothing
-        #expect(await f.operations().suffix(4) == [.backup, .forget(dryRun: false), .unlock, .check])
+        #expect(await f.operations().suffix(3) == [.backup, .forget(dryRun: false), .check])
     }
 
     // MARK: Refusals before restic
@@ -1283,6 +1304,95 @@ struct PlanRunnerTests {
         #expect(Array(ops.prefix(5)) == [.catConfig, .initRepository, .backup, .unlock, .backup])
     }
 
+    /// A stand-in restic whose `check` finds the repository locked by a lock `age` old (restic 0.19.1's own words),
+    /// and is the real restic for everything else.
+    private static func resticWhoseCheckIsLocked(age: String, in directory: URL) throws -> URL {
+        let wrapper = directory.appendingPathComponent("restic.sh")
+        try """
+            #!/bin/sh
+            if [ "$1" = check ]; then
+              printf '%s\\n' '{"message_type":"exit_error","code":11,"message":"unable to create lock in backend: repository is already locked by PID 4242 on othermac.local by me (UID 501, GID 20)\\nlock was created at 2026-11-23 21:33:44 (\(age) ago)\\nstorage ID 7df9ccca\\nthe `unlock` command can be used to remove stale locks"}' >&2
+              exit 11
+            fi
+            exec '\(try ResticBinary.require().path)' "$@"
+
+            """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        return wrapper
+    }
+
+    /// restic reports a lock older than its own stale timeout: nothing alive holds it, whichever machine made it, so
+    /// the next run there removes stale locks first. This and a restic of our own dying are the only unlocks.
+    @Test func aLockResticReportsAsStaleIsRemovedBeforeTheNextRun() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-stale-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let f = try await RunnerFixture.make(executable: try Self.resticWhoseCheckIsLocked(age: "49h2m3.5s", in: directory))
+        defer { f.remove() }
+        try f.write("a.txt", "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(await f.history().recent.first { $0.operation == .check }?.outcome == .locked)
+        #expect(!(await f.operations()).contains(.unlock))
+        #expect(f.agentInfo.value.contains { $0.contains("2942 minutes old") })
+
+        try f.write("a.txt", "two")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let ops = await f.operations()
+        #expect(Array(ops.dropFirst(5).prefix(2)) == [.unlock, .backup], "\(ops)")
+    }
+
+    /// A lock that may be live (younger than restic's stale timeout) is never removed: the step is tried again at
+    /// the next backup.
+    @Test func aLockThatMayBeLiveIsLeftAlone() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-live-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let f = try await RunnerFixture.make(executable: try Self.resticWhoseCheckIsLocked(age: "29m59.9s", in: directory))
+        defer { f.remove() }
+        try f.write("a.txt", "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(await f.history().recent.first { $0.operation == .check }?.outcome == .locked)
+        try f.write("a.txt", "two")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(!(await f.operations()).contains(.unlock))
+    }
+
+    /// The pre-run checks ask the file system about each source, and a volume that has stopped answering can hold
+    /// such a call for good. They run off the runner's actor against a deadline: the backup fails with the reason,
+    /// the runner stays free for everything else, and a second attempt doesn't leave a second blocked thread behind.
+    @Test(.timeLimit(.minutes(1))) func aDiskThatDoesntAnswerFailsTheBackupWithoutHoldingTheRunner() async throws {
+        let release = DispatchSemaphore(value: 0)
+        let asked = Locked(0)
+        let f = try await RunnerFixture.make(
+            fileExists: { _ in
+                asked.mutate { $0 += 1 }
+                release.wait()
+                return true
+            },
+            preflightDeadline: 0.2)
+        defer {
+            release.signal()
+            f.remove()
+        }
+        try f.write("a.txt", "one")
+
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(record.outcome == .failed(exitCode: RunOutcome.notStartedExitCode, reason: PlanRunner.diskNotAnswering))
+        #expect(asked.value == 1)
+        // The runner answers while that check is still blocked (it would hang here if the check held its actor).
+        #expect(await f.runner.isWindingDown() == false)
+
+        // The stuck check is still outstanding: the next attempt fails at once, with no new thread and no new call.
+        let started = ContinuousClock.now
+        let again = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(again.outcome == record.outcome)
+        #expect(asked.value == 1)
+        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(await f.pings().count == 2, "each is a failure the check-in hears about")
+    }
+
     // MARK: Recovery (Review Focus 3)
 
     @Test func interruptedRunRecoveredAfterStart() async throws {
@@ -1434,11 +1544,25 @@ struct PlanRunnerTests {
         #expect(await f.history().runningRecordID == nil)
     }
 
+    /// Recovery unlocks only where a run was interrupted: an `unlock` can't tell a dead restic on this Mac from a live
+    /// one on another Mac with the same hostname, so a repository nothing was running against is left alone.
+    @Test func recoveryLeavesARepositoryNothingWasRunningAgainstAlone() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        let before = await f.operations()
+        let (state, runner) = await f.reloaded() // the agent starting again
+        await runner.recoverAfterStart()
+        let history = try await state.runInputs(f.planID).history
+        #expect(Array(history.recent.reversed().map(\.operation)) == before)
+        #expect(!before.contains(.unlock))
+    }
+
     /// Recovery's `unlock` after a start isn't a run of the plan (L168): the status never shows the plan running, so
-    /// the menu bar icon doesn't say "backing up" for the seconds a remote unlock takes after every restart.
+    /// the menu bar icon doesn't say "backing up" for the seconds a remote unlock takes after a restart.
     @Test func recoveryUnlockDoesNotShowThePlanRunning() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
+        try await f.markBackupInProgress()
         let (state, runner) = await f.reloaded() // the agent starting again
         let phases = Locked<[PlanPhase]>([])
         await state.setStatusObserver { status in
@@ -1475,6 +1599,7 @@ struct PlanRunnerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
         let f = try await RunnerFixture.make(executable: wrapper)
         defer { f.remove() }
+        try await f.markBackupInProgress()
 
         let (state, runner) = await f.reloadedUnattached()
         let recovery = Task {
@@ -1504,6 +1629,7 @@ struct PlanRunnerTests {
             }
         }
         defer { f.remove() }
+        try await f.markBackupInProgress()
         let (_, runner) = await f.reloaded()
         await runner.recoverAfterStart()
         let lines = f.agentLog.value
@@ -2567,6 +2693,15 @@ struct PlanRunnerTests {
 
         #expect(PlanRunner.maintenance(plan: plan, history: history, after: snapshot, now: now) == [.forget(dryRun: false)])
         #expect(PlanRunner.maintenance(plan: plan, history: history, after: .unchanged, now: now) == [])
+
+        // While the last check's failure stands, nothing is removed; the check itself stays on its schedule.
+        var damaged = history
+        damaged.activeAlerts[.checkFailed] = AlertNotificationState(raisedAt: now, lastNotifiedAt: nil, count: 0)
+        var old = plan
+        old.createdAt = now.addingTimeInterval(-30 * 86_400)
+        #expect(PlanRunner.maintenance(plan: old, history: damaged, after: snapshot, now: now) == [])
+        damaged.lastCheckAt = now.addingTimeInterval(-8 * 86_400)
+        #expect(PlanRunner.maintenance(plan: old, history: damaged, after: snapshot, now: now) == [.check])
         #expect(PlanRunner.maintenance(plan: plan, history: history, after: .warning(unreadable: 2), now: now) == [.forget(dryRun: false)])
         for outcome in [RunOutcome.paused, .cancelled, .locked, .wrongPassword, .failed(exitCode: 1, reason: "x")] {
             #expect(PlanRunner.maintenance(plan: plan, history: history, after: outcome, now: now) == [])
@@ -2576,9 +2711,9 @@ struct PlanRunnerTests {
         plan.createdAt = now.addingTimeInterval(-7 * 86_400)
         history.lastCheckAt = nil
         #expect(PlanRunner.maintenance(plan: plan, history: history, after: snapshot, now: now)
-            == [.forget(dryRun: false), .prune, .unlock, .check])
+            == [.forget(dryRun: false), .prune, .check])
         plan.pruneEnabled = false
-        #expect(PlanRunner.maintenance(plan: plan, history: history, after: .unchanged, now: now) == [.unlock, .check])
+        #expect(PlanRunner.maintenance(plan: plan, history: history, after: .unchanged, now: now) == [.check])
 
         // Daily forget, and a clock that went backwards counts as due.
         plan.forgetCadence = .daily

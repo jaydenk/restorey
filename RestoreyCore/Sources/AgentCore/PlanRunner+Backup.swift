@@ -41,7 +41,7 @@ extension PlanRunner {
         }
         var environment = await deps.preflightEnvironment()
         environment.networkSettings = await deps.state.networkSettings
-        switch preflight(plan: plan, env: environment) {
+        switch await checkedPreflight(plan, environment) {
         case .skip(let reason): return await refuse(.skipped(reason))
         case .fail(let message): return await refuse(failed(message), failPing: true)
         case .run: break
@@ -66,9 +66,32 @@ extension PlanRunner {
         }
     }
 
+    /// `preflight`, off this actor. Its checks ask the file system about each source (`fileExists`, `isMountPoint`),
+    /// and a network volume that has stopped answering can hold such a call for good. Made here they would hold the
+    /// runner itself, and with it every plan's runs, pauses and cancels. So they run on a thread of their own
+    /// (`OwnThread`) against `deps.preflightDeadline`, one outstanding per plan (`preflightGates`). When the answer
+    /// doesn't come in time, or an earlier check of this plan is still stuck, the backup fails with
+    /// `diskNotAnswering` (restic would only have hung on the same volume) and is tried again at its next time.
+    func checkedPreflight(_ plan: Plan, _ environment: PreflightEnvironment) async -> PreflightResult {
+        let gate = preflightGates[plan.id] ?? OneOutstandingGate()
+        preflightGates[plan.id] = gate
+        let end = ContinuousClock.now.advanced(by: .seconds(deps.preflightDeadline))
+        guard await gate.enter(until: end) else { return .fail(Self.diskNotAnswering) }
+        let remaining = max(0, ContinuousClock.now.duration(to: end) / .seconds(1))
+        let result: PreflightResult? = await OwnThread.run(
+            named: "Restorey pre-run checks", qualityOfService: .utility, deadline: remaining, orElse: nil
+        ) {
+            let result = preflight(plan: plan, env: environment)
+            // Only when the checks have really returned: ones abandoned at the deadline keep the gate until then.
+            gate.leave()
+            return result
+        }
+        return result ?? .fail(Self.diskNotAnswering)
+    }
+
     /// The backup's success or `/fail` ping (none for a pause, cancel or lock).
     private func queueEndPing(_ result: StepResult, redactor: Redactor) {
-        if let ping = pingAtEnd(outcome: result.record.outcome, logTail: result.tail, redactor: redactor) {
+        if let ping = pingAtEnd(record: result.record, logTail: result.tail, redactor: redactor) {
             queuePing(ping, planID: result.record.planID)
         }
     }
@@ -117,7 +140,18 @@ extension PlanRunner {
         if Self.savedData(backup.record.outcome) { backup.record.markedNotForBackupSkipped = marked.count }
         backup.record.cloudOnlySkipped = await countCloudOnly(after: backup.record, plan: plan)
         // Read before this record replaces it as the plan's last backup.
-        let previousBackup = try? await deps.state.runInputs(plan.id).history.lastBackupRecord
+        let before = try? await deps.state.runInputs(plan.id).history
+        let previousBackup = before?.lastBackupRecord
+        // A warning that holds less than half of the last complete backup is incomplete, not a success (`BackupShrink`).
+        backup.record.shrink = BackupShrink.of(
+            outcome: backup.record.outcome, summary: backup.record.summary, baseline: before?.completeBackup)
+        if let shrink = backup.record.shrink {
+            deps.agentLog(
+                "The backup of plan \(plan.id.uuidString) couldn’t read everything and holds \(shrink.files) files "
+                    + "(\(shrink.bytes) bytes) where the last complete one held \(shrink.previousFiles) "
+                    + "(\(shrink.previousBytes) bytes): a folder may be missing or unreadable. It doesn’t count as a "
+                    + "success, and old snapshots are kept until a backup reads everything again")
+        }
         await commit(backup.record, plan: plan, fda: fda, stoppedReason: backup.stoppedReason)
         queueEndPing(backup, redactor: session.redactor)
         await deps.state.noteBackupEnded(plan, record: backup.record)
@@ -137,7 +171,8 @@ extension PlanRunner {
         }
         // A backup that couldn't read many more files than the last holds back the tidy it would have followed with
         // (and the prune after it). The skip is its own record, so the History list and the Overview can say why.
-        let heldBack = Self.forgetHeldBack(after: backup.record.outcome, previousBackup: previousBackup)
+        let heldBack = Self.forgetHeldBack(
+            after: backup.record.outcome, previousBackup: previousBackup, shrink: backup.record.shrink)
         if let reason = heldBack,
             Self.maintenance(plan: plan, history: history, after: backup.record.outcome, now: deps.now())
                 .contains(.forget(dryRun: false))

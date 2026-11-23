@@ -48,6 +48,28 @@ public actor VersionedStore<Payload: Codable & Sendable> {
         try write(payload, replacing: try readExisting())
     }
 
+    /// Moves the file aside, byte for byte, as `<name>.unreadable-<yyyyMMdd'T'HHmmss'Z'>` beside it, so the next
+    /// `load()` finds no file and the next `save` starts a new one. For a file that can't be read and whose loss
+    /// costs less than doing without it (`state.json`); never called for `config.json`. Returns where it went; nil
+    /// when there was no file. A name already taken gets `-2`, `-3`, …: nothing is ever overwritten.
+    @discardableResult
+    public func setAside(at date: Date) throws -> URL? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let stamp = date.formatted(
+            Date.ISO8601FormatStyle(dateSeparator: .omitted, timeSeparator: .omitted, timeZone: .gmt))
+        let base = "\(fileURL.lastPathComponent).unreadable-\(stamp)"
+        let folder = fileURL.deletingLastPathComponent()
+        for attempt in 1...100 {
+            let target = folder.appendingPathComponent(attempt == 1 ? base : "\(base)-\(attempt)", isDirectory: false)
+            guard !FileManager.default.fileExists(atPath: target.path) else { continue }
+            try FileManager.default.moveItem(at: fileURL, to: target)
+            return target
+        }
+        throw CocoaError(
+            .fileWriteFileExists,
+            userInfo: [NSFilePathErrorKey: folder.appendingPathComponent(base, isDirectory: false).path])
+    }
+
     /// Where a file at `version` is kept before it is migrated: `config.json.v1.bak`.
     public static func backupURL(for fileURL: URL, version: Int) -> URL {
         fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).v\(version).bak", isDirectory: false)

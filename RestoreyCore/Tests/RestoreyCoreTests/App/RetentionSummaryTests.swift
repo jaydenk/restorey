@@ -83,4 +83,16 @@ struct RetentionSummaryTests {
             == "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not "
             + "your files, so it uses little data.")
     }
+
+    /// A repository on this Mac is also read back (`CheckSubset`); either way a failed check holds retention.
+    @Test func theWeeklyCheckNoteFollowsWhereTheRepositoryIs() {
+        let s3 = Repository.s3(S3Location(
+            provider: .b2, endpoint: URL(string: "https://s3.us-west-004.backblazeb2.com")!, bucket: "b", prefix: ""))
+        #expect(RetentionSummary.weeklyCheckNote(for: s3)
+            == "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not "
+            + "your files, so it uses little data. If a check fails, old backups are kept until one passes.")
+        #expect(RetentionSummary.weeklyCheckNote(for: .raw(repository: "/Volumes/Backup/restic", environmentNames: []))
+            == "Once a week Restorey checks the backup’s structure and reads back part of the stored data, so the "
+            + "whole backup is verified about once a year. If a check fails, old backups are kept until one passes.")
+    }
 }
