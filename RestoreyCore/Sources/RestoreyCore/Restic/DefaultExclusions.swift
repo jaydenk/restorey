@@ -119,6 +119,23 @@ public enum DefaultExclusions {
         "vmx", "vmxf", "vmsn", "vmsd", "vmem", "nvram", "mem", "vsv",
     ]
 
+    /// Extended attributes a backup never stores, by exact name, passed to Restorey's build of restic as
+    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.19.1-restorey.1.patch`; upstream restic can only leave
+    /// attributes out when restoring; asked for in its issue #21775, closed in favour of #3643, a change to the repository
+    /// format that would store such attributes once. When a restic release has that, the patch and this list go).
+    ///
+    /// `com.apple.data-container-personality` is on the folders of apps in `~/Library/Containers`: a binary property list
+    /// macOS keeps there with the app's icon and its name in every language, from hundreds of kilobytes to several
+    /// megabytes each (866 MB over 630 folders on the Mac this was measured on, 23 Nov 2026). restic stores a
+    /// file's attributes inside the listing of the folder that holds it, so the one listing of `~/Library/Containers`
+    /// was about 1 GB, and it changed, and was uploaded and kept again, whenever any app's container did: about 1 GB
+    /// more upload, repository and local cache for every backup. It describes the app, not the person's data in the
+    /// container. macOS doesn't write it again when the app is next opened, and the app doesn't need it: tested on
+    /// macOS 27.2.1 on 24 Nov 2026 by removing it from TextEdit's container, which then opened, edited and quit as
+    /// usual, the attribute still absent. About half the container folders on that Mac (extensions and helpers) have
+    /// never had it. So a restore leaves the folders without it, and nothing else differs.
+    public static let extendedAttributes: [String] = ["com.apple.data-container-personality"]
+
     /// `path` with the characters restic's matcher (Go's `filepath.Match`) treats specially escaped with a
     /// backslash, so a literal path matches only itself. Done per Unicode scalar, as Go reads runes: a `[` followed by
     /// a combining mark is one Swift `Character` but still a `[` to restic (review I1, Task 15c).
