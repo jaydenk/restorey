@@ -43,11 +43,14 @@ public struct BackupStatus: Codable, Sendable, Equatable {
     /// from the scan's own line. False when no such line has arrived (an agent from before it, or restic told to
     /// print less).
     public var scanFinished: Bool
+    /// restic's own seconds since the backup started (`seconds_elapsed`), which the run log's five-minute lines go by
+    /// (`BackupTimeline`). Nil when restic leaves it out (its first status can).
+    public var secondsElapsed: Int?
 
     public init(
         percentDone: Double = 0, totalFiles: Int = 0, filesDone: Int = 0, totalBytes: Int = 0,
         bytesDone: Int = 0, secondsRemaining: Int? = nil, errorCount: Int = 0, currentFiles: [String] = [],
-        scanFinished: Bool = false
+        scanFinished: Bool = false, secondsElapsed: Int? = nil
     ) {
         self.percentDone = percentDone
         self.totalFiles = totalFiles
@@ -58,14 +61,15 @@ public struct BackupStatus: Codable, Sendable, Equatable {
         self.errorCount = errorCount
         self.currentFiles = currentFiles
         self.scanFinished = scanFinished
+        self.secondsElapsed = secondsElapsed
     }
 
     private enum CodingKeys: String, CodingKey {
         case percentDone, totalFiles, filesDone, totalBytes, bytesDone, secondsRemaining, errorCount, currentFiles
-        case scanFinished
+        case scanFinished, secondsElapsed
     }
 
-    /// Spelled out only so `scanFinished` may be missing: an agent from before it sends none.
+    /// Spelled out only so `scanFinished` and `secondsElapsed` may be missing: an agent from before them sends none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -75,7 +79,8 @@ public struct BackupStatus: Codable, Sendable, Equatable {
             secondsRemaining: try c.decodeIfPresent(Int.self, forKey: .secondsRemaining),
             errorCount: try c.decode(Int.self, forKey: .errorCount),
             currentFiles: try c.decode([String].self, forKey: .currentFiles),
-            scanFinished: try c.decodeIfPresent(Bool.self, forKey: .scanFinished) ?? false)
+            scanFinished: try c.decodeIfPresent(Bool.self, forKey: .scanFinished) ?? false,
+            secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed))
     }
 }
 
@@ -299,12 +304,17 @@ public struct VerboseItem: Sendable, Equatable {
     /// Bytes a new or modified folder's own new tree took in the repository, after compression and encryption
     /// (Task 16f); 0 for a file.
     public var metadataSizeInRepo: Int64
+    /// What restic counted, on its `scan_finished` line only; nil on every other.
+    public var scan: ScanTotals?
 
-    public init(action: String, item: String, dataSizeInRepo: Int64, metadataSizeInRepo: Int64 = 0) {
+    public init(
+        action: String, item: String, dataSizeInRepo: Int64, metadataSizeInRepo: Int64 = 0, scan: ScanTotals? = nil
+    ) {
         self.action = action
         self.item = item
         self.dataSizeInRepo = dataSizeInRepo
         self.metadataSizeInRepo = metadataSizeInRepo
+        self.scan = scan
     }
 
     /// restic has finished counting what there is to back up (`ReportTotal`: action `scan_finished`, an empty item).
@@ -322,6 +332,20 @@ public struct VerboseItem: Sendable, Equatable {
     }
 
     private var isNewOrModified: Bool { action == "new" || action == "modified" }
+}
+
+/// What restic's scanner counted before it finished (`ReportTotal`, `internal/ui/backup/json.go`, restic 0.19.1):
+/// `seconds` is its `duration` from the backup's start, `files` its `total_files`, `bytes` its `data_size`.
+public struct ScanTotals: Sendable, Equatable {
+    public var seconds: Double
+    public var files: Int
+    public var bytes: Int64
+
+    public init(seconds: Double, files: Int, bytes: Int64) {
+        self.seconds = seconds
+        self.files = files
+        self.bytes = bytes
+    }
 }
 
 /// A non-fatal problem reported on stderr. During a backup it names the file (`during` and `item`
@@ -351,6 +375,8 @@ public enum ResticMessageParser {
         // A backup at verbosity 2 prints one of these per file, millions on a home folder, so they skip the decoder.
         if line.utf8.starts(with: verbosePrefix) {
             switch VerboseLineReader.read(line) {
+            // restic's one `scan_finished` line goes through the decoder too, for the totals the fast reader skips.
+            case .item(let item) where item.isScanFinished: return .verboseStatus(verboseItemDecoded(Data(line.utf8)) ?? item)
             case .item(let item): return .verboseStatus(item)
             case .malformed: return .verboseStatus(nil)
             case .otherLayout: return .verboseStatus(verboseItemDecoded(Data(line.utf8)))
@@ -409,9 +435,15 @@ public enum ResticMessageParser {
         guard let wire = try? decoder.decode(VerboseWire.self, from: data), wire.dataSizeInRepo >= 0,
             (wire.metadataSizeInRepo ?? 0) >= 0
         else { return nil }
+        var scan: ScanTotals?
+        if wire.action == "scan_finished", let seconds = wire.duration, let files = wire.totalFiles,
+            let bytes = wire.dataSize, seconds >= 0, files >= 0, bytes >= 0
+        {
+            scan = ScanTotals(seconds: seconds, files: files, bytes: bytes)
+        }
         return VerboseItem(
             action: wire.action, item: wire.item, dataSizeInRepo: wire.dataSizeInRepo,
-            metadataSizeInRepo: wire.metadataSizeInRepo ?? 0)
+            metadataSizeInRepo: wire.metadataSizeInRepo ?? 0, scan: scan)
     }
 
     private struct VerboseWire: Decodable {
@@ -419,8 +451,12 @@ public enum ResticMessageParser {
         let item: String
         let dataSizeInRepo: Int64
         let metadataSizeInRepo: Int64?
+        let duration: Double?
+        let totalFiles: Int?
+        let dataSize: Int64?
         private enum CodingKeys: String, CodingKey {
             case action, item, dataSizeInRepo = "data_size_in_repo", metadataSizeInRepo = "metadata_size_in_repo"
+            case duration, totalFiles = "total_files", dataSize = "data_size"
         }
     }
 
@@ -450,7 +486,7 @@ public enum ResticMessageParser {
         private enum CodingKeys: String, CodingKey {
             case percentDone = "percent_done", totalFiles = "total_files", filesDone = "files_done"
             case totalBytes = "total_bytes", bytesDone = "bytes_done", secondsRemaining = "seconds_remaining"
-            case errorCount = "error_count", currentFiles = "current_files"
+            case errorCount = "error_count", currentFiles = "current_files", secondsElapsed = "seconds_elapsed"
         }
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -462,7 +498,8 @@ public enum ResticMessageParser {
                 bytesDone: try c.decodeIfPresent(Int.self, forKey: .bytesDone) ?? 0,
                 secondsRemaining: try c.decodeIfPresent(Int.self, forKey: .secondsRemaining),
                 errorCount: try c.decodeIfPresent(Int.self, forKey: .errorCount) ?? 0,
-                currentFiles: try c.decodeIfPresent([String].self, forKey: .currentFiles) ?? []
+                currentFiles: try c.decodeIfPresent([String].self, forKey: .currentFiles) ?? [],
+                secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed)
             )
         }
     }

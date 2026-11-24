@@ -104,6 +104,7 @@ extension PlanRunner {
             ? ProgressFeed(state: deps.state, planID: plan.id, redactor: session.redactor, estimate: context.backupEstimate)
             : nil
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
+        let timeline = op == .backup ? BackupTimeline() : nil
 
         var outcome: RunOutcome
         var termination: ResticTermination?
@@ -112,6 +113,7 @@ extension PlanRunner {
             defer { deps.sleepPrevention?.end() }
             let finished = try await process.run { message in
                 for text in StepLog.lines(for: message, operation: op) { log.line(text) }
+                for text in timeline?.lines(for: message) ?? [] { log.line(text) }
                 feed?.send(message)
                 collector?.collect(message)
                 additions?.collect(message)

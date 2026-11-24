@@ -1093,7 +1093,12 @@ run only with `RESTOREY_MEASURE_16D=1`).
 Every restic run has its own log in `~/Library/Logs/Restorey/runs/<plan ID>/` (`Restorey-Dev` for Debug builds),
 with secrets redacted. A log starts with the restic command (values hidden) and ends with the outcome; a
 `forget` log holds one line per snapshot group, `Group host <host>, paths <paths>, tags <tags>: kept N,
-removed M (<short IDs>)` (`would remove` for a dry run), rather than restic's JSON reply. Run logs are kept
+removed M (<short IDs>)` (`would remove` for a dry run), rather than restic's JSON reply. A backup log also says
+where the time went, from restic's own messages and clock (`BackupTimeline`): "restic finished counting after 24 min
+10 s: 1665374 files (412 GB)" when its scanner finishes (a backup run with `--no-scan` has none); every five minutes
+of restic's elapsed time, "After 10 min 1 s: looked at 412000 files (38 GB)", with what it has counted so far while it
+is still counting; and the summary line ends with how long the backup took ("took 32 min 19 s"). restic's progress
+says what it has read, not what it has uploaded, so the upload shows in the summary's bytes added. Run logs are kept
 for 400 days: the agent removes older ones when it starts and once a day after that, and deleting a plan
 removes its folder at once. Logging out, restarting or shutting down the Mac stops the agent with SIGTERM:
 it gives each restic in progress SIGINT (so restic removes its own lock), records the run as stopped by the

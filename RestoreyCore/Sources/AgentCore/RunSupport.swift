@@ -109,6 +109,7 @@ final class StepLog: Sendable {
         case .summary(let s):
             return "Summary: \(s.filesNew) new, \(s.filesChanged) changed and \(s.filesUnmodified) unchanged files, "
                 + "\(s.dataAdded) bytes added, snapshot \(s.snapshotID ?? "none (nothing changed)")"
+                + (s.totalDuration > 0 ? ", took \(BackupTimeline.elapsed(s.totalDuration))" : "")
         case .error(let e):
             var text = "Error: \(e.message)"
             if let item = e.item { text += " (\(item))" }

@@ -18,6 +18,44 @@ struct ScanFinishedTests {
         #expect(!item.isAddedFile)
     }
 
+    /// What restic counted and how long that took, for the run log (owner, 25 Nov 2026). Read whichever reader took
+    /// the line: the fast one for restic's own layout, the decoder for another.
+    @Test func theScanFinishedLineCarriesItsCountAndDuration() throws {
+        let spaced = #"{"message_type": "verbose_status", "action": "scan_finished", "item": "", "duration": 0.1, "data_size": 9, "data_size_in_repo": 0, "total_files": 1}"#
+        for (line, totals) in [
+            (Self.line, ScanTotals(seconds: 0.001852375, files: 16, bytes: 9_000_000)),
+            (spaced, ScanTotals(seconds: 0.1, files: 1, bytes: 9)),
+        ] {
+            guard case .verboseStatus(let item?) = ResticMessageParser.parse(line) else {
+                Issue.record("not a verbose item")
+                continue
+            }
+            #expect(item.scan == totals)
+        }
+        let file = #"{"message_type":"verbose_status","action":"new","item":"/a","duration":0.1,"data_size":9,"data_size_in_repo":4,"metadata_size":0,"metadata_size_in_repo":0,"total_files":0}"#
+        guard case .verboseStatus(let item?) = ResticMessageParser.parse(file) else {
+            Issue.record("not a verbose item")
+            return
+        }
+        #expect(item.scan == nil)
+    }
+
+    /// restic's own clock for a status (`seconds_elapsed`), which the run log's five-minute lines go by.
+    @Test func aStatusCarriesResticsElapsedSeconds() throws {
+        let line = #"{"message_type":"status","seconds_elapsed":301,"percent_done":0,"total_files":3,"files_done":2,"total_bytes":9,"bytes_done":4,"error_count":0}"#
+        guard case .status(let status) = ResticMessageParser.parse(line) else {
+            Issue.record("not a status")
+            return
+        }
+        #expect(status.secondsElapsed == 301)
+        let early = #"{"message_type":"status","percent_done":0,"total_files":0,"files_done":0,"total_bytes":0,"bytes_done":0}"#
+        guard case .status(let first) = ResticMessageParser.parse(early) else {
+            Issue.record("not a status")
+            return
+        }
+        #expect(first.secondsElapsed == nil)
+    }
+
     @Test func otherLinesAreNotTheScanFinishing() {
         for action in ["new", "modified", "unchanged", "scan_finished_not"] {
             let item = VerboseItem(action: action, item: "/a", dataSizeInRepo: 5)
@@ -46,7 +84,7 @@ struct ScanFinishedTests {
     }
 
     @Test func aStatusKeepsItsOwnFlagThroughTheAgentsWireFormat() throws {
-        let status = BackupStatus(percentDone: 0.5, totalBytes: 10, bytesDone: 5, scanFinished: true)
+        let status = BackupStatus(percentDone: 0.5, totalBytes: 10, bytesDone: 5, scanFinished: true, secondsElapsed: 7)
         let decoded = try JSONDecoder().decode(BackupStatus.self, from: JSONEncoder().encode(status))
         #expect(decoded == status)
         // A status from an agent that predates the flag has none: the scan is not known to be over.
@@ -69,6 +107,11 @@ struct ScanFinishedTests {
             if case .verboseStatus(let item?) = run.messages[$0] { item.isScanFinished } else { false }
         }
         #expect(finished.count == 1)
+        // restic's own layout, so the fast reader took it: the totals still come through (three files of five bytes: each holds its own name).
+        if case .verboseStatus(let item?) = run.messages[try #require(finished.first)] {
+            #expect(item.scan?.files == 3)
+            #expect(item.scan?.bytes == 15)
+        }
         let summary = run.messages.firstIndex { if case .summary = $0 { true } else { false } }
         #expect(try #require(finished.first) < #require(summary))
     }
