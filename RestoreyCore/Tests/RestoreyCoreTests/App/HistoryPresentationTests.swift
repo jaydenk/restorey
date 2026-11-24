@@ -50,6 +50,16 @@ struct HistoryPresentationTests {
             locale: Self.locale).count == 1)
     }
 
+    /// A check that also read back part of the stored data (`CheckSubset`) says which part.
+    @Test func aCheckThatReadDataBackSaysSo() {
+        var check = Self.record(.success(snapshotID: nil), .check)
+        #expect(Self.row(check).note == nil)
+        check.readBackGroup = 3
+        let row = Self.row(check)
+        #expect(row.outcome == "Repository checked")
+        #expect(row.note == "Read back and verified part 3 of 12 of the stored data")
+    }
+
     /// A warning backup much smaller than the last complete one (`BackupShrink`) isn't "Backed up".
     @Test func aShrunkBackupReadsAsIncomplete() {
         var shrunk = Self.record(.warning(unreadable: 1))

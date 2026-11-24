@@ -282,13 +282,17 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
     /// not a success with a footnote. Nil for every other run and for records written before it existed. Omitted from
     /// JSON when nil.
     public var shrink: BackupShrink?
+    /// The group of `CheckSubset.groups` whose stored data this check also read back and verified
+    /// (`--read-data-subset`). Nil for a check of the structure alone, for every other run and for records written
+    /// before it existed. Omitted from JSON when nil.
+    public var readBackGroup: Int?
 
     public init(
         id: UUID, planID: UUID, operation: ResticOperation, trigger: RunTrigger,
         startedAt: Date, endedAt: Date, outcome: RunOutcome, summary: BackupSummary?, logFile: String,
         droppedLogLines: Int = 0, cloudOnlySkipped: CloudOnlyCount? = nil,
         markedNotForBackupSkipped: Int? = nil, unreadableItems: [UnreadableItem]? = nil,
-        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil
+        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil, readBackGroup: Int? = nil
     ) {
         self.id = id
         self.planID = planID
@@ -305,6 +309,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         self.unreadableItems = unreadableItems
         self.biggestAdditions = biggestAdditions
         self.shrink = shrink
+        self.readBackGroup = readBackGroup
     }
 
     /// True for the record of a `forget` that wasn't run because many more files couldn't be read than last time
@@ -319,7 +324,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, planID, operation, trigger, startedAt, endedAt, outcome, summary, logFile, droppedLogLines, cloudOnlySkipped
-        case markedNotForBackupSkipped, unreadableItems, biggestAdditions, shrink
+        case markedNotForBackupSkipped, unreadableItems, biggestAdditions, shrink, readBackGroup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -339,6 +344,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         unreadableItems = try c.decodeIfPresent([UnreadableItem].self, forKey: .unreadableItems)
         biggestAdditions = try c.decodeIfPresent(BiggestAdditions.self, forKey: .biggestAdditions)
         shrink = try c.decodeIfPresent(BackupShrink.self, forKey: .shrink)
+        readBackGroup = try c.decodeIfPresent(Int.self, forKey: .readBackGroup)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -358,6 +364,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(unreadableItems, forKey: .unreadableItems)
         try c.encodeIfPresent(biggestAdditions, forKey: .biggestAdditions)
         try c.encodeIfPresent(shrink, forKey: .shrink)
+        try c.encodeIfPresent(readBackGroup, forKey: .readBackGroup)
     }
 }
 

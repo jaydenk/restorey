@@ -923,11 +923,15 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
    snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.", shown on the Overview until a
    later tidy runs), `prune` weekly when it is switched on, and `check` weekly. While a plan's last `check`
    failed, neither `forget` nor `prune` runs: the repository is known to be damaged, so nothing is removed from
-   it until a check passes again (the weekly check carries on). The check of a repository in a folder or on a
-   drive also reads back one part in 52 of the stored data (`--read-data-subset=n/52`, the part moving on each
-   week, `CheckSubset`), so damage on the drive is found by a check within a year rather than by a restore; a
-   repository reached over the network is checked for structure only, since reading it back is a download the
-   provider may charge for. A successful prune is followed by `restic stats --mode raw-data`,
+   it until a check passes again (the weekly check carries on). About once a month the check also reads back
+   and verifies one part in 12 of the stored data (`--read-data-subset=n/12`, design spec §6.1, `CheckSubset`): the
+   first check four weeks after the last read-back that passed (or after the plan was made) carries it, with the
+   next part each time, so the whole repository is verified about once a year and damage where it is stored is
+   found by a check rather than by a restore. A read-back that fails or doesn't finish is repeated by the next
+   check. For a repository in a folder or on a drive that is only reading; for one at a storage service it is a
+   download of about a twelfth of the repository, which Backblaze B2 doesn't charge for up to three times what is
+   stored and other providers may charge for (the Retention tab says which). History shows which part a check
+   read back. A successful prune is followed by `restic stats --mode raw-data`,
    whose total (the stored size of the data the snapshots use, a little under what the provider counts,
    which includes unused packs and indexes) is the repository size the menu shows with its age. Each is its
    own run with its own log; a failed `check` raises its own alert and never turns the backup into a

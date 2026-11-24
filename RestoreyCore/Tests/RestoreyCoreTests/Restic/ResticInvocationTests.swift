@@ -311,27 +311,49 @@ struct ResticInvocationTests {
         #expect(inv(.check).arguments == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m"])
     }
 
-    /// A check reads back part of the pack files only when the runner asks for it (a repository on this Mac).
+    /// A check reads back part of the pack files only when the runner asks for it (`CheckSubset.due`).
     @Test func checkReadsBackASubsetOnlyWhenAsked() {
         var context = Self.context
         #expect(!inv(.check, nil, context).arguments.contains { $0.hasPrefix("--read-data") })
-        context.checkReadDataSubset = "17/52"
+        context.checkReadDataSubset = "3/12"
         #expect(inv(.check, nil, context).arguments
-            == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m", "--read-data-subset=17/52"])
+            == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m", "--read-data-subset=3/12"])
         // No other command takes it.
         for op in [ResticOperation.backup, .prune, .forget(dryRun: false), .stats, .unlock] {
             #expect(!inv(op, nil, context).arguments.contains { $0.hasPrefix("--read-data") }, "\(op)")
         }
     }
 
-    /// One group in 52, the next each week, so a year of weekly checks reads every pack once.
-    @Test func theWeeklySubsetMovesOnEachWeekAndCoversEveryGroupInAYear() {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let groups = (0..<52).map { CheckSubset.weekly(at: start.addingTimeInterval(Double($0) * 7 * 86_400)) }
-        #expect(Set(groups) == Set((1...52).map { "\($0)/52" }))
-        #expect(CheckSubset.weekly(at: start) == CheckSubset.weekly(at: start.addingTimeInterval(3600)))
-        // Before 1970 still gives a group restic takes (1...52).
-        #expect(CheckSubset.weekly(at: Date(timeIntervalSince1970: -1)) == "52/52")
+    /// Spec §6.1: a read-back about once a month, four weeks after the last that passed (or after the plan was made),
+    /// with the group after the last that passed, so twelve of them read every pack.
+    @Test func aReadBackIsDueFourWeeksAfterTheLastWithTheNextGroup() {
+        let made = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        var p = plan()
+        p.createdAt = made
+        var history = PlanRunHistory()
+        #expect(CheckSubset.due(plan: p, history: history, now: made.addingTimeInterval(27 * day)) == nil)
+        #expect(CheckSubset.due(plan: p, history: history, now: made.addingTimeInterval(28 * day)) == 1)
+
+        var groups: [Int] = []
+        var now = made.addingTimeInterval(28 * day)
+        for _ in 0..<13 {
+            let group = CheckSubset.due(plan: p, history: history, now: now)
+            groups.append(group ?? 0)
+            history.lastReadBackAt = now
+            history.lastReadBackGroup = group
+            #expect(CheckSubset.due(plan: p, history: history, now: now.addingTimeInterval(27 * day)) == nil)
+            now = now.addingTimeInterval(28 * day)
+        }
+        #expect(groups == Array(1...12) + [1])
+        #expect(CheckSubset.argument(3) == "3/12")
+
+        // A clock that went backwards makes it due; a stored group restic wouldn't take still gives one it does.
+        history.lastReadBackAt = made.addingTimeInterval(400 * day)
+        history.lastReadBackGroup = 40
+        #expect(CheckSubset.due(plan: p, history: history, now: made) == 5)
+        history.lastReadBackGroup = -3
+        #expect((1...12).contains(CheckSubset.due(plan: p, history: history, now: made) ?? 0))
     }
 
     /// Ruling P2-9: the repository's size, repository-wide (no `--host`), waiting for a lock like maintenance.

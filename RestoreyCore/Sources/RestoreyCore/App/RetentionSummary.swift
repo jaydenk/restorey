@@ -45,17 +45,24 @@ public enum RetentionSummary {
         "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not your "
         + "files, so it uses little data."
 
-    /// The weekly check of a repository in a folder or on a drive, which also reads back one part in 52 of the stored
-    /// data (`CheckSubset`), so damage on the drive is found by a check rather than by a restore.
-    public static let weeklyCheckNoteOnThisMac =
-        "Once a week Restorey checks the backup’s structure and reads back part of the stored data, so the whole "
-        + "backup is verified about once a year. If a check fails, old backups are kept until one passes."
-
-    /// The note for `repository`: one on this Mac is also read back; one reached over the network is not, since that
-    /// would be a download.
-    public static func weeklyCheckNote(for repository: Repository) -> String {
-        repository.needsNetwork
-            ? weeklyCheckNote + " If a check fails, old backups are kept until one passes."
-            : weeklyCheckNoteOnThisMac
+    /// The check note for `repository` on the Retention tab: the weekly check, the read-back that rides on it about
+    /// once a month (`CheckSubset`, spec §6.1), what that downloads, and that a failed check holds retention. Reading
+    /// a folder or a drive is no download. Backblaze B2 doesn't charge for downloads up to three times what is stored
+    /// (the spec's reason it is "close to free there"); another provider may charge, so that is said.
+    public static func checkNote(for repository: Repository) -> String {
+        let readBack: String
+        switch repository {
+        case _ where !repository.needsNetwork:
+            readBack = "About once a month it also reads back a twelfth of the stored data, so the whole backup is "
+                + "verified about once a year."
+        case .s3(let location) where location.provider == .b2:
+            readBack = "About once a month it also downloads and verifies a twelfth of the stored data, so the whole "
+                + "backup is verified about once a year. Backblaze B2 doesn’t charge for downloads up to three "
+                + "times what you store."
+        default:
+            readBack = "About once a month it also downloads and verifies a twelfth of the stored data, so the whole "
+                + "backup is verified about once a year. Your storage provider may charge for that download."
+        }
+        return weeklyCheckNote + " " + readBack + " If a check fails, old backups are kept until one passes."
     }
 }

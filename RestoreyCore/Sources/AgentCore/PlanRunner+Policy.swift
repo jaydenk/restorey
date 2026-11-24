@@ -101,6 +101,11 @@ extension PlanRunner {
             case .failed(let exitCode, _) where exitCode == startFailureExitCode: break
             default: history.lastCheckAt = ended
             }
+            // A read-back that passed moves the rotation on; one that didn't is read again by the next check.
+            if case .success = record.outcome, let group = record.readBackGroup {
+                history.lastReadBackAt = ended
+                history.lastReadBackGroup = group
+            }
         default:
             break
         }

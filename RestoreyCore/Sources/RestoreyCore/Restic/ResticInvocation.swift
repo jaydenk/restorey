@@ -44,8 +44,8 @@ public struct ResticContext: Sendable {
     /// mount-point folder from the mounted file system; with it off, restic backs up what is inside them.
     public var otherFileSystemMountPoints: [String]
     /// The part of the repository's pack files a `check` also reads back and verifies, as restic's
-    /// `--read-data-subset` takes it (`CheckSubset.weekly`: "17/52"). Nil: the check reads no pack data. The runner
-    /// sets it for a repository in a folder or on a drive, where reading costs no download.
+    /// `--read-data-subset` takes it (`CheckSubset.argument`: "3/12"). Nil: the check reads no pack data. The runner
+    /// sets it for the check a read-back is due with (`CheckSubset.due`).
     public var checkReadDataSubset: String?
     /// What the plan's last complete backup held (`PlanRunHistory.completeBackup`). With it, `backup` passes
     /// `--no-scan`: restic's scanner is a second walk of every folder whose only product is the totals behind the
@@ -294,26 +294,38 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
     return ResticInvocation(arguments: args, environment: environment(plan: plan, context: context))
 }
 
-/// Which part of a repository's pack files the weekly `check` reads back (`ResticContext.checkReadDataSubset`).
+/// Which part of a repository's pack files a `check` also reads back (`ResticContext.checkReadDataSubset`), and when
+/// (design spec §6.1: `restic check --read-data-subset=n/12`, rotating n, monthly).
 ///
 /// A plain `check` verifies the repository's structure: snapshots, index and folder lists, and that every pack file
 /// is there at its expected size. It never reads what is in the packs, so a pack damaged where it is stored (a
-/// failing drive, bit rot) is found only when a restore needs it. `--read-data-subset=n/t` also reads and verifies
-/// the packs of group `n` of `t` (restic 0.19.1 `cmd_check.go`: groups by the pack ID's first byte, `t` up to 256).
-/// One group in 52 a week, the group moving on each week, reads the whole repository about once a year.
+/// failing drive, bit rot, a bad upload) is found only when a restore needs it. `--read-data-subset=n/t` also reads
+/// and verifies the packs of group `n` of `t` (restic 0.19.1 `cmd_check.go`: groups by the pack ID's first byte, `t`
+/// up to 256). One group in 12 about once a month, the next group each time, reads the whole repository about once a
+/// year.
 ///
-/// Only for a repository on this Mac (`!Repository.needsNetwork`): reading a folder or a drive costs nothing, while
-/// reading from a storage service is a download the provider may charge for, about 2% of the repository a week.
+/// It rides on the weekly check rather than being a second one: the first check four weeks or more after the last
+/// read-back carries the flag. For every repository, one reached over the network included: there it is a download
+/// of about a twelfth of the repository (free on Backblaze B2 up to three times what is stored; other providers may
+/// charge), and the Retention tab says so (`RetentionSummary.checkNote`).
 public enum CheckSubset {
-    public static let groups = 52
+    public static let groups = 12
+    /// Four weeks: with weekly checks, twelve read-backs take about eleven months.
+    public static let interval: TimeInterval = 28 * 86_400
 
-    /// "n/52" for the week `date` is in: weeks counted from 1 January 1970, so each week has the next group and
-    /// nothing has to be remembered between checks.
-    public static func weekly(at date: Date) -> String {
-        let week = Int((date.timeIntervalSince1970 / (7 * 86_400)).rounded(.down))
-        let group = ((week % groups) + groups) % groups + 1
-        return "\(group)/\(groups)"
+    /// The group a check starting at `now` reads back, or nil when no read-back is due: none in the four weeks after
+    /// the last one that passed, or after the plan was made when there has been none. The group after the last that
+    /// passed, so one that failed, or never finished, is read again by the next check. A clock that went backwards
+    /// makes it due, as for the other maintenance.
+    public static func due(plan: Plan, history: PlanRunHistory, now: Date) -> Int? {
+        let last = history.lastReadBackAt ?? plan.createdAt
+        guard now < last || now.timeIntervalSince(last) >= interval else { return nil }
+        let previous = history.lastReadBackGroup ?? 0
+        return ((previous % groups) + groups) % groups + 1
     }
+
+    /// restic's `--read-data-subset` value for `group`: "3/12".
+    public static func argument(_ group: Int) -> String { "\(group)/\(groups)" }
 }
 
 /// restic's `--cleanup-cache` removes its old cache directories (restic's global flag, present in 0.19.1), so the cache

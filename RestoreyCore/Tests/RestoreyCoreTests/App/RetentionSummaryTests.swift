@@ -84,15 +84,24 @@ struct RetentionSummaryTests {
             + "your files, so it uses little data.")
     }
 
-    /// A repository on this Mac is also read back (`CheckSubset`); either way a failed check holds retention.
-    @Test func theWeeklyCheckNoteFollowsWhereTheRepositoryIs() {
-        let s3 = Repository.s3(S3Location(
-            provider: .b2, endpoint: URL(string: "https://s3.us-west-004.backblazeb2.com")!, bucket: "b", prefix: ""))
-        #expect(RetentionSummary.weeklyCheckNote(for: s3)
-            == "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not "
-            + "your files, so it uses little data. If a check fails, old backups are kept until one passes.")
-        #expect(RetentionSummary.weeklyCheckNote(for: .raw(repository: "/Volumes/Backup/restic", environmentNames: []))
-            == "Once a week Restorey checks the backup’s structure and reads back part of the stored data, so the "
-            + "whole backup is verified about once a year. If a check fails, old backups are kept until one passes.")
+    /// Spec §6.1: every repository is read back about once a month. The note says what that downloads and, for a
+    /// storage service, whether it is charged; either way a failed check holds retention.
+    @Test func theCheckNoteSaysWhatTheMonthlyReadBackCosts() {
+        let weekly = "Once a week Restorey checks the backup’s structure. It downloads indexes and folder lists, not "
+            + "your files, so it uses little data. "
+        let held = " If a check fails, old backups are kept until one passes."
+        func s3(_ provider: S3Location.Provider, _ endpoint: String) -> Repository {
+            .s3(S3Location(provider: provider, endpoint: URL(string: endpoint)!, bucket: "b", prefix: ""))
+        }
+        #expect(RetentionSummary.checkNote(for: s3(.b2, "https://s3.us-west-004.backblazeb2.com"))
+            == weekly + "About once a month it also downloads and verifies a twelfth of the stored data, so the whole "
+            + "backup is verified about once a year. Backblaze B2 doesn’t charge for downloads up to three times "
+            + "what you store." + held)
+        #expect(RetentionSummary.checkNote(for: s3(.s3, "https://s3.ap-southeast-2.amazonaws.com"))
+            == weekly + "About once a month it also downloads and verifies a twelfth of the stored data, so the whole "
+            + "backup is verified about once a year. Your storage provider may charge for that download." + held)
+        #expect(RetentionSummary.checkNote(for: .raw(repository: "/Volumes/Backup/restic", environmentNames: []))
+            == weekly + "About once a month it also reads back a twelfth of the stored data, so the whole backup is "
+            + "verified about once a year." + held)
     }
 }

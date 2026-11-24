@@ -126,6 +126,9 @@ public enum HistoryPresentation {
         switch record.outcome {
         case .success, .unchanged:
             outcome = succeeded(record.operation)
+            if record.operation == .check, let group = record.readBackGroup {
+                details.append("Read back and verified part \(group) of \(CheckSubset.groups) of the stored data")
+            }
             kind = .success
         case .warning(let unreadable):
             // Much smaller than the last complete backup (`BackupShrink`): not "Backed up".

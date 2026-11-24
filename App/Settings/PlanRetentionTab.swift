@@ -55,7 +55,7 @@ struct PlanRetentionTab: View {
                         Text("Tidying locks the repository too, so a shared repository is tidied once a day.")
                             .explanatoryNote()
                     }
-                    Text(RetentionSummary.weeklyCheckNote(for: model.saved.repository))
+                    Text(RetentionSummary.checkNote(for: model.saved.repository))
                         .explanatoryNote()
                 }
             }

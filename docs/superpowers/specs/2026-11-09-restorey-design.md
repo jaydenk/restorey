@@ -269,7 +269,7 @@ Mockup: `docs/mockups/menubar-and-restore.html` (copied from the AGENT brainstor
 | Check | Default cadence | What it proves |
 |---|---|---|
 | `restic check` | weekly | Index and structure are consistent. Plain `check` (no `--read-data`) uses a temporary cache that is deleted afterwards, so each week it downloads the snapshots, the index files and the tree blobs (folder lists) from the repository, never the data packs (it only lists the pack files and compares their sizes with the index). It costs some download allowance on a metered backend; the Retention tab says so (restic 0.19.1 `cmd_check.go`, `internal/checker`) |
-| `restic check --read-data-subset=n/12`, rotating n | monthly | Every data pack is downloaded and verified about once a year. B2 egress is free up to 3× stored, so this is close to free there |
+| `restic check --read-data-subset=n/12`, rotating n | monthly | Every data pack is downloaded and verified about once a year. B2 egress is free up to 3× stored, so this is close to free there. Built on 24 Nov 2026 (owner): it rides on the weekly check, the first one four weeks after the last read-back that passed, with the group after it (`CheckSubset`); the Retention tab says a provider other than B2 may charge for the download |
 | Test restore | weekly (my call) | Restores a few random files from the latest snapshot to a temp directory and compares them byte-for-byte with the live files where those are unchanged since the snapshot (by mtime and size) |
 
 A failure of any check is an alert-worthy event, with the same severity as a failed backup.

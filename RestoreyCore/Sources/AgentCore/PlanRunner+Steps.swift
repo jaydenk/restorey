@@ -67,8 +67,12 @@ extension PlanRunner {
             context.repositoryLinkTarget = await repositoryLinkTarget(plan)
             context.otherFileSystemMountPoints = await otherFileSystemMountPoints(plan)
         }
-        // A check of a repository on this Mac also reads back part of its pack files (`CheckSubset`).
-        if op == .check, !plan.repository.needsNetwork { context.checkReadDataSubset = CheckSubset.weekly(at: startedAt) }
+        // About once a month the check also reads back a twelfth of the stored data (`CheckSubset`, spec §6.1).
+        var readBackGroup: Int?
+        if op == .check, let history = try? await deps.state.runInputs(plan.id).history {
+            readBackGroup = CheckSubset.due(plan: plan, history: history, now: startedAt)
+            context.checkReadDataSubset = readBackGroup.map(CheckSubset.argument)
+        }
         var limitLine: String?
         if plan.repository.needsNetwork {
             // Resolved (with a speed test first when one is needed) before this command registers, so a second backup
@@ -168,7 +172,8 @@ extension PlanRunner {
             id: id, planID: plan.id, operation: op, trigger: trigger, startedAt: startedAt, endedAt: deps.now(),
             outcome: outcome, summary: op == .backup ? termination?.summary : nil, logFile: logFile,
             droppedLogLines: log.droppedLineCount,
-            unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions)
+            unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions,
+            readBackGroup: readBackGroup)
         var tail = termination?.stderrTail ?? []
         if let helperFailure { tail.append(helperFailure) }
         return StepResult(record: record, stoppedReason: stoppedReason, tail: tail)

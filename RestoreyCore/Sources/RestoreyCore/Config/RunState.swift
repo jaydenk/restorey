@@ -68,6 +68,11 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     public var lastForgetAt: Date?
     public var lastPruneAt: Date?
     public var lastCheckAt: Date?
+    /// When a check last read back part of the stored data and passed, and which group of `CheckSubset.groups` it
+    /// read: the next read-back is due four weeks later, with the next group. Nil until one has passed, and in state
+    /// written before they existed.
+    public var lastReadBackAt: Date?
+    public var lastReadBackGroup: Int?
     /// A record that was started but not finished; recovered as `.interrupted` on launch.
     public var runningRecordID: UUID?
     /// The record `runningRecordID` names, as it should read if the agent dies before the step ends:
@@ -132,6 +137,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
         case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
+        case lastReadBackAt, lastReadBackGroup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,6 +149,8 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         lastForgetAt = try c.decodeIfPresent(Date.self, forKey: .lastForgetAt)
         lastPruneAt = try c.decodeIfPresent(Date.self, forKey: .lastPruneAt)
         lastCheckAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckAt)
+        lastReadBackAt = try c.decodeIfPresent(Date.self, forKey: .lastReadBackAt)
+        lastReadBackGroup = try c.decodeIfPresent(Int.self, forKey: .lastReadBackGroup)
         runningRecordID = try c.decodeIfPresent(UUID.self, forKey: .runningRecordID)
         // A record whose outcome, skip reason or operation is a case only a newer build knows is dropped,
         // not fatal, so a downgrade keeps the rest of the history loadable (as for alert keys below). Real

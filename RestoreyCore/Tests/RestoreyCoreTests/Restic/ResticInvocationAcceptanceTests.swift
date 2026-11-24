@@ -163,7 +163,7 @@ struct ResticInvocationAcceptanceTests {
         for (name, op) in sequence {
             if name == "forget" { try await seed() }
             var context = context
-            if name == "check-subset" { context.checkReadDataSubset = CheckSubset.weekly(at: Date()) }
+            if name == "check-subset" { context.checkReadDataSubset = CheckSubset.argument(1) }
             let inv = makeInvocation(op, plan: plan, context: context)
             let r = try await run(restic, inv, dir: dir, tag: name)
             #expect(!r.stderr.contains("unknown flag"), "\(name): \(r.stderr)")

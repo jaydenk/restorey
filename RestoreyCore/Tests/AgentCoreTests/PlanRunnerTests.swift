@@ -504,17 +504,46 @@ struct PlanRunnerTests {
         #expect(await f.history().completeBackup?.files == 2)
     }
 
-    /// A check of a repository in a folder or on a drive also reads back one group in 52 of its pack files
-    /// (`CheckSubset`): restic is given the flag, and accepts it.
-    @Test func aCheckOfARepositoryOnThisMacReadsBackPartOfItsData() async throws {
+    /// Spec §6.1: about once a month the weekly check also reads back one group in 12 of the stored data
+    /// (`CheckSubset`), the next group each time. restic is given the flag and accepts it; the checks between are of
+    /// the structure alone.
+    @Test func aCheckReadsBackATwelfthOfTheDataAboutOnceAMonth() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
-        try f.write("a.txt", "one")
-        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        let check = try #require(await f.history().recent.first { $0.operation == .check })
-        #expect(check.outcome == .success(snapshotID: nil))
-        let log = try String(contentsOf: f.logs.appendingPathComponent(check.logFile), encoding: .utf8)
-        #expect(log.contains("--read-data-subset=\(CheckSubset.weekly(at: f.clock.now))"), "\(log)")
+        func backUpAndReadTheCheck(_ text: String) async throws -> (record: RunRecord, log: String) {
+            try f.write("a.txt", text)
+            _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+            let check = try #require(await f.history().recent.first { $0.operation == .check })
+            return (check, try String(contentsOf: f.logs.appendingPathComponent(check.logFile), encoding: .utf8))
+        }
+        // A new plan: the first read-back is four weeks after it was made.
+        let first = try await backUpAndReadTheCheck("one")
+        #expect(first.record.outcome == .success(snapshotID: nil))
+        #expect(first.record.readBackGroup == nil)
+        #expect(!first.log.contains("--read-data"), "\(first.log)")
+        #expect(await f.history().lastReadBackAt == nil)
+
+        f.clock.advance(28 * 86_400)
+        let second = try await backUpAndReadTheCheck("two")
+        #expect(second.record.outcome == .success(snapshotID: nil))
+        #expect(second.record.readBackGroup == 1)
+        #expect(second.log.contains("--read-data-subset=1/12"), "\(second.log)")
+        #expect(await f.history().lastReadBackAt == second.record.endedAt)
+        #expect(await f.history().lastReadBackGroup == 1)
+
+        // The next week's check: structure only.
+        f.clock.advance(7 * 86_400)
+        let third = try await backUpAndReadTheCheck("three")
+        #expect(third.record.id != second.record.id)
+        #expect(third.record.readBackGroup == nil)
+        #expect(!third.log.contains("--read-data"), "\(third.log)")
+
+        // Four weeks after the read-back: the next group.
+        f.clock.advance(21 * 86_400)
+        let fourth = try await backUpAndReadTheCheck("four")
+        #expect(fourth.record.readBackGroup == 2)
+        #expect(fourth.log.contains("--read-data-subset=2/12"), "\(fourth.log)")
+        #expect(await f.history().lastReadBackGroup == 2)
     }
 
     /// Ruling R37: the end ping reports the backup alone, so it goes out before maintenance starts and a
