@@ -71,4 +71,14 @@ struct BackupTimelineTests {
         #expect(StepLog.text(for: .summary(summary))
             == "Summary: 1 new, 2 changed and 3 unchanged files, 4 bytes added, snapshot abc")
     }
+
+    /// What restic used, for the line after the summary: processor time to the second, disk reads and writes as sizes.
+    @Test func theUsageLineSaysWhatResticUsed() {
+        let used = ProcessUsage(
+            userSeconds: 598.7, systemSeconds: 125.2, diskBytesRead: 4_200_000_000, diskBytesWritten: 12_000_000,
+            processStart: 1)
+        #expect(BackupTimeline.usageLine(used)
+            == "restic used 12 min 3 s of processor time (9 min 58 s user, 2 min 5 s system), "
+                + "read 4.2 GB from disk and wrote 12 MB")
+    }
 }

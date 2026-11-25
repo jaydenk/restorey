@@ -44,6 +44,16 @@ final class BackupTimeline: Sendable {
         }
     }
 
+    /// What restic used over the whole backup (`ResticTermination.usage`): processor time against the summary's
+    /// "took" says whether the time went on work or on waiting, and the disk reads say how much of the waiting was
+    /// for the disk (reads the file cache answered aren't counted).
+    static func usageLine(_ used: ProcessUsage) -> String {
+        "restic used \(elapsed(used.processorSeconds)) of processor time "
+            + "(\(elapsed(used.userSeconds)) user, \(elapsed(used.systemSeconds)) system), "
+            + "read \(DisplayFormat.size(Int64(clamping: used.diskBytesRead), locale: locale)) from disk "
+            + "and wrote \(DisplayFormat.size(Int64(clamping: used.diskBytesWritten), locale: locale))"
+    }
+
     /// "45 s", "5 min", "24 min 10 s", "1 h 2 min 5 s": to the second, since these lines are for working out where
     /// the time went (`DisplayFormat.duration` rounds to the minute for the app).
     static func elapsed(_ seconds: Double) -> String {

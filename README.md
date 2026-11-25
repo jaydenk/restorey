@@ -1098,7 +1098,14 @@ where the time went, from restic's own messages and clock (`BackupTimeline`): "r
 10 s: 1665374 files (412 GB)" when its scanner finishes (a backup run with `--no-scan` has none); every five minutes
 of restic's elapsed time, "After 10 min 1 s: looked at 412000 files (38 GB)", with what it has counted so far while it
 is still counting; and the summary line ends with how long the backup took ("took 32 min 19 s"). restic's progress
-says what it has read, not what it has uploaded, so the upload shows in the summary's bytes added. Run logs are kept
+says what it has read, not what it has uploaded, so the upload shows in the summary's bytes added. After the summary,
+a line says what restic used: "restic used 12 min 3 s of processor time (9 min 58 s user, 2 min 5 s system), read
+4.2 GB from disk and wrote 12 MB" (`ProcessUsage`, from `proc_pid_rusage`). Processor time well below the time taken
+means restic was mostly waiting, and the disk figures (real disk transfers, not reads the file cache answered) say how
+much of that was the disk. `Process` reaps restic the moment it exits, which discards its usage, so the agent reads it
+while restic runs, at most once a second from its progress lines and always at the summary, the last line restic
+prints; a reading whose process start time differs from the first is another process given the pid, and is ignored.
+Run logs are kept
 for 400 days: the agent removes older ones when it starts and once a day after that, and deleting a plan
 removes its folder at once. Logging out, restarting or shutting down the Mac stops the agent with SIGTERM:
 it gives each restic in progress SIGINT (so restic removes its own lock), records the run as stopped by the

@@ -167,6 +167,9 @@ extension PlanRunner {
                 log.line(shortfall)
             }
         }
+        // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
+        // reading could be long before they ended.
+        if op == .backup, termination?.summary != nil, let used = termination?.usage { log.line(BackupTimeline.usageLine(used)) }
         log.line("Finished: \(Self.explain(outcome, stoppedReason: stoppedReason))")
         log.close()
 

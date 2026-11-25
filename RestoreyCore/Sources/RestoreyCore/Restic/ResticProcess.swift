@@ -29,12 +29,16 @@ public struct ResticTermination: Sendable, Equatable {
     public var droppedArchivalErrorCount: Int
     public var summary: BackupSummary?
     public var pid: pid_t
+    /// What restic used, as last read while it ran (`ProcessUsageSampler`): at the latest when it printed its summary.
+    /// Nil when it was never read (restic never started, or exited before the agent could confirm it was its child).
+    public var usage: ProcessUsage?
 
     public init(
         exitCode: Int32, terminatedBySignal: Int32? = nil, killedByUs: Bool = false,
         neverStarted: Bool = false, interruptIntent: InterruptIntent? = nil,
         exitErrorMessage: String? = nil, stderrTail: [String] = [], messages: [ResticItemError] = [],
-        droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t
+        droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t,
+        usage: ProcessUsage? = nil
     ) {
         self.exitCode = exitCode
         self.terminatedBySignal = terminatedBySignal
@@ -48,6 +52,7 @@ public struct ResticTermination: Sendable, Equatable {
         self.droppedArchivalErrorCount = droppedArchivalErrorCount
         self.summary = summary
         self.pid = pid
+        self.usage = usage
     }
 }
 
@@ -155,13 +160,27 @@ public actor ResticProcess {
         // if restic has already exited and been reaped, the pid may already be someone else's, so it is
         // not recorded at all (a helper call from it is then refused, never granted).
         var supervisedSince: KernelProcessInfo.StartTime?
+        var sampler: ProcessUsageSampler?
         if let info = processInfo(pid: pid), info.parentPID == getpid() {
+            // The same check makes the pid safe to read usage from: the first reading fixes restic's start time.
+            sampler = ProcessUsageSampler(pid: pid)
+            sampler?.sample(force: true)
             await supervisor.insert(pid: pid, planID: planID, startTime: info.startTime)
             supervisedSince = info.startTime
         }
+        // Usage is read as status lines arrive (at most once a second) and always at the summary, the last line restic
+        // prints before it exits, since `Process` reaps it at once and the kernel then forgets its usage.
+        let forward: @Sendable (ResticMessage) -> Void = { [sampler] message in
+            switch message {
+            case .status: sampler?.sample(force: false)
+            case .summary: sampler?.sample(force: true)
+            default: break
+            }
+            onMessage(message)
+        }
 
-        async let out = Self.drain(stdout.fileHandleForReading, onMessage: onMessage)
-        async let err = Self.drain(stderr.fileHandleForReading, onMessage: onMessage)
+        async let out = Self.drain(stdout.fileHandleForReading, onMessage: forward)
+        async let err = Self.drain(stderr.fileHandleForReading, onMessage: forward)
         // Wait in an unstructured task, which cancellation of this task does not reach, so we always
         // wait for the real exit.
         let exit = await Task {
@@ -198,7 +217,7 @@ public actor ResticProcess {
             stderrTail: stderrResult.tail,
             messages: messages, droppedErrorCount: droppedErrors, droppedArchivalErrorCount: droppedArchival,
             summary: stdoutResult.summary ?? stderrResult.summary,
-            pid: pid
+            pid: pid, usage: sampler?.latest
         )
     }
 
