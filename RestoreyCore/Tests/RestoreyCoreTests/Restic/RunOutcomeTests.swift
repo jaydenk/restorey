@@ -297,4 +297,58 @@ struct RunOutcomeTests {
         }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(SkipReason.self, from: Data(#"{"type":"x"}"#.utf8)) }
     }
+
+    // MARK: A snapshot that can't be read (restic 0.20.0)
+
+    /// restic 0.20.0's words when any snapshot file can't be loaded (`internal/data/snapshot.go` `LoadSnapshot`), captured
+    /// from a real repository with one snapshot file overwritten: `snapshots`, `forget` and `stats` all exit 1 with it.
+    private static let unreadable =
+        "failed to load snapshot 337729cd: LoadRaw(<snapshot/337729cda7>): invalid data returned"
+
+    @Test func theTidyUpThatCantReadASnapshotSaysSoPlainly() {
+        #expect(outcome(1, op: .forget(dryRun: false), message: Self.unreadable) == .failed(
+            exitCode: 1,
+            reason: "Snapshot 337729cd in this repository can’t be read, so old backups aren’t being tidied away. "
+                + "Restorey checks the repository next to find out more"))
+    }
+
+    @Test(arguments: [ResticOperation.snapshots(allHosts: true), .stats, .forgetPreview(.beforeAdoption), .backup])
+    func anyOtherCommandThatCantReadASnapshotSaysSoToo(op: ResticOperation) {
+        #expect(outcome(1, op: op, message: Self.unreadable) == .failed(
+            exitCode: 1,
+            reason: "Snapshot 337729cd in this repository can’t be read. The weekly repository check names any damaged snapshot"))
+    }
+
+    /// The check's own report of the damaged file (`cmd_check.go`, a `SnapshotError` per file), captured likewise:
+    /// the reason names the snapshot and restic's repair, which Restorey never runs by itself.
+    @Test func aCheckThatFindsADamagedSnapshotNamesItAndTheRepair() {
+        let id = "337729cda784c7981927076d51c4ea3cca83af0351a851a01e2d135e97aed0e5"
+        let errors = [
+            ResticItemError(message: "snapshot error \(id): failed to load snapshot 337729cd: LoadRaw(<snapshot/337729cda7>): invalid data returned"),
+            ResticItemError(message: "\nThe repository contains damaged snapshot files. These damaged files must be removed to repair the repository."),
+            ResticItemError(message: "restic repair snapshots --forget \(id)\n\n"),
+        ]
+        #expect(outcome(1, op: .check, errors: errors, message: "Fatal: repository contains errors") == .failed(
+            exitCode: 1,
+            reason: "Snapshot 337729cd in this repository is damaged, and old backups aren’t tidied away until it’s removed. "
+                + "restic removes it with “restic repair snapshots --forget \(id)”, which deletes only that snapshot; "
+                + "Restorey doesn’t run it for you"))
+    }
+
+    @Test func aCheckThatFindsSeveralNamesThemAll() {
+        let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64)
+        let errors = [a, b].map { ResticItemError(message: "snapshot error \($0): failed to load snapshot \($0.prefix(8)): gone") }
+        #expect(outcome(1, op: .check, errors: errors, message: "Fatal: repository contains errors") == .failed(
+            exitCode: 1,
+            reason: "Snapshots aaaaaaaa and bbbbbbbb in this repository are damaged, and old backups aren’t tidied away until "
+                + "they’re removed. restic removes them with “restic repair snapshots --forget \(a) \(b)”, which deletes only "
+                + "those snapshots; Restorey doesn’t run it for you"))
+    }
+
+    /// A check that fails for anything else keeps restic's own first line.
+    @Test func aCheckWithOtherErrorsKeepsResticsWords() {
+        #expect(outcome(1, op: .check, errors: [ResticItemError(message: "error for tree 1234abcd")],
+                        message: "Fatal: repository contains errors")
+            == .failed(exitCode: 1, reason: "Fatal: repository contains errors"))
+    }
 }

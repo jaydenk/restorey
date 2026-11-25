@@ -190,13 +190,21 @@ extension PlanRunner {
                     endedAt: at, outcome: .skipped(reason), summary: nil, logFile: ""),
                 plan: plan)
         }
-        for op in Self.maintenance(
+        var steps = Self.maintenance(
             plan: plan, history: history, after: backup.record.outcome, now: deps.now(), forgetHeld: heldBack != nil)
-        {
+        while !steps.isEmpty {
+            let op = steps.removeFirst()
             // Not started while winding down: the next agent runs it at its next backup.
             guard handle.intent == nil, !(await isWindingDown()) else { break }
             let step = await runStep(op, trigger: trigger, session: session, handle: handle)
             await commit(step.record, plan: plan)
+            // A tidy-up stopped by a snapshot restic can't load (restic 0.20.0): the prune waits, and the check runs now,
+            // due or not, so its report names the damaged file and the "check failed" alert holds the tidy-ups until a
+            // check passes (`maintenance`). Said plainly, as the owner chose; nothing is removed for the user.
+            if op == .forget(dryRun: false), step.unreadableSnapshot != nil {
+                steps = [.check]
+                continue
+            }
             var outcome = step.record.outcome
             // The size changes mostly when a prune frees space, so it is measured then (Ruling P2-9).
             if op == .prune, case .success = outcome, handle.intent == nil, !(await isWindingDown()) {

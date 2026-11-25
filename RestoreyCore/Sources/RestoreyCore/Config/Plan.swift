@@ -557,7 +557,7 @@ public enum Repository: Codable, Sendable, Equatable {
     }
 
     /// Whether restic needs the network to reach this repository (Ruling R69). An S3 or B2 location
-    /// always does. A raw location is read the way restic 0.19.1 reads one
+    /// always does. A raw location is read the way restic 0.20.0 reads one
     /// (`internal/backend/location/location.go` `Parse`, with the backends `internal/backend/all` registers):
     /// the text before the first `:` names the backend. `local:` is a local folder, and so is a location
     /// with no backend prefix that restic takes as a path (no `:` at all, or starting with `/` or `../`).
@@ -580,7 +580,7 @@ public enum Repository: Codable, Sendable, Equatable {
         return !(location.hasPrefix("/") || location.hasPrefix("../"))
     }
 
-    /// restic 0.19.1's registered backends other than `local`.
+    /// restic 0.20.0's registered backends other than `local`.
     static let networkSchemes: Set<String> = ["azure", "b2", "gs", "rclone", "rest", "s3", "sftp", "swift"]
 
     /// Where the repository is, for the symbol beside its plan in Settings → Plans: a storage service's (S3, B2,

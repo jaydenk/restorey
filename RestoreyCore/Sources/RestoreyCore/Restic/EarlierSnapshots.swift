@@ -299,7 +299,7 @@ public enum EarlierSnapshots {
 
     // MARK: Wire
 
-    /// restic 0.19.1's `ForgetGroup` (cmd/restic/cmd_forget.go): `tags` and `remove` are null when empty.
+    /// restic 0.20.0's `ForgetGroup` (cmd/restic/cmd_forget.go): `tags` and `remove` are null when empty.
     private struct Group: Decodable {
         let host: String?
         let paths: [String]?

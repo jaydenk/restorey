@@ -2,7 +2,7 @@ import Foundation
 
 /// One line of restic's `--json` output, as the process supervisor sees it.
 ///
-/// Which stream carries which message (captured from restic 0.19.1, see the fixtures):
+/// Which stream carries which message (captured from restic 0.19.1, see the fixtures; unchanged in 0.20.0):
 /// `status`, `summary` (backup and check) and `verbose_status` arrive on stdout; `error` and
 /// `exit_error` arrive on stderr. The parser does not care which stream a line came from.
 public enum ResticMessage: Sendable, Equatable {
@@ -193,7 +193,7 @@ public struct CheckSummary: Sendable, Equatable {
     }
 }
 
-/// The result of `stats --mode raw-data --json` (Ruling P2-9). restic 0.19.1 prints one object with no
+/// The result of `stats --mode raw-data --json` (Ruling P2-9). restic 0.20.0 prints one object with no
 /// `message_type`: `{"total_size":62620,"total_uncompressed_size":65889,"compression_ratio":1.05,
 /// "compression_progress":100,"compression_space_saving":4.96,"total_blob_count":12,"snapshots_count":3}`.
 /// `total_size` is the stored (compressed) size of the blobs the snapshots reference. It leaves out packs
@@ -224,7 +224,7 @@ public struct StatsSummary: Sendable, Equatable {
     }
 }
 
-/// One group of `forget --json`'s reply, reduced to what a run log needs. restic 0.19.1 prints the whole
+/// One group of `forget --json`'s reply, reduced to what a run log needs. restic 0.20.0 prints the whole
 /// reply as one JSON array, each group carrying every kept and removed snapshot in full and a reason per
 /// kept one (about 2.35 KB per kept snapshot), which a run log kept 400 days doesn't need.
 public struct ForgetGroup: Sendable, Equatable {
@@ -289,7 +289,7 @@ public enum ForgetReport {
 }
 
 /// One `verbose_status` line of `backup --json --verbose` (Task 16d), reduced to what the biggest additions need.
-/// restic 0.19.1 (`internal/ui/backup/json.go`, `CompleteItem`) prints one per file and folder it finishes, every
+/// restic 0.20.0 (`internal/ui/backup/json.go`, `CompleteItem`) prints one per file and folder it finishes, every
 /// field always present (no `omitempty`), in this order: `{"message_type":"verbose_status","action":"new",
 /// "item":"/a/b","duration":0.1,"data_size":5,"data_size_in_repo":90,"metadata_size":0,"metadata_size_in_repo":0,
 /// "total_files":0}`. `action` is `new`, `modified` or `unchanged`, and `scan_finished` once (with an empty item); a
@@ -334,7 +334,7 @@ public struct VerboseItem: Sendable, Equatable {
     private var isNewOrModified: Bool { action == "new" || action == "modified" }
 }
 
-/// What restic's scanner counted before it finished (`ReportTotal`, `internal/ui/backup/json.go`, restic 0.19.1):
+/// What restic's scanner counted before it finished (`ReportTotal`, `internal/ui/backup/json.go`, restic 0.20.0):
 /// `seconds` is its `duration` from the backup's start, `files` its `total_files`, `bytes` its `data_size`.
 public struct ScanTotals: Sendable, Equatable {
     public var seconds: Double
@@ -413,7 +413,7 @@ public enum ResticMessageParser {
 
     // MARK: Verbose lines
 
-    /// How restic 0.19.1 starts every verbose line (Go's encoder writes a struct's fields in order).
+    /// How restic 0.19.1 and 0.20.0 start every verbose line (Go's encoder writes a struct's fields in order).
     static let verbosePrefix = Array(#"{"message_type":"verbose_status","#.utf8)
     /// How it starts an unchanged item's line: the comma ends the action, so `"unchangedish"` doesn't match.
     static let unchangedPrefix = Array(#"{"message_type":"verbose_status","action":"unchanged","#.utf8)
@@ -422,11 +422,22 @@ public enum ResticMessageParser {
     /// verbose lines are these, and they say nothing about what was added (Task 16d). A line in another layout
     /// isn't matched; it is parsed instead, and the collector ignores it all the same.
     public static func isUnchangedVerboseLine(_ bytes: ArraySlice<UInt8>) -> Bool {
-        guard bytes.count >= unchangedPrefix.count else { return false }
+        hasPrefix(bytes, unchangedPrefix)
+    }
+
+    /// How restic 0.20.0 starts the line for an item a backup leaves out (`VerboseExclude`, `internal/ui/backup/json.go`).
+    static let excludedItemPrefix = Array(#"{"message_type":"excluded_item","#.utf8)
+
+    /// True for a line `ResticProcess` drops before decoding: an unchanged item's, or an excluded item's (restic 0.20.0
+    /// prints one for everything a backup leaves out, at verbosity 2). Neither says anything the app keeps.
+    public static func isDroppedLine(_ bytes: ArraySlice<UInt8>) -> Bool {
+        isUnchangedVerboseLine(bytes) || hasPrefix(bytes, excludedItemPrefix)
+    }
+
+    private static func hasPrefix(_ bytes: ArraySlice<UInt8>, _ prefix: [UInt8]) -> Bool {
+        guard bytes.count >= prefix.count else { return false }
         return bytes.withUnsafeBytes { line in
-            unchangedPrefix.withUnsafeBytes { prefix in
-                memcmp(line.baseAddress!, prefix.baseAddress!, prefix.count) == 0
-            }
+            prefix.withUnsafeBytes { memcmp(line.baseAddress!, $0.baseAddress!, prefix.count) == 0 }
         }
     }
 

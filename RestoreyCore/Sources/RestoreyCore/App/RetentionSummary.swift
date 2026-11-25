@@ -2,7 +2,7 @@ import Foundation
 
 /// The plain-English line under the Retention tab's counts (Task 16a), and the note about the weekly check.
 ///
-/// The wording follows restic 0.19.1's `forget` documentation (doc/060_forget.rst): `--keep-hourly n` is "for the last
+/// The wording follows restic 0.20.0's `forget` documentation (doc/060_forget.rst): `--keep-hourly n` is "for the last
 /// n hours which have one or more snapshots, keep only the most recent one for each hour", and likewise for days,
 /// weeks and months, on natural boundaries (weeks run Monday to Sunday). So the count is of periods that *have* a
 /// backup, not of the last n hours of wall time. A snapshot kept by any rule is kept ("the results are ORed"), and a
@@ -35,7 +35,7 @@ public enum RetentionSummary {
         return text(retention: retention, cadence: cadence, locale: locale)
     }
 
-    /// What the weekly `restic check` (no `--read-data`) costs. Verified in restic 0.19.1: `cmd_check.go` makes a
+    /// What the weekly `restic check` (no `--read-data`) costs. Verified in restic 0.20.0: `cmd_check.go` makes a
     /// temporary cache that is deleted afterwards (`--with-cache` would reuse the real one), so it loads the snapshots,
     /// the index files and the tree blobs (folder lists) from the repository each time; `Checker.Packs` only lists the
     /// pack files and compares their sizes with the index; no data pack is read unless `--read-data` or

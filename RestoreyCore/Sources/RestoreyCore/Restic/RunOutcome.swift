@@ -406,7 +406,7 @@ public func classify(
         return .unchanged
     case 3:
         // Exit 3 means "some source data couldn't be read" only for a backup. For `forget` it means a
-        // snapshot couldn't be removed (restic 0.19.1's documented exit codes), which is a failure of that
+        // snapshot couldn't be removed (restic 0.20.0's documented exit codes), which is a failure of that
         // step, not unreadable files (final review M9). Any other operation has no documented 3.
         switch operation {
         case .backup: return .warning(unreadable: unreadableFileCount(errors, droppedArchival: droppedArchivalErrors))
@@ -419,17 +419,69 @@ public func classify(
     case 11: return .locked
     case 12: return .wrongPassword
     case 130:
-        // restic exits 130 for SIGINT and SIGTERM alike (0.19.1 cmd/restic/cleanup.go cancels its
+        // restic exits 130 for SIGINT and SIGTERM alike (0.20.0 cmd/restic/cleanup.go cancels its
         // context on either; main.go maps context.Canceled to 130), so a restic the system signalled
         // directly while we were stopping it for the system reads the same.
         if let interruptedByUs { return interruptedByUs.outcome }
     case 1:
         if exitErrorMessage?.contains(missingCredentialsMessage) == true { return .credentialsUnavailable }
+        if let short = unreadableSnapshot(in: exitErrorMessage) {
+            return .failed(exitCode: 1, reason: unreadableSnapshotSentence(short, operation: operation))
+        }
+        if case .check = operation, let damaged = damagedSnapshots(in: errors) {
+            return .failed(exitCode: 1, reason: damagedSnapshotsSentence(damaged))
+        }
     default:
         break
     }
     let reason = exitErrorMessage.map(errorSentence) ?? errors.first?.message ?? "restic exited with status \(exitCode)."
     return .failed(exitCode: exitCode, reason: reason)
+}
+
+/// The short ID of the snapshot restic couldn't load, when that is why it stopped: restic 0.20.0's own words
+/// (`internal/data/snapshot.go` `LoadSnapshot`, "failed to load snapshot <short ID>: <cause>"), whatever the backend.
+/// `snapshots`, `forget` and `stats` stop at any snapshot file that can't be loaded, from any client sharing the
+/// repository (0.19.1 skipped it).
+public func unreadableSnapshot(in exitErrorMessage: String?) -> String? {
+    let prefix = "failed to load snapshot "
+    guard let message = exitErrorMessage, message.hasPrefix(prefix) else { return nil }
+    let id = message.dropFirst(prefix.count).prefix { $0 != ":" }
+    guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return nil }
+    return String(id)
+}
+
+/// Said plainly, as the owner chose (25 Nov 2026): what can't be read and what that stops. Only the tidy-up is followed
+/// by a check at once (`PlanRunner.runMaintenance`); anything else leaves it to the weekly one.
+private func unreadableSnapshotSentence(_ short: String, operation: ResticOperation) -> String {
+    let base = "Snapshot \(short) in this repository can’t be read"
+    if case .forget(dryRun: false) = operation {
+        return base + ", so old backups aren’t being tidied away. Restorey checks the repository next to find out more"
+    }
+    return base + ". The weekly repository check names any damaged snapshot"
+}
+
+/// The full IDs of the snapshots a check found damaged: restic 0.20.0 prints `snapshot error <ID>: <cause>` for each
+/// (`cmd/restic/cmd_check.go`, `checker.SnapshotError`). Nil when there are none.
+func damagedSnapshots(in errors: [ResticItemError]) -> [String]? {
+    let prefix = "snapshot error "
+    let ids = errors.compactMap { error -> String? in
+        guard error.message.hasPrefix(prefix) else { return nil }
+        let id = error.message.dropFirst(prefix.count).prefix { $0 != ":" }
+        return id.count == 64 && id.allSatisfy(\.isHexDigit) ? String(id) : nil
+    }
+    return ids.isEmpty ? nil : ids
+}
+
+/// Names the damaged snapshots and restic's own repair (`restic repair snapshots --forget <IDs>`, which removes only
+/// those snapshot files), which Restorey never runs by itself: removing snapshots is the user's call.
+private func damagedSnapshotsSentence(_ ids: [String]) -> String {
+    let shorts = ids.map { String($0.prefix(8)) }
+    let names = shorts.count == 1 ? shorts[0] : shorts.dropLast().joined(separator: ", ") + " and " + shorts.last!
+    let one = ids.count == 1
+    return (one ? "Snapshot \(names) in this repository is damaged" : "Snapshots \(names) in this repository are damaged")
+        + ", and old backups aren’t tidied away until \(one ? "it’s" : "they’re") removed. "
+        + "restic removes \(one ? "it" : "them") with “restic repair snapshots --forget \(ids.joined(separator: " "))”, "
+        + "which deletes only \(one ? "that snapshot" : "those snapshots"); Restorey doesn’t run it for you"
 }
 
 /// restic's `exit_error` text as a failure's one-line reason: its first line. restic adds lines of its own after
@@ -441,7 +493,7 @@ func errorSentence(_ exitErrorMessage: String) -> String {
 }
 
 /// How many files a backup left out of its snapshot: the distinct `item`s of the errors restic raised
-/// while archiving (`"during":"archival"`). Final review I1. restic 0.19.1's scanner (`"during":"scan"`) only
+/// while archiving (`"during":"archival"`). Final review I1. restic 0.20.0's scanner (`"during":"scan"`) only
 /// estimates totals for progress, so its errors (files deleted before the archiver reached them, say) never
 /// change the snapshot or the exit code (`internal/ui/backup/json.go`: `ScannerError` vs `Error`; only the
 /// archiver's error callback makes the backup exit 3). A directory both phases failed on is counted once.

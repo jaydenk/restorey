@@ -283,6 +283,37 @@ struct ResticProcessTests {
         ])
     }
 
+    /// restic 0.20.0 prints a line for every item a backup leaves out (`excluded_item`, `internal/ui/backup/json.go`,
+    /// at verbosity 2): they say nothing the app keeps, and are dropped before decoding like unchanged items.
+    @Test(.timeLimit(.minutes(3))) func excludedItemLinesAreDropped() async throws {
+        let repo = try TempRepository()
+        defer { repo.remove() }
+        let fake = try script("""
+            i=0; while [ $i -lt 2000 ]; do echo '{"message_type":"excluded_item","item":"/s/cache/'$i'"}'; i=$((i+1)); done
+            echo '{"message_type":"summary","files_new":1,"snapshot_id":"abc"}'
+            """, in: repo)
+        let run = try await repo.finish(
+            repo.process(try repo.invocation(.backup), executable: fake), op: .backup, log: MessageLog())
+        #expect(run.messages == [.summary(BackupSummary(filesNew: 1, snapshotID: "abc"))])
+    }
+
+    /// Under the vendored restic: an excluded file's line is in the layout the drop expects, so none gets through.
+    @Test(.timeLimit(.minutes(3))) func realResticsExcludedItemLinesAreDropped() async throws {
+        let repo = try TempRepository()
+        defer { repo.remove() }
+        for name in ["keep.txt", "drop.tmp"] {
+            try name.write(to: repo.source.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try await repo.initialise()
+        let run = try await repo.run(.backup) { inv in
+            let at = inv.arguments.firstIndex(of: "--") ?? inv.arguments.endIndex
+            inv.arguments.insert(contentsOf: ["--exclude", "*.tmp"], at: at)
+        }
+        #expect(run.termination.exitCode == 0, "\(run.termination.stderrTail)")
+        #expect(run.messages.allSatisfy { if case .unknown = $0 { false } else { true } }, "\(run.messages)")
+        #expect(run.termination.summary?.filesNew == 1)
+    }
+
     /// A whole-volume failure can raise an error per file, millions of them: the stored list stops at
     /// `storedErrorLimit`, the rest are counted, and the unreadable count stays exact.
     @Test(.timeLimit(.minutes(3))) func aFloodOfItemErrorsIsCappedButCounted() async throws {

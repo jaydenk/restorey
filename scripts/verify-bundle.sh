@@ -102,7 +102,7 @@ done
 credits="$APP/Contents/Resources/Credits.rtf"
 [[ -f "$credits" ]] || fail "Credits.rtf is missing from the app ($credits)"
 credits_text=$(textutil -convert txt -stdout "$credits" | tr -s '[:space:]' ' ')
-for needle in "restic 0.19.1" "BSD 2-Clause License" "Copyright (c) 2014, Alexander Neumann" \
+for needle in "restic 0.20.0" "BSD 2-Clause License" "Copyright (c) 2014, Alexander Neumann" \
               "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS" \
               "EFF Large Wordlist" "Creative Commons Attribution"; do
   [[ "$credits_text" == *"$needle"* ]] || fail "Credits.rtf lacks '$needle'"
@@ -146,9 +146,9 @@ for service in "$label" "$helper"; do
 done
 
 # Capture before matching: `cmd | grep -q` under pipefail fails when grep exits early (SIGPIPE).
-# Restorey's build of restic 0.19.1 (scripts/fetch-binaries.sh, patches/): backups rely on its
+# Restorey's build of restic 0.20.0 (scripts/fetch-binaries.sh, patches/): backups rely on its
 # RESTIC_BACKUP_EXCLUDE_XATTR, which an upstream binary would silently ignore.
-rv=$("$RESTIC" version); [[ "$rv" == "restic 0.19.1-restorey.1 "* ]] || fail "restic is not 0.19.1-restorey.1 ($rv)"
+rv=$("$RESTIC" version); [[ "$rv" == "restic 0.20.0-restorey.1 "* ]] || fail "restic is not 0.20.0-restorey.1 ($rv)"
 
 if [[ $CHECK_SIGNATURE -eq 0 ]]; then
   echo "verify-bundle: OK (signature checks skipped) $APP"

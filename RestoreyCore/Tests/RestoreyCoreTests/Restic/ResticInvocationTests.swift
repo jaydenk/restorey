@@ -416,7 +416,9 @@ struct ResticInvocationTests {
     @Test func s3EnvironmentHasNoAWSKeys() {
         let env = inv(.backup).environment
         let aws = env.keys.filter { $0.hasPrefix("AWS_") }.sorted()
-        #expect(aws == ["AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE"])
+        #expect(aws == ["AWS_CONFIG_FILE", "AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE"])
+        // restic 0.20.0's minio-go (v7.4.1) also reads AWS_CONFIG_FILE, by default ~/.aws/config: an empty file instead.
+        #expect(env["AWS_CONFIG_FILE"] == "/dev/null")
         #expect(env["AWS_PROFILE"] == "restorey-11111111-2222-3333-4444-555555555555")
         #expect(env["AWS_SHARED_CREDENTIALS_FILE"] == "/Users/x/Library/Application Support/Restorey/credentials")
         #expect(env["RESTIC_REPOSITORY"] == "s3:https://s3.us-west-004.backblazeb2.com/bucket/mac")

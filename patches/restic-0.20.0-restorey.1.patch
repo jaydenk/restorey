@@ -18,7 +18,7 @@
 +// environment variable RESTIC_BACKUP_EXCLUDE_XATTR. Such an attribute is
 +// neither read nor stored.
 +//
-+// This is not part of upstream restic 0.19.1, which stores every extended
++// This is not part of upstream restic 0.20.0, which stores every extended
 +// attribute inside the tree blob of the directory holding the file. On macOS
 +// each directory in ~/Library/Containers carries
 +// com.apple.data-container-personality, hundreds of megabytes in total, so
@@ -51,15 +51,15 @@
  			warnf("can not obtain extended attribute %v for %v: %v\n", attr, path, err)
 --- a/internal/global/global.go
 +++ b/internal/global/global.go
-@@ -35,7 +35,10 @@
+@@ -34,7 +34,10 @@
  // to a missing backend storage location or config file
  var ErrNoRepository = errors.New("repository does not exist")
  
--const Version = "0.19.1"
-+// Restorey's build of restic 0.19.1: upstream plus RESTIC_BACKUP_EXCLUDE_XATTR
+-const Version = "0.20.0"
++// Restorey's build of restic 0.20.0: upstream plus RESTIC_BACKUP_EXCLUDE_XATTR
 +// (internal/fs/node_xattr.go). The suffix is in every snapshot's
 +// program_version, so a snapshot made by this build can be told apart.
-+const Version = "0.19.1-restorey.1"
++const Version = "0.20.0-restorey.1"
  
  // TimeFormat is the format used for all timestamps printed by restic.
  const TimeFormat = "2006-01-02 15:04:05"

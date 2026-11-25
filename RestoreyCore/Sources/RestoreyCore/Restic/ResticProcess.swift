@@ -282,10 +282,11 @@ public actor ResticProcess {
             DispatchQueue(label: "restorey.restic.drain", qos: .utility).async {
                 var result = Drained()
                 func consume(_ bytes: ArraySlice<UInt8>) {
-                    // A backup's verbose output is mostly unchanged items (millions on a home folder), which say nothing
-                    // the app keeps: dropped here, before any decoding (Task 16d). They are never on stderr, so the
-                    // tail a `/fail` ping uses is unaffected.
-                    if ResticMessageParser.isUnchangedVerboseLine(bytes) { return }
+                    // A backup's verbose output is mostly unchanged items (millions on a home folder), and restic 0.20.0
+                    // adds one line per excluded item: neither says anything the app keeps, so both are dropped here,
+                    // before any decoding (Task 16d). They are never on stderr, so the tail a `/fail` ping uses is
+                    // unaffected.
+                    if ResticMessageParser.isDroppedLine(bytes) { return }
                     var line = String(decoding: bytes, as: UTF8.self)
                     if line.hasSuffix("\r") { line.removeLast() }
                     guard !line.isEmpty else { return }

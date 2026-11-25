@@ -1,6 +1,6 @@
 import Foundation
 
-/// Reads a `verbose_status` line laid out exactly as restic 0.19.1 writes it (`VerboseItem`), without the JSON
+/// Reads a `verbose_status` line laid out exactly as restic 0.20.0 writes it (`VerboseItem`), without the JSON
 /// decoder: a backup of a home folder prints millions of them, and the decoder costs microseconds each (Task 16d).
 /// Only the fields the biggest additions need are read (the data sizes, and from Task 16f the metadata sizes that
 /// carry a folder's listing); the rest of the line is checked only for its closing brace, so a line cut short is never
@@ -10,7 +10,7 @@ enum VerboseLineReader {
         case item(VerboseItem)
         /// In restic's layout but unreadable (cut short, a bad escape, a size that isn't a whole number of bytes).
         case malformed
-        /// Not in restic 0.19.1's layout (another field order, spaces): the decoder reads it instead.
+        /// Not in restic 0.20.0's layout (another field order, spaces): the decoder reads it instead.
         case otherLayout
     }
 
@@ -46,7 +46,7 @@ enum VerboseLineReader {
         guard let size = reader.unsigned(), let next = reader.peek,
             next == UInt8(ascii: ",") || next == UInt8(ascii: "}")
         else { return .malformed }
-        // restic 0.19.1 always goes on with the metadata sizes; a line that ends here has none.
+        // restic 0.20.0 always goes on with the metadata sizes; a line that ends here has none.
         var listing: Int64 = 0
         if next == UInt8(ascii: ",") {
             guard reader.expect(metadataSize) else { return reader.layoutOrCut }

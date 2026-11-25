@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import RestoreyCore
 
@@ -110,7 +111,7 @@ struct ResticInvocationAcceptanceTests {
 
     /// The folded file-type patterns (`Plan.fileTypePatterns`, `*.pv[aims]`) leave out exactly what one pattern per
     /// extension did, whatever the case, and nothing else; and restic takes `--no-scan`.
-    @Test func foldedFileTypePatternsExcludeTheSameFilesInRestic0191() async throws {
+    @Test func foldedFileTypePatternsExcludeTheSameFilesInTheVendoredRestic() async throws {
         let restic = try TestBinaries.requireRestic()
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("restorey-accept-types-\(UUID().uuidString)")
@@ -159,7 +160,40 @@ struct ResticInvocationAcceptanceTests {
         #expect(Set(names) == Set(kept), "\(names.sorted())")
     }
 
-    @Test func everyOperationIsAcceptedByRestic0191() async throws {
+    /// restic 0.20.0's minio-go (v7.4.1) merges AWS_CONFIG_FILE, by default `~/.aws/config`, into the credentials it
+    /// reads, and a file there it can't parse leaves it with none ("no credentials found", which Restorey reports as the
+    /// keychain failing). Restorey's own credentials file must be all restic reads: with a broken `~/.aws/config` in the
+    /// home folder, a run against an S3 address nothing listens on gets as far as trying to connect (and is then stopped).
+    @Test(.timeLimit(.minutes(3))) func theUsersAWSConfigIsNotRead() async throws {
+        let port = try freeLocalPort()
+        let location = S3Location(
+            provider: .s3, endpoint: URL(string: "http://127.0.0.1:\(port)")!, bucket: "bucket", prefix: "mac")
+        let repo = try TempRepository(repository: .s3(location))
+        defer { repo.remove() }
+        let aws = repo.home.appendingPathComponent(".aws")
+        try FileManager.default.createDirectory(at: aws, withIntermediateDirectories: true)
+        try "[profile broken\naws_access_key_id = \n".write(
+            to: aws.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        let credentials = repo.root.appendingPathComponent("credentials")
+        try "[restorey-\(repo.planID.uuidString)]\naws_access_key_id = AKIDEXAMPLE\naws_secret_access_key = notasecret\n"
+            .write(to: credentials, atomically: true, encoding: .utf8)
+        var inv = try repo.invocation(.snapshots(allHosts: true), credentialsFile: credentials)
+        TempRepository.withoutRetryLock(&inv)
+        // With credentials restic tries the address and retries it for minutes: its first "retrying" line is enough.
+        let process = repo.process(inv)
+        let tried = Atomic(false)
+        let termination = try await process.run { message in
+            guard case .unparseable(let line) = message, line.contains("retrying"),
+                !tried.exchange(true, ordering: .relaxed)
+            else { return }
+            Task { await process.interrupt(.cancel, killAfter: .seconds(5)) }
+        }
+        let triedToConnect = tried.load(ordering: .relaxed)
+        #expect(triedToConnect, "\(termination.stderrTail)")
+        #expect(!(termination.exitErrorMessage ?? "").contains("no credentials found"), "\(termination.stderrTail)")
+    }
+
+    @Test func everyOperationIsAcceptedByTheVendoredRestic() async throws {
         let restic = try TestBinaries.requireRestic()
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("restorey-accept-\(UUID().uuidString)")
@@ -220,7 +254,7 @@ struct ResticInvocationAcceptanceTests {
             ("forget", .forget(dryRun: false)),
             ("forget-preview", .forgetPreview(.beforeAdoption)),
             ("forget-preview-previous", .forgetPreview(.previousFolderLists)),
-            // An ID no snapshot has: restic skips it ("Ignoring …") and still exits 0 (Task 14b).
+            // An ID no snapshot has: restic 0.20.0 fails the command and removes nothing (0.19.1 skipped it).
             ("forget-snapshots", .forgetSnapshots(ids: [String(repeating: "0", count: 64)])),
             ("prune", .prune),
             ("check", .check),
@@ -236,7 +270,7 @@ struct ResticInvocationAcceptanceTests {
             let r = try await run(restic, inv, dir: dir, tag: name)
             #expect(!r.stderr.contains("unknown flag"), "\(name): \(r.stderr)")
             #expect(!r.stderr.contains("unknown shorthand"), "\(name): \(r.stderr)")
-            #expect(r.status == 0, "\(name) exited \(r.status): \(r.stderr)")
+            #expect(r.status == (name == "forget-snapshots" ? 1 : 0), "\(name) exited \(r.status): \(r.stderr)")
             if name == "backup" {
                 #expect(r.stdout.contains("\"message_type\":\"summary\""), "backup produced no JSON summary")
             }
@@ -270,7 +304,7 @@ struct ResticInvocationAcceptanceTests {
                 #expect(groups.allSatisfy { $0.paths.isEmpty && $0.host == "testhost" })
             }
             if name == "forget-snapshots" {
-                #expect(r.stderr.contains("Ignoring \""), "\(r.stderr)")
+                #expect(r.stderr.contains("failed to load snapshot"), "\(r.stderr)")
             }
             if name == "stats" {
                 #expect(try StatsSummary.parse(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)).totalSize > 0)

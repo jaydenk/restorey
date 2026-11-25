@@ -7,7 +7,7 @@ import Foundation
 /// probing with `tmutil isexcluded` and by an EPERM survey of a whole home folder (Task 18). An earlier
 /// reader for that plist silently applied nothing and was removed.
 ///
-/// Patterns follow restic 0.19.1's rules (`internal/filter/filter.go`): matched against whole path
+/// Patterns follow restic 0.20.0's rules (`internal/filter/filter.go`): matched against whole path
 /// components, `*` doesn't cross `/`, `**` is a whole component, a leading `/` anchors at the root and a
 /// relative pattern matches at any depth. `--exclude` expands neither `~` nor `$HOME`, so home paths are
 /// written out in full, with any glob metacharacter in the home path escaped.
@@ -120,7 +120,7 @@ public enum DefaultExclusions {
     ]
 
     /// Extended attributes a backup never stores, by exact name, passed to Restorey's build of restic as
-    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.19.1-restorey.1.patch`; upstream restic can only leave
+    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.20.0-restorey.1.patch`; upstream restic can only leave
     /// attributes out when restoring; asked for in its issue #21775, closed in favour of #3643, a change to the repository
     /// format that would store such attributes once. When a restic release has that, the patch and this list go).
     ///

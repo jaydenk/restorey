@@ -1,7 +1,7 @@
 import Foundation
 
-/// The lock that stopped a restic command (exit 11), as restic 0.19.1 describes it in its `exit_error`
-/// (`internal/restic/lock.go`, `alreadyLockedError`; the wording is pinned by `ResticUnhappyPathTests`):
+/// The lock that stopped a restic command (exit 11), as restic 0.20.0 describes it in its `exit_error`
+/// (`internal/repository/lock_file.go`, `alreadyLockedError`; the same words as 0.19.1's `internal/restic/lock.go`; the wording is pinned by `ResticUnhappyPathTests`):
 ///
 ///     unable to create lock in backend: repository is already locked by PID 41775 on pepper.local by me (UID 501, GID 20)
 ///     lock was created at 2026-11-23 21:33:44 (2.022977s ago)

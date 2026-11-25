@@ -98,6 +98,7 @@ extension PlanRunner {
         if let problem = confirmation.problem(for: plan) {
             return await failedRow("Restorey can’t remove those snapshots: \(problem)")
         }
+        let confirmed = Set(confirmation.snapshotIDs).count
         let groups: [EarlierSnapshotGroup]
         switch await earlierGroups([confirmation.scope.kind], session: session, handle: handle) {
         case .success(let found): groups = found
@@ -106,8 +107,7 @@ extension PlanRunner {
             if pending { return .notFinished(.failed(exitCode: Self.startFailureExitCode, reason: error.message), error.message) }
             return await failedRow(error.message)
         }
-        let ids = EarlierSnapshots.removable(confirmation, now: groups)
-        let confirmed = Set(confirmation.snapshotIDs).count
+        var ids = EarlierSnapshots.removable(confirmation, now: groups)
         if ids.isEmpty {
             let now = deps.now()
             await commit(RunRecord(
@@ -118,17 +118,36 @@ extension PlanRunner {
         if let intent = handle.intent { return .notFinished(intent.outcome, Self.stoppedSentence) }
         if await isWindingDown() { return .notFinished(.skipped(.agentUpdating), AgentError.draining.message) }
 
-        // restic skips an ID it can't find with `Ignoring "<id>": …` on stderr and still exits 0 (0.19.1, verified):
-        // one another client removed between the preview and now.
-        let ignored = LineCollector(matching: { $0.hasPrefix("Ignoring \"") })
-        var step = await runStep(.forgetSnapshots(ids: ids), trigger: trigger, session: session, handle: handle, collector: ignored)
-        let gone = Set(ignored.all.compactMap(Self.ignoredID))
+        var step = await runStep(.forgetSnapshots(ids: ids), trigger: trigger, session: session, handle: handle)
+        // restic 0.20.0 fails the whole `forget <ids>` when any ID is gone, and removes nothing (`cmd_forget.go`, the
+        // `FindAll` callback; 0.19.1 skipped it). Another client can remove one between the preview and the removal, so a
+        // failed removal takes a second look: when some of its snapshots have gone, it runs once more with the rest, and
+        // History keeps that attempt's record. Otherwise the failure stands. Matching restic's words instead would depend
+        // on the backend's error text.
+        if case .failed = step.record.outcome, handle.intent == nil,
+            case .success(let found) = await earlierGroups([confirmation.scope.kind], session: session, handle: handle)
+        {
+            let left = EarlierSnapshots.removable(confirmation, now: found)
+            if Set(left).isStrictSubset(of: Set(ids)) {
+                if left.isEmpty {
+                    // All gone elsewhere: nothing was removed here, and nothing needs to be. Same ID, so the
+                    // in-progress marker clears.
+                    step.record.operation = .forgetSnapshots(ids: [])
+                    step.record.outcome = .success(snapshotID: nil)
+                    await commit(step.record, plan: plan)
+                    return .removed(EarlierSnapshotsRemoval(removed: 0, leftAlone: confirmed))
+                }
+                if await isWindingDown() {
+                    await commit(step.record, plan: plan)
+                    return .notFinished(.skipped(.agentUpdating), AgentError.draining.message)
+                }
+                ids = left
+                step = await runStep(.forgetSnapshots(ids: ids), trigger: trigger, session: session, handle: handle)
+            }
+        }
         if case .success = step.record.outcome {
-            // The record names what restic removed, so History counts exactly what went.
-            let removed = ids.filter { !gone.contains($0) }
-            step.record.operation = .forgetSnapshots(ids: removed)
             await commit(step.record, plan: plan)
-            return .removed(EarlierSnapshotsRemoval(removed: removed.count, leftAlone: confirmed - removed.count))
+            return .removed(EarlierSnapshotsRemoval(removed: ids.count, leftAlone: confirmed - ids.count))
         }
         await commit(step.record, plan: plan)
         switch step.record.outcome {
@@ -151,13 +170,6 @@ extension PlanRunner {
 
     static let stoppedSentence =
         "The removal was stopped before it finished. Snapshots already removed are gone; the rest are still there"
-
-    /// The ID in restic's `Ignoring "<id>": <reason>`.
-    static func ignoredID(_ line: String) -> String? {
-        let parts = line.split(separator: "\"", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-        return String(parts[1])
-    }
 
     /// Setup's pending removal (`PlanRunHistory.pendingEarlierRemoval`), after a backup that saved the data, in the same
     /// turn of the queue. Returns whether the backup's maintenance (forget, prune, check) goes on after it. It doesn't

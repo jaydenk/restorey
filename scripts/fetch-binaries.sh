@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-RESTIC_UPSTREAM_VERSION="0.19.1"
+RESTIC_UPSTREAM_VERSION="0.20.0"
 # What `restic version` prints for the patched build: the patch sets it, and it is in every snapshot it makes.
 RESTIC_VERSION="${RESTIC_UPSTREAM_VERSION}-restorey.1"
 RESTIC_PATCH="patches/restic-${RESTIC_VERSION}.patch"

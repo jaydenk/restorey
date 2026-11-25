@@ -317,6 +317,53 @@ struct PlanRunnerTests {
         #expect(await f.history().activeAlerts.isEmpty)
     }
 
+    /// restic 0.20.0 stops the tidy-up at any snapshot file it can't load. Said plainly (owner, 25 Nov 2026): the forget's
+    /// record says which snapshot and that old backups aren't being tidied away; the prune after it doesn't run, and the
+    /// check runs at once, due or not, so its report names the damaged file.
+    @Test func aTidyUpThatCantReadASnapshotSkipsThePruneAndChecksAtOnce() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-unreadable-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let flag = directory.appendingPathComponent("broken")
+        let wrapper = directory.appendingPathComponent("restic.sh")
+        try """
+            #!/bin/sh
+            if [ "$1" = forget ] && [ -e '\(flag.path)' ]; then
+              case " $* " in *" --dry-run "*) ;; *)
+                printf '%s\\n' '{"message_type":"exit_error","code":1,"message":"failed to load snapshot 337729cd: LoadRaw(<snapshot/337729cda7>): invalid data returned"}' >&2
+                exit 1;;
+              esac
+            fi
+            exec '\(try ResticBinary.require().path)' "$@"
+
+            """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let f = try await RunnerFixture.make(executable: wrapper)
+        defer { f.remove() }
+        try f.write("a.txt", "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        FileManager.default.createFile(atPath: flag.path, contents: nil)
+
+        // Three days on, no check is due: one runs all the same.
+        f.clock.advance(3 * 86_400)
+        try f.write("a.txt", "two")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(Array(await f.operations().suffix(3)) == [.backup, .forget(dryRun: false), .check])
+        let forget = try #require(await f.history().recent.first { $0.operation == .forget(dryRun: false) })
+        #expect(forget.outcome == .failed(
+            exitCode: 1,
+            reason: "Snapshot 337729cd in this repository can’t be read, so old backups aren’t being tidied away. "
+                + "Restorey checks the repository next to find out more"))
+
+        // A week on, a prune is due: it waits.
+        f.clock.advance(4 * 86_400)
+        try f.write("a.txt", "three")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(Array(await f.operations().suffix(3)) == [.backup, .forget(dryRun: false), .check])
+        #expect(await f.history().lastPruneAt == nil)
+    }
+
     /// Ruling P2-9: `stats` follows a successful prune (about weekly) and an adopt, and its total becomes
     /// the plan's repository size, dated when it was measured.
     @Test func statsRunsAfterPruneAndAdopt() async throws {

@@ -6,7 +6,7 @@ import Synchronization
 /// rebuildable, constantly rewritten data (`tmutil addexclusion` writes the same). Time Machine, Arq and Backblaze
 /// honour it, and so does Restorey, per plan (`Plan.skipsItemsMarkedNotForBackup`, `Plan.backUpAnyway`).
 ///
-/// restic 0.19.1 knows nothing of the attribute, so before each backup the agent asks Spotlight for the items carrying
+/// restic 0.20.0 knows nothing of the attribute, so before each backup the agent asks Spotlight for the items carrying
 /// it within the plan's sources (`MarkedItemsScan`), checks each still has it, collapses the list (`collapse`) and
 /// passes it to restic as literal patterns in a file (`excludeFile`, `--exclude-file`). Anything Spotlight can't see
 /// (indexing off, a volume not indexed, a folder on Spotlight's privacy list) is simply backed up: the safe direction.
@@ -102,7 +102,7 @@ public enum MarkedNotForBackup {
         return file
     }
 
-    /// The exclude-file line that matches exactly `path`, or nil when there is none. restic 0.19.1 reads the file with
+    /// The exclude-file line that matches exactly `path`, or nil when there is none. restic 0.20.0 reads the file with
     /// `readPatternsFromFiles` (`internal/filter/exclude.go`): split into lines by `bufio.Scanner` (`\n`, and a `\r`
     /// before it dropped), `strings.TrimSpace`, a line starting with `#` skipped, then `os.Expand` with `$$` meaning `$`;
     /// the pattern is then `filepath.Clean`ed and matched with `filepath.Match` per component (`internal/filter/filter.go`).

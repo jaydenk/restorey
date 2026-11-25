@@ -210,11 +210,87 @@ struct EarlierSnapshotsRunnerTests {
         #expect(record.logFile == "")
     }
 
-    /// restic's own words for an ID it can't find, as 0.19.1 prints them (verified on a real repository).
-    @Test func restictsIgnoredLineGivesTheID() {
-        let id = String(repeating: "8", count: 64)
-        #expect(PlanRunner.ignoredID(#"Ignoring "\#(id)": failed to load snapshot 88888888: open /r/snapshots/\#(id): no such file or directory"#) == id)
-        #expect(PlanRunner.ignoredID("Ignoring nothing") == nil)
+    /// restic 0.20.0 fails the whole `forget <ids>` when one of the IDs is gone, and removes nothing
+    /// (`cmd_forget.go` `FindAll` callback; 0.19.1 skipped it with "Ignoring"). A snapshot another client removes between
+    /// the fresh preview and the removal: a second preview leaves it out, and the rest go, in one History row.
+    @Test(.timeLimit(.minutes(3))) func aSnapshotRemovedElsewhereDuringTheRemovalIsLeftOutAndTheRestGo() async throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-vanish-\(UUID().uuidString)")
+        let f = try await fixture(executable: try forgets(vanishingFirstID: marker))
+        defer { f.remove(); try? FileManager.default.removeItem(at: marker) }
+        _ = try await seed(f)
+        let group = try #require(try await f.state.previewEarlierSnapshots(f.planID).group(.beforeAdoption))
+        let confirmation = EarlierSnapshotsConfirmation(group)
+        let before = Set(try await f.snapshotIDs())
+
+        let removal = try await f.state.removeEarlierSnapshots(EarlierSnapshotsRequest(planID: f.planID, confirmation: confirmation))
+
+        let vanished = try String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(confirmation.snapshotIDs.contains(vanished))
+        #expect(removal == EarlierSnapshotsRemoval(removed: confirmation.snapshotIDs.count - 1, leftAlone: 1))
+        #expect(Set(try await f.snapshotIDs()) == before.subtracting(confirmation.snapshotIDs))
+        let record = try #require(await f.history().recent.first)
+        #expect(record.outcome == .success(snapshotID: nil), "\(record.outcome)")
+        guard case .forgetSnapshots(let removedIDs) = record.operation else {
+            Issue.record("not a removal: \(record.operation)")
+            return
+        }
+        #expect(Set(removedIDs) == Set(confirmation.snapshotIDs).subtracting([vanished]))
+        #expect(await f.history().recent.filter { if case .forgetSnapshots = $0.operation { true } else { false } }.count == 1)
+    }
+
+    /// A removal that fails with every confirmed snapshot still there is a real failure: it isn't tried again.
+    @Test(.timeLimit(.minutes(3))) func aRemovalThatFailsWithNothingGoneIsNotTriedAgain() async throws {
+        let count = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-forgets-\(UUID().uuidString)")
+        let f = try await fixture(executable: try forgets(failingAndCountingIn: count))
+        defer { f.remove(); try? FileManager.default.removeItem(at: count) }
+        _ = try await seed(f)
+        let group = try #require(try await f.state.previewEarlierSnapshots(f.planID).group(.beforeAdoption))
+        let before = try await f.snapshotIDs()
+        await #expect(throws: AgentError.self) {
+            try await f.state.removeEarlierSnapshots(
+                EarlierSnapshotsRequest(planID: f.planID, confirmation: EarlierSnapshotsConfirmation(group)))
+        }
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 1)
+        #expect(try await f.snapshotIDs() == before)
+        let record = try #require(await f.history().recent.first)
+        #expect({ if case .failed(_, let reason) = record.outcome { reason.contains("the removal broke") } else { false } }(),
+                "\(record.outcome)")
+    }
+
+    /// The removal by ID is the only `forget` with `--` and neither `--dry-run` nor `--no-lock`.
+    private static let removalByID = #"case " $* " in *" forget "*) case " $* " in *" --dry-run "*|*" --no-lock "*) ;; *" -- "*)"#
+
+    /// restic, except that the first removal by ID first deletes the file of its first ID, as another client's `forget`
+    /// does, and writes that ID to `marker`.
+    private func forgets(vanishingFirstID marker: URL) throws -> URL {
+        try wrapper("""
+            \(Self.removalByID)
+              if [ ! -e '\(marker.path)' ]; then
+                seen=; for a in "$@"; do if [ -n "$seen" ]; then id=$a; break; fi; [ "$a" = "--" ] && seen=1; done
+                rm "${RESTIC_REPOSITORY#local:}/snapshots/$id" && echo "$id" > '\(marker.path)'
+              fi;;
+            esac;; esac
+            """)
+    }
+
+    /// restic, except that every removal by ID fails, each counted in `file`.
+    private func forgets(failingAndCountingIn file: URL) throws -> URL {
+        try wrapper("""
+            \(Self.removalByID)
+              echo x >> '\(file.path)'
+              echo '{"message_type":"exit_error","code":1,"message":"Fatal: the removal broke"}' >&2; exit 1;;
+            esac;; esac
+            """)
+    }
+
+    private func wrapper(_ body: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-forget-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("restic")
+        try "#!/bin/sh\n\(body)\nexec '\(try ResticBinary.require().path)' \"$@\"\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script
     }
 
     // MARK: Locks

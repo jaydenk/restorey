@@ -145,19 +145,19 @@ Release build doesn't compile it at all, and `scripts/ci.sh` fails if one contai
 
 Prerequisites: macOS 27, Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
 xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256) and
-[Go](https://go.dev/dl) 1.25.8 or later, to build restic (`brew install go`; CI installs 1.27.4 from go.dev, checked
+[Go](https://go.dev/dl) 1.26.10 or later, to build restic (`brew install go`; CI installs 1.27.4 from go.dev, checked
 against its published SHA-256).
 
 1. Put the pinned binaries into the gitignored `vendor/` folder. rest-server 0.14.0 (only the tests use it) is the
-   upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.19.1
+   upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.20.0
    release's source archive, checked against the same `SHA256SUMS`, with Restorey's one patch applied
-   (`patches/restic-0.19.1-restorey.1.patch`): a backup leaves out the extended attributes named in the environment
+   (`patches/restic-0.20.0-restorey.1.patch`): a backup leaves out the extended attributes named in the environment
    variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
    restoring: its issue #21775 asked for it and was closed in favour of #3643, "Store large extended attributes as
    data blobs", a change to the repository format that would make the patch unnecessary; when a restic release has
    that, Restorey goes back to the upstream binary). It is
    built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
-   itself as `restic 0.19.1-restorey.1`, which is also the `program_version` of every snapshot it makes. Go fetches
+   itself as `restic 0.20.0-restorey.1`, which is also the `program_version` of every snapshot it makes. Go fetches
    restic's modules itself and checks them against the `go.sum` inside the verified archive. A cached binary is
    reused only while it still matches the checksum recorded when it was made (`vendor/<name>.sha256`) and, for
    restic, the patch it was built from (`vendor/restic.patch.sha256`); otherwise it is fetched or built again.
@@ -341,7 +341,7 @@ window that doesn't allow them, and there are no tab items: every window opts ou
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
 the README's "Using Restorey" section on GitHub (<https://github.com/jaydenk/restorey#using-restorey>): Restorey has
 no Help Book, and the repository is public. The About panel shows the copyright line and `App/Credits.rtf`, which
-carries restic's BSD 2-Clause licence (verbatim from its v0.19.1 LICENSE), a line saying restic is Restorey's own
+carries restic's BSD 2-Clause licence (verbatim from its v0.20.0 LICENSE), a line saying restic is Restorey's own
 build with one change, and the EFF word list's attribution;
 `scripts/verify-bundle.sh` checks both are in every build, Release included. Each kind of window (setup, the main
 window, Settings, recovery kit, Restore Files) opens at most once: asking again brings the open one to the front. A window is
@@ -665,7 +665,7 @@ counts the hours, days, weeks and months that *have* a backup, not the last 24 h
 leaves a rule out, and `RetentionSummary` words it); one quiet sentence about the weekly `restic check`: for a
 repository reached over the network (no `--read-data`), that it downloads the repository's snapshots, index and folder
 lists (tree data) with a temporary cache, never your files' contents, so it uses a little download allowance (restic
-0.19.1 `check`); for one in a folder or on a drive, that it also reads back part of the stored data so the whole backup
+0.20.0 `check`); for one in a folder or on a drive, that it also reads back part of the stored data so the whole backup
 is verified about once a year; and for both, that old backups are kept while a check has failed; the prune switch, and for an
 adopted repository how often old snapshots are tidied. Below
 them, **Earlier snapshots**: a preview, run when the tab appears and after a save changes the folders, host label or
@@ -874,7 +874,7 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   count so far rather than sit at 100%. restic still has to list every file to find what changed (it has no way to
   be told), which is most of an unchanged backup's time: about 3,600 files a second on a 1.3-million-file home
   folder. No upload speed: restic
-  0.19.1 reports no count of bytes uploaded, only bytes processed, which counts unchanged files at once. Then the
+  0.20.0 reports no count of bytes uploaded, only bytes processed, which counts unchanged files at once. Then the
   plan's own problems, as above: "Finish Setup…" (Setup not finished), "Save Recovery Kit…" (New recovery kit
   needed), "Add Check-In URL…" (No off-Mac monitoring, opening the plan's Schedule tab) with "Don't Show This Again"
   as its own item; and after a failure, "Show Details…" (its history). The failure's time and reason are the newest
@@ -938,7 +938,13 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
    snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.", shown on the Overview until a
    later tidy runs), `prune` weekly when it is switched on, and `check` weekly. While a plan's last `check`
    failed, neither `forget` nor `prune` runs: the repository is known to be damaged, so nothing is removed from
-   it until a check passes again (the weekly check carries on). About once a month the check also reads back
+   it until a check passes again (the weekly check carries on). restic 0.20.0 stops `snapshots`, `forget` and
+   `stats` at any snapshot file it can't load, from any Mac sharing the repository ("failed to load snapshot
+   <short ID>: …"; 0.19.1 skipped it). Restorey says so plainly: the `forget` row reads "Snapshot 337729cd in this
+   repository can’t be read, so old backups aren’t being tidied away. Restorey checks the repository next to find
+   out more", the prune waits, and the check runs at once, due or not. Its failure names the damaged snapshots and
+   restic's repair, `restic repair snapshots --forget <IDs>` (which deletes only those snapshots), in the "Repository
+   check failed" alert; Restorey never runs the repair itself, and holds the tidy-ups until a check passes. About once a month the check also reads back
    and verifies one part in 12 of the stored data (`--read-data-subset=n/12`, design spec §6.1, `CheckSubset`): the
    first check four weeks after the last read-back that passed (or after the plan was made) carries it, with the
    next part each time, so the whole repository is verified about once a year and damage where it is stored is
@@ -1026,7 +1032,10 @@ first snapshot with its own tag, and with none nothing is offered), so a tool st
 adoption never has those snapshots offered. A confirmed removal runs a fresh preview in the same turn of the
 repository's queue and then `forget --retry-lock 5m -- <ids>` with no policy and no filter, for exactly the confirmed
 IDs that preview still puts in the action: a snapshot added after the confirmation is never taken, and one gone
-meanwhile is left out (restic itself skips a missing ID with `Ignoring "<id>"` and exits 0). A lock another client
+meanwhile is left out. restic 0.20.0 fails the whole removal, removing nothing, when any ID it is given is gone
+(0.19.1 skipped it), so a removal that fails takes a second preview and, when some of its snapshots have gone in the
+seconds between, runs once more with the rest; History keeps that attempt's row. A removal that fails with every
+snapshot still there is not tried again. A lock another client
 holds past the wait removes nothing, says so, and is never broken. Nothing is pruned; the plan's prune schedule frees
 the space. Each confirmed removal is a History row ("Removed 12 earlier snapshots", "No earlier snapshots needed
 removing", or "Couldn't remove earlier snapshots", a fresh preview that failed included) with its log; the preview
@@ -1047,7 +1056,7 @@ the progress figure (for example files deleted before the backup reached them), 
 status, so they are in the run log but not counted. An exit status 3 with no archival error still reads "1 file".
 
 The warning's record keeps those files (`UnreadableItems`, Task 16b): each distinct archival `item` with the short end of
-restic's message ("operation not permitted"; restic 0.19.1 `internal/ui/backup/json.go` and
+restic's message ("operation not permitted"; restic 0.20.0 `internal/ui/backup/json.go` and
 `internal/archiver/archiver.go`), the first 100 only, while the count stays exact ("and N more" in the list). Records
 written before this have none, and their line stays text. A "Show…" button next to the line (on the Overview, and on the
 row in a plan's History tab; the all-plans History list has no plan editor to change, so it has none) opens
@@ -1068,7 +1077,7 @@ Maintenance runs (`forget`, `prune` and `check`, not `backup`) pass restic's `--
 directories under Restorey's own `--cache-dir`, so a repository you no longer use doesn't keep its cache.
 
 **What each backup added** (Task 16d). Every backup runs with restic's `--verbose`, so `backup --json` prints a
-`verbose_status` line for each file and folder it finishes (restic 0.19.1 `internal/ui/backup/json.go`); a new or
+`verbose_status` line for each file and folder it finishes (restic 0.20.0 `internal/ui/backup/json.go`); a new or
 changed file's line carries `data_size_in_repo`, what its data took in the repository after compression and
 encryption. The agent reads them as they stream and keeps only the 10 files that added the most, the total, and the
 top 5 folders: each file counts towards its folder up to three levels below the deepest source holding it, stopping
@@ -1081,7 +1090,7 @@ adds. A folder's listing counts towards the same folder its files would, and the
 down to a source (`/Users/` for `~/`) count in the listings total only. Files and listings together are restic's own
 `data_added_packed` less only the root's tree (a few hundred bytes); when they come to more than 10% less, the run log
 says so in a second line, and nothing else changes. Unchanged items, most of the lines (about 2 million on a home folder), are dropped by a byte comparison
-before any decoding, and none of the lines reaches the run log, which gets one "Biggest additions …" line instead.
+before any decoding, and so is restic 0.20.0's `excluded_item` line for each item a backup leaves out, and none of the lines reaches the run log, which gets one "Biggest additions …" line instead.
 The record of a backup that made a snapshot keeps them (`biggestAdditions`, with `listingsBytesAdded` from Task 16f).
 History names the three biggest files on the backup's row, then the folder listings from 1 MB; the Overview names the
 files under Last backup when that backup added more than 100 MB to the repository; and "Show…" lists the files and
@@ -1414,6 +1423,9 @@ How it works (design spec §7; [spike findings](docs/spike-findings.md) H2 and H
   helper: restic ran it once per command. Restorey's own helper was checked end to end in the v0.1 alpha: a
   23-minute, 15 GB first backup to B2 asked it once for the password and once for the keys, and never during
   the upload.
+- restic 0.20.0's S3 library (minio-go v7.4.1) also reads `AWS_CONFIG_FILE`, by default `~/.aws/config`, and one it
+  can't parse leaves it with no credentials at all, which would read as the keychain failing. Restorey sets
+  `AWS_CONFIG_FILE=/dev/null`, so its own per-plan file is all restic reads (`theUsersAWSConfigIsNotRead`).
 - The helper holds no secrets. It asks the running agent over XPC. The agent accepts the connection only
   from its own executable, signed by the same team (checked against the caller's audit token). It then
   checks that the caller's parent process is a restic that the agent itself started and is still

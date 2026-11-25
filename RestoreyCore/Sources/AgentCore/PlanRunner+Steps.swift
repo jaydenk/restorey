@@ -24,6 +24,8 @@ extension PlanRunner {
         var stoppedReason: String?
         /// The last lines restic wrote to stderr, for a `/fail` ping.
         var tail: [String]
+        /// The short ID of a snapshot restic stopped at because it couldn't load it (`unreadableSnapshot(in:)`).
+        var unreadableSnapshot: String? = nil
     }
 
     /// Runs one restic command with its own log and record. While it runs, history marks it in progress
@@ -181,7 +183,9 @@ extension PlanRunner {
             readBackGroup: readBackGroup)
         var tail = termination?.stderrTail ?? []
         if let helperFailure { tail.append(helperFailure) }
-        return StepResult(record: record, stoppedReason: stoppedReason, tail: tail)
+        return StepResult(
+            record: record, stoppedReason: stoppedReason, tail: tail,
+            unreadableSnapshot: unreadableSnapshot(in: termination?.exitErrorMessage))
     }
 
     /// The files a backup couldn't read, for its record (Task 16b): only a backup that ended as a warning has any.
