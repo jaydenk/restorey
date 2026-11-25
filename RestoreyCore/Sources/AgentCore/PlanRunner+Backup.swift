@@ -269,7 +269,7 @@ extension PlanRunner {
 
     /// The items apps mark as not for backup that this backup skips (Task 15c), written for restic's `--exclude-file`,
     /// and how many: the plan's sources looked up in Spotlight on a thread of its own within the bound
-    /// (`MarkedItemsScan.offPool`: 10 seconds, 100,000 results), each still carrying the attribute, collapsed for the
+    /// (`MarkedItemsScan.offPool`: 10 seconds, a minute for a plan with no list yet, 100,000 results), each still carrying the attribute, collapsed for the
     /// plan (`MarkedNotForBackup.collapse`). A look that works is kept as the plan's last list
     /// (`PlanRunHistory.lastMarkedItems`); one that gives up, or can't start while an earlier one is stuck, uses that
     /// list, each item checked again for the mark (`stillMarked`), so Spotlight being slow doesn't change what is
@@ -281,8 +281,10 @@ extension PlanRunner {
         guard plan.skipsItemsMarkedNotForBackup, let finder = deps.markedItems else { return (nil, nil) }
         let id = plan.id.uuidString
         let verified: [String]
+        let hasList = (try? await deps.state.runInputs(plan.id).history.lastMarkedItems) != nil
+        let deadline = hasList ? deps.markedItemsDeadline : deps.markedItemsFirstDeadline
         let started = ContinuousClock.now
-        let result = await MarkedItemsScan.offPool(finder: finder, sources: plan.sources, deadline: deps.markedItemsDeadline)
+        let result = await MarkedItemsScan.offPool(finder: finder, sources: plan.sources, deadline: deadline)
         let waited = started.duration(to: .now) / .seconds(1)
         if result != .busy { loggedStuckLook = false }
         switch result {
@@ -310,7 +312,7 @@ extension PlanRunner {
             switch reason {
             case .queryFailed: why = "Spotlight couldn’t answer"
             case .tooMany: why = "more than \(MarkedNotForBackup.resultLimit) found"
-            case .outOfTime: why = "Spotlight took longer than \(Self.seconds(deps.markedItemsDeadline))"
+            case .outOfTime: why = "Spotlight took longer than \(Self.seconds(deadline))"
             }
             deps.agentInfo(
                 "Gave up looking for items apps mark as not for backup for plan \(id) (\(why), after "

@@ -22,6 +22,10 @@ public enum MarkedNotForBackup {
     public static let resultLimit = 100_000
     /// Seconds after which the scan gives up for that run.
     public static let timeLimit: TimeInterval = 10
+    /// The same for a plan with no list from a look that worked yet, which would otherwise back up everything marked
+    /// (owner, 25 Nov 2026: Spotlight took over 10 s at a load average of 246; 2 s on the same Mac when quiet). A
+    /// minute holds up only those first backups, and only while Spotlight is that slow.
+    public static let firstTimeLimit: TimeInterval = 60
     /// The longest line restic can read: `bufio.Scanner`'s 64 KiB token limit, with room to spare. A longer line would
     /// fail the whole backup ("token too long").
     static let maxLineBytes = 60_000

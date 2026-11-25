@@ -54,6 +54,9 @@ public struct RunnerDependencies: Sendable {
     public var markedItems: (any MarkedItemsFinding)?
     /// Seconds the look for marked items may take before the backup carries on without it (`MarkedItemsScan.offPool`).
     public var markedItemsDeadline: TimeInterval
+    /// The same for a plan with no list from a look that worked yet (`PlanRunHistory.lastMarkedItems`), which has
+    /// nothing to fall back on: longer, so a busy Mac's slow Spotlight still gives it one.
+    public var markedItemsFirstDeadline: TimeInterval
     /// Where each backup's list of marked items is written (`<planID>.txt`, 0600, in a 0700 folder) for restic's
     /// `--exclude-file`, and removed once restic has finished. Leftovers from an agent that died mid-run go at the
     /// next start (`recoverAfterStart`). Defaults to `<credentialsDirectory>/not-for-backup`.
@@ -89,6 +92,7 @@ public struct RunnerDependencies: Sendable {
         cloudOnlyDeadline: TimeInterval = CloudOnlyCounter.defaultTimeLimit,
         markedItems: (any MarkedItemsFinding)? = nil,
         markedItemsDeadline: TimeInterval = MarkedNotForBackup.timeLimit,
+        markedItemsFirstDeadline: TimeInterval = MarkedNotForBackup.firstTimeLimit,
         notForBackupDirectory: URL? = nil,
         maintenanceRetryLock: String = "5m",
         linkResolver: LinkResolver = .live,
@@ -120,6 +124,7 @@ public struct RunnerDependencies: Sendable {
         self.cloudOnlyDeadline = cloudOnlyDeadline
         self.markedItems = markedItems
         self.markedItemsDeadline = markedItemsDeadline
+        self.markedItemsFirstDeadline = markedItemsFirstDeadline
         self.notForBackupDirectory = notForBackupDirectory
             ?? credentialsDirectory.appendingPathComponent("not-for-backup", isDirectory: true)
         self.maintenanceRetryLock = maintenanceRetryLock

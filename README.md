@@ -1159,7 +1159,9 @@ reasons are in the design spec, §5.7):
   10 seconds or finds over 100,000 items, or can't start because a look Spotlight never answered is still outstanding
   (no new one starts then: one blocked thread at most), that backup uses the last list that worked, each item checked
   again for the attribute, and `agent.log` says why the look gave up, after how long, and how many of the list's items
-  are still marked. Only a plan with no list yet backs them all up. Before this, Spotlight giving up every so often
+  are still marked. A plan with no list yet has nothing to fall back on, so its look may take a minute instead of 10
+  seconds (`MarkedNotForBackup.firstTimeLimit`; Spotlight took over 10 s on the owner's Mac at a load average of 246,
+  2 s when quiet); only if that also gives up does the backup include them all. Before this, Spotlight giving up every so often
   made each such backup add every marked item as new (330,258 files on the owner's Mac, mostly a pnpm package store)
   and the next one remove them again. Without Full Disk
   Access the Folders tab's list may be incomplete, and says so; backups are unaffected. The count

@@ -180,6 +180,8 @@ final class RunnerFixture: Sendable {
         cloudOnlyDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
         markedItems: (any MarkedItemsFinding)? = nil,
         markedItemsDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
+        /// Nil: the same as `markedItemsDeadline`.
+        markedItemsFirstDeadline: TimeInterval? = nil,
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] },
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
@@ -194,7 +196,8 @@ final class RunnerFixture: Sendable {
                 confirmKit: confirmKit, gracePeriod: gracePeriod, pingDelay: pingDelay,
                 networkSettings: networkSettings, retryLock: retryLock, cloudOnlySkipped: cloudOnlySkipped,
                 cloudOnlyDeadline: cloudOnlyDeadline, markedItems: markedItems,
-                markedItemsDeadline: markedItemsDeadline, linkResolver: linkResolver,
+                markedItemsDeadline: markedItemsDeadline,
+                markedItemsFirstDeadline: markedItemsFirstDeadline ?? markedItemsDeadline, linkResolver: linkResolver,
                 otherFileSystems: otherFileSystems, fileExists: fileExists, preflightDeadline: preflightDeadline,
                 change: change)
         } catch {
@@ -209,7 +212,8 @@ final class RunnerFixture: Sendable {
         gracePeriod: Duration, pingDelay: Duration, networkSettings: NetworkSettings, retryLock: String,
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result?,
         cloudOnlyDeadline: TimeInterval,
-        markedItems: (any MarkedItemsFinding)?, markedItemsDeadline: TimeInterval, linkResolver: LinkResolver,
+        markedItems: (any MarkedItemsFinding)?, markedItemsDeadline: TimeInterval, markedItemsFirstDeadline: TimeInterval,
+        linkResolver: LinkResolver,
         otherFileSystems: @escaping @Sendable ([String]) -> [String],
         fileExists: @escaping @Sendable (String) -> Bool, preflightDeadline: TimeInterval,
         change: (inout Plan) -> Void
@@ -287,6 +291,7 @@ final class RunnerFixture: Sendable {
             binaryReplaced: { binaryReplaced.value },
             cloudOnlySkipped: cloudOnlySkipped, cloudOnlyDeadline: cloudOnlyDeadline,
             markedItems: markedItems, markedItemsDeadline: markedItemsDeadline,
+            markedItemsFirstDeadline: markedItemsFirstDeadline,
             maintenanceRetryLock: retryLock, linkResolver: linkResolver, otherFileSystems: otherFileSystems,
             speedTester: speedTester)
         let runner = PlanRunner(dependencies: dependencies)

@@ -145,6 +145,29 @@ struct MarkedNotForBackupRunnerTests {
         #expect(await f.history().lastMarkedItems?.paths == [cache, cache + "/inner"], "a failed look keeps the list")
     }
 
+    /// Owner, 25 Nov 2026: on a busy Mac Spotlight took over the 10 s bound, so the plan never got a list to fall back on.
+    /// A plan with no list yet waits longer (`MarkedNotForBackup.firstTimeLimit`); once it has one, the usual bound
+    /// applies and a slow answer falls back to the list.
+    @Test func aPlanWithNoListYetWaitsLongerForSpotlight() async throws {
+        let slow = SlowForward()
+        let f = try await RunnerFixture.make(markedItems: slow, markedItemsDeadline: 0.2, markedItemsFirstDeadline: 30)
+        defer { f.remove() }
+        try FileManager.default.createDirectory(at: f.source.appendingPathComponent("cache"), withIntermediateDirectories: true)
+        try f.write("cache/b.txt", "b")
+        try f.write("a.txt", "a")
+        let cache = f.source.appendingPathComponent("cache").path
+        slow.answer.set([cache])
+
+        let first = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(first.markedNotForBackupSkipped == 1, "the first look had the longer bound")
+        #expect(await f.history().lastMarkedItems?.paths == [cache])
+
+        let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(second.markedNotForBackupSkipped == 1)
+        #expect(f.agentInfo.value.contains { $0.contains("Spotlight took longer than 0.2 s") && $0.contains("uses the last list") })
+        #expect(!(try await Self.latestPaths(f)).contains("cache/b.txt"))
+    }
+
     /// An item on the last list that no longer carries the mark is backed up: the list only ever stands in for
     /// Spotlight's answer, never for the mark itself.
     @Test func anItemThatLostItsMarkIsBackedUpDespiteTheLastList() async throws {
@@ -315,4 +338,15 @@ private struct Forward: MarkedItemsFinding {
     init(_ box: Locked<MarkedNotForBackupRunnerTests.FakeIndex?>) { self.box = box }
     func query(scopes: [String], limit: Int) -> MarkedItemsQuery { box.value?.query(scopes: scopes, limit: limit) ?? .found([]) }
     func isMarked(_ path: String) -> Bool { box.value?.isMarked(path) ?? false }
+}
+
+/// Answers with `answer` after 0.6 s, every item still marked.
+private final class SlowForward: MarkedItemsFinding, Sendable {
+    let gate = OneOutstandingGate()
+    let answer = Locked<[String]>([])
+    func query(scopes: [String], limit: Int) -> MarkedItemsQuery {
+        Thread.sleep(forTimeInterval: 0.6)
+        return .found(answer.value)
+    }
+    func isMarked(_ path: String) -> Bool { true }
 }
