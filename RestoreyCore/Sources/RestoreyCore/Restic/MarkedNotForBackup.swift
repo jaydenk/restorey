@@ -155,11 +155,22 @@ public struct MarkedItemsScan: Sendable {
     public enum Result: Sendable, Equatable {
         /// The verified items, in Spotlight's order; empty is none (or none Spotlight could see).
         case found([String])
-        /// Too many results, too slow, or the query failed: nothing extra is skipped and nothing is recorded.
-        case gaveUp
+        /// Too many results, too slow, or the query failed (which, for the agent's log): the agent then uses the plan's
+        /// last list that worked (`PlanRunHistory.lastMarkedItems`), and with none, skips nothing extra.
+        case gaveUp(GiveUp)
         /// An earlier look is still outstanding past its deadline (Spotlight seems hung), so none was started: treated
         /// like `gaveUp`, but the agent logs it once per episode rather than at every backup.
         case busy
+    }
+
+    /// Why a look gave up.
+    public enum GiveUp: Sendable, Equatable {
+        /// Spotlight couldn't make or run the query.
+        case queryFailed
+        /// More than the limit (`MarkedNotForBackup.resultLimit`).
+        case tooMany
+        /// The time limit passed, in the query or while checking what it found.
+        case outOfTime
     }
 
     public var finder: any MarkedItemsFinding
@@ -178,19 +189,18 @@ public struct MarkedItemsScan: Sendable {
         var seen = Set<String>()
         let scopes = sources.map(MarkedNotForBackup.trimmed).filter { seen.insert($0).inserted }
         guard !scopes.isEmpty else { return .found([]) }
-        guard case .found(let candidates) = finder.query(scopes: scopes, limit: limit), candidates.count <= limit else {
-            return .gaveUp
-        }
+        guard case .found(let candidates) = finder.query(scopes: scopes, limit: limit) else { return .gaveUp(.queryFailed) }
+        guard candidates.count <= limit else { return .gaveUp(.tooMany) }
         var verified: [String] = []
         for (index, path) in candidates.enumerated() {
-            if index % 256 == 0, isOutOfTime() { return .gaveUp }
+            if index % 256 == 0, isOutOfTime() { return .gaveUp(.outOfTime) }
             if finder.isMarked(path) { verified.append(path) }
         }
         return .found(verified)
     }
 
     /// Runs the scan on a thread of its own (the synchronous Spotlight query blocks it, so it stays off the
-    /// cooperative pool) and returns its result, or `.gaveUp` at `deadline` seconds, whichever comes first. A
+    /// cooperative pool) and returns its result, or `.gaveUp(.outOfTime)` at `deadline` seconds, whichever comes first. A
     /// synchronous `MDQueryExecute` can't be cut short from outside (an `MDQueryStop` from a run-loop timer on its own
     /// thread didn't end it early, tested on macOS 27), so a query still running at the deadline finishes on its own
     /// thread later and its result is discarded; it touches nothing but its own locals.
@@ -210,7 +220,7 @@ public struct MarkedItemsScan: Sendable {
         // The deadline has a thread of its own too (`OwnThread`): one on a GCD global queue waited for a free thread,
         // so on a busy few-core Mac it didn't bound the query at all (task 18).
         return await OwnThread.run(
-            named: "Restorey marked-items scan", qualityOfService: .utility, deadline: remaining, orElse: .gaveUp
+            named: "Restorey marked-items scan", qualityOfService: .utility, deadline: remaining, orElse: .gaveUp(.outOfTime)
         ) {
             let result = scan.run(sources: sources)
             // Only when the query has really returned: a timed-out look keeps the gate until then.

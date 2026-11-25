@@ -116,6 +116,62 @@ struct MarkedNotForBackupRunnerTests {
         #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
     }
 
+    /// Owner, 25 Nov 2026: Spotlight giving up used to back up everything it marks (a package store, app caches), and
+    /// the next look that worked left it out again, so each flip was a long backup with hundreds of thousands of "new"
+    /// files. Now a look that gives up uses the last one that worked, each item checked again for the mark.
+    @Test func aLookThatGivesUpUsesTheLastListThatWorked() async throws {
+        let box = Locked<FakeIndex?>(nil)
+        let f = try await RunnerFixture.make(markedItems: Forward(box))
+        defer { f.remove() }
+        let working = try Self.index(for: f)
+        box.set(working)
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let cache = f.source.appendingPathComponent("cache").path
+        #expect(await f.history().lastMarkedItems?.paths == [cache, cache + "/inner"], "stale entries aren't kept")
+
+        box.set(FakeIndex(.failed, stillMarked: working.stillMarked))
+        try f.write("keep/d.txt", "d")
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = record.outcome else {
+            Issue.record("expected success, got \(record.outcome)")
+            return
+        }
+        #expect(record.markedNotForBackupSkipped == 1)
+        let paths = try await Self.latestPaths(f)
+        #expect(paths.contains("keep/d.txt"))
+        #expect(!paths.contains("cache"))
+        let info = f.agentInfo.value
+        #expect(info.contains { $0.contains("Spotlight couldn’t answer") && $0.contains("uses the last list") })
+        #expect(await f.history().lastMarkedItems?.paths == [cache, cache + "/inner"], "a failed look keeps the list")
+    }
+
+    /// An item on the last list that no longer carries the mark is backed up: the list only ever stands in for
+    /// Spotlight's answer, never for the mark itself.
+    @Test func anItemThatLostItsMarkIsBackedUpDespiteTheLastList() async throws {
+        let box = Locked<FakeIndex?>(nil)
+        let f = try await RunnerFixture.make(markedItems: Forward(box))
+        defer { f.remove() }
+        box.set(try Self.index(for: f))
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+
+        box.set(FakeIndex(.failed, stillMarked: []))
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(record.markedNotForBackupSkipped == 0)
+        #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
+    }
+
+    /// A look that works replaces the list, including with an empty one.
+    @Test func aLookThatWorksReplacesTheLastList() async throws {
+        let box = Locked<FakeIndex?>(nil)
+        let f = try await RunnerFixture.make(markedItems: Forward(box))
+        defer { f.remove() }
+        box.set(try Self.index(for: f))
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        box.set(FakeIndex(.found([]), stillMarked: []))
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(await f.history().lastMarkedItems?.paths == [])
+    }
+
     @Test func aFailedLookBacksThemUpAndRecordsNothing() async throws {
         let f = try await RunnerFixture.make(markedItems: FakeIndex(.failed, stillMarked: []))
         defer { f.remove() }
@@ -128,7 +184,10 @@ struct MarkedNotForBackupRunnerTests {
         }
         #expect(record.markedNotForBackupSkipped == nil)
         #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
-        #expect(f.agentInfo.value.contains { $0.contains("Gave up looking for items apps mark as not for backup") })
+        #expect(f.agentInfo.value.contains {
+            $0.contains("Gave up looking for items apps mark as not for backup") && $0.contains("Spotlight couldn’t answer")
+                && $0.contains("no earlier list")
+        })
         let log = try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
         #expect(!log.contains("--exclude-file"))
     }

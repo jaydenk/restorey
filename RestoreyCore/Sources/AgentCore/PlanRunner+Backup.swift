@@ -270,32 +270,53 @@ extension PlanRunner {
     /// The items apps mark as not for backup that this backup skips (Task 15c), written for restic's `--exclude-file`,
     /// and how many: the plan's sources looked up in Spotlight on a thread of its own within the bound
     /// (`MarkedItemsScan.offPool`: 10 seconds, 100,000 results), each still carrying the attribute, collapsed for the
-    /// plan (`MarkedNotForBackup.collapse`). Never fails or delays the backup beyond the bound: nil file and count when
-    /// the plan doesn't skip them, there is no finder, the look gives up (logged at INFO) or the file can't be written
-    /// (logged at ERROR), so the items are backed up, the safe direction. No file, and a count of 0, when none are found.
+    /// plan (`MarkedNotForBackup.collapse`). A look that works is kept as the plan's last list
+    /// (`PlanRunHistory.lastMarkedItems`); one that gives up, or can't start while an earlier one is stuck, uses that
+    /// list, each item checked again for the mark (`stillMarked`), so Spotlight being slow doesn't change what is
+    /// backed up (owner, 25 Nov 2026). Never fails or delays the backup beyond the bound: nil file and count when the
+    /// plan doesn't skip them, there is no finder, a look gives up with no earlier list (logged at INFO) or the file
+    /// can't be written (logged at ERROR), so the items are backed up, the safe direction. No file, and a count of 0,
+    /// when none are found.
     private func notForBackupList(plan: Plan) async -> (file: URL?, count: Int?) {
         guard plan.skipsItemsMarkedNotForBackup, let finder = deps.markedItems else { return (nil, nil) }
         let id = plan.id.uuidString
         let verified: [String]
+        let started = ContinuousClock.now
         let result = await MarkedItemsScan.offPool(finder: finder, sources: plan.sources, deadline: deps.markedItemsDeadline)
+        let waited = started.duration(to: .now) / .seconds(1)
         if result != .busy { loggedStuckLook = false }
         switch result {
-        case .found(let found): verified = found
+        case .found(let found):
+            verified = found
+            let foundAt = deps.now()
+            if (try? await deps.state.runInputs(plan.id).history.lastMarkedItems?.paths) != found {
+                await write(plan.id) { $0.lastMarkedItems = LastMarkedItems(paths: found, foundAt: foundAt) }
+            }
         case .busy:
+            let last = await stillMarked(plan: plan, finder: finder)
             // An earlier look is still blocked in Spotlight past its deadline: no new query (review I2). Logged once
             // per episode, not at every backup; the next look that runs again ends the episode.
             if !loggedStuckLook {
                 loggedStuckLook = true
                 deps.agentInfo(
                     "Not looking for items apps mark as not for backup for plan \(id): still waiting for Spotlight to "
-                        + "answer an earlier look, so backups include them until it does")
+                        + "answer an earlier look, so backups " + Self.fallbackWords(last, plural: true) + " until it does")
             }
-            return (nil, nil)
-        case .gaveUp:
+            guard let last else { return (nil, nil) }
+            verified = last.paths
+        case .gaveUp(let reason):
+            let last = await stillMarked(plan: plan, finder: finder)
+            let why: String
+            switch reason {
+            case .queryFailed: why = "Spotlight couldn’t answer"
+            case .tooMany: why = "more than \(MarkedNotForBackup.resultLimit) found"
+            case .outOfTime: why = "Spotlight took longer than \(Self.seconds(deps.markedItemsDeadline))"
+            }
             deps.agentInfo(
-                "Gave up looking for items apps mark as not for backup for plan \(id) (too many, too slow, or Spotlight "
-                    + "couldn’t answer), so this backup includes them")
-            return (nil, nil)
+                "Gave up looking for items apps mark as not for backup for plan \(id) (\(why), after "
+                    + "\(Self.seconds(waited))), so this backup " + Self.fallbackWords(last, plural: false))
+            guard let last else { return (nil, nil) }
+            verified = last.paths
         }
         let collapsed = MarkedNotForBackup.collapse(
             verified, sources: plan.sources, exclusions: plan.exclusions, backUpAnyway: plan.backUpAnyway)
@@ -317,6 +338,32 @@ extension PlanRunner {
             return (nil, nil)
         }
         return (url, file.written.count)
+    }
+
+    /// The plan's last list of marked items, kept to those still carrying the mark, checked on a thread of its own
+    /// within the look's bound (the attribute only: nothing is opened). Nil when there is no list, or the check ran out
+    /// of time.
+    private func stillMarked(plan: Plan, finder: any MarkedItemsFinding) async -> (paths: [String], of: Int, foundAt: Date)? {
+        guard let last = try? await deps.state.runInputs(plan.id).history.lastMarkedItems else { return nil }
+        let paths = last.paths
+        let kept: [String]? = await OwnThread.run(
+            named: "Restorey marked-items recheck", qualityOfService: .utility, deadline: deps.markedItemsDeadline,
+            orElse: nil
+        ) { paths.filter(finder.isMarked) }
+        return kept.map { ($0, paths.count, last.foundAt) }
+    }
+
+    /// "uses the last list that worked (2026-11-24T20:35:28Z): 1146 of 1148 items still marked", or "includes them:
+    /// there's no earlier list".
+    private static func fallbackWords(_ last: (paths: [String], of: Int, foundAt: Date)?, plural: Bool) -> String {
+        guard let last else { return (plural ? "include" : "includes") + " them: there's no earlier list" }
+        return (plural ? "use" : "uses") + " the last list that worked (\(last.foundAt.formatted(.iso8601))): "
+            + "\(last.paths.count) of \(last.of) items still marked"
+    }
+
+    /// "10 s", "0.4 s": a look's times, for the agent's log.
+    private static func seconds(_ value: Double) -> String {
+        value >= 10 ? "\(Int(value.rounded())) s" : String(format: "%.1f s", value)
     }
 
     private func removeNotForBackupList(_ file: URL?) {

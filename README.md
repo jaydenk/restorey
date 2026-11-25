@@ -1155,8 +1155,13 @@ reasons are in the design spec, §5.7):
   list to restic in a per-run file (`--exclude-file`, removed when restic finishes). Each plan has a switch for this
   (on by default) and a "Back up anyway" list (Plans → Folders → Show…). Spotlight is the source, so items in folders
   Spotlight doesn't index (indexing off, an unindexed drive, a folder on Spotlight's privacy list) are backed up.
-  If the look takes over 10 seconds or finds over 100,000 items, that backup includes them all, and while a look
-  Spotlight never answered is still outstanding no new one starts (one blocked thread at most). Without Full Disk
+  A look that works is kept with the plan's history (`lastMarkedItems` in `state.json`). If a look fails, takes over
+  10 seconds or finds over 100,000 items, or can't start because a look Spotlight never answered is still outstanding
+  (no new one starts then: one blocked thread at most), that backup uses the last list that worked, each item checked
+  again for the attribute, and `agent.log` says why the look gave up, after how long, and how many of the list's items
+  are still marked. Only a plan with no list yet backs them all up. Before this, Spotlight giving up every so often
+  made each such backup add every marked item as new (330,258 files on the owner's Mac, mostly a pnpm package store)
+  and the next one remove them again. Without Full Disk
   Access the Folders tab's list may be incomplete, and says so; backups are unaffected. The count
   is recorded on the backup's run record and is never a warning.
 

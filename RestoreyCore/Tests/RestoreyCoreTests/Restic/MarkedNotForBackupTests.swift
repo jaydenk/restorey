@@ -172,16 +172,27 @@ struct MarkedNotForBackupTests {
     @Test func tooManyResultsGiveUp() {
         let many = (0...100).map { "/Users/me/\($0)" }
         let index = FakeIndex(.found(many), stillMarked: Set(many))
-        #expect(MarkedItemsScan(finder: index, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: index, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp(.tooMany))
         #expect(MarkedItemsScan(finder: index, limit: 101, isOutOfTime: { false }).run(sources: ["/Users/me"])
             == .found(many))
     }
 
     @Test func aFailedQueryOrRunningOutOfTimeGivesUp() {
         let failing = FakeIndex(.failed, stillMarked: [])
-        #expect(MarkedItemsScan(finder: failing, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: failing, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp(.queryFailed))
         let found = FakeIndex(.found(["/Users/me/a"]), stillMarked: ["/Users/me/a"])
-        #expect(MarkedItemsScan(finder: found, limit: 100, isOutOfTime: { true }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: found, limit: 100, isOutOfTime: { true }).run(sources: ["/Users/me"]) == .gaveUp(.outOfTime))
+    }
+
+    /// The last look that worked is kept with the plan's history (owner, 25 Nov 2026), so a restart doesn't lose it:
+    /// a look that gives up later uses it instead of backing everything up. State from before it has none.
+    @Test func theLastListSurvivesARestart() throws {
+        var history = PlanRunHistory()
+        history.lastMarkedItems = LastMarkedItems(paths: ["/Users/me/Library/pnpm"], foundAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONEncoder().encode(history))
+        #expect(decoded.lastMarkedItems == history.lastMarkedItems)
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: Data(#"{"recent":[],"activeAlerts":{}}"#.utf8))
+            .lastMarkedItems == nil)
     }
 
     @Test func noSourcesAskNothing() {
@@ -194,7 +205,7 @@ struct MarkedNotForBackupTests {
     /// `GlobalQueueStarvationTests`, run on its own.
     @Test func theDeadlineWinsOverAStuckQuery() async {
         let held = Held()
-        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp)
+        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp(.outOfTime))
         held.release.signal()
     }
 
@@ -219,7 +230,7 @@ struct MarkedNotForBackupTests {
     /// still outstanding, the next gives up at once without asking; once it returns, looks run again.
     @Test func aStuckLookIsNotJoinedByAnother() async {
         let held = Held()
-        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp)
+        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp(.outOfTime))
         // The deadline can win before the scan's thread has even reached the query on a busy Mac: wait for it to be
         // asked (and stuck), so the next look meets a query really hung.
         while held.asked.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(10)) }
