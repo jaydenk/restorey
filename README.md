@@ -1148,7 +1148,9 @@ reasons are in the design spec, §5.7):
   default or that carry its exclusion attribute (`~/Library/Logs`, the Spotlight index, Xcode's DerivedData,
   the simulators, `~/.cache`, `~/.npm`, Mail's index and similar rebuilt state), a few system folders that fail
   on every run even with Full Disk Access (including `~/Library/Group Containers/group.com.apple.CoreSpeech/Caches`),
-  and Restorey's own logs and settings. Logs elsewhere are backed up.
+  Beeper's logs (`~/Library/Application Support/BeeperTexts/worker-log.log*`, `logs` and `logs-*`: its worker log
+  grows all day, so every backup read all 1.7 GB of it again), and Restorey's own logs and settings. Logs elsewhere
+  are backed up.
 - **File types**, passed case-insensitively as `--iexclude=*.<ext>`, at any depth: disk images (`dmg`, `iso`,
   `sparseimage`) and virtual machine disks and bundles (`vmdk`, `vhdx`, `qcow2`, `pvm` and the like). The list
   is editable per plan (`fileTypeExclusions`): remove `dmg` to back up disk images. An entry must be a bare
@@ -1197,8 +1199,8 @@ reasons are in the design spec, §5.7):
 restic also skips folders tagged with `CACHEDIR.TAG` (`--exclude-caches`) and iCloud files that aren't
 downloaded to this Mac (`--exclude-cloud-files`). Time Machine's own exclusion list can't be read on macOS 27,
 so Restorey doesn't try. Plans saved by an earlier build get the file types and the one-file-system setting when
-`config.json` is upgraded to schema 2. A default folder added after a plan was made, such as the CoreSpeech folder, is
-added to that plan once: each plan records the revision of the default list it has been given
+`config.json` is upgraded to schema 2. A default folder added after a plan was made, such as the CoreSpeech folder (revision 2) or Beeper's
+logs (revision 3), is added to that plan once: each plan records the revision of the default list it has been given
 (`exclusionDefaultsRevision`; schema 4 gives older plans revision 1, new plans start at the current one), and when the
 agent starts it adds the later defaults the plan doesn't already list to the end of its exclusions, saves once and
 logs the plan and patterns in `agent.log`. Nothing is ever removed or changed, so a default you remove (Plans →

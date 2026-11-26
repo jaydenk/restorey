@@ -10,6 +10,13 @@ struct AgentStateDefaultExclusionsTests {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
     private static let home = URL(fileURLWithPath: "/Users/me")
     private static let coreSpeech = "/Users/me/Library/Group Containers/group.com.apple.CoreSpeech/Caches"
+    private static let beeper = [
+        "/Users/me/Library/Application Support/BeeperTexts/worker-log.log*",
+        "/Users/me/Library/Application Support/BeeperTexts/logs",
+        "/Users/me/Library/Application Support/BeeperTexts/logs-*",
+    ]
+    /// What a plan of revision 1 is given: everything added since.
+    private static let added = [coreSpeech] + beeper
 
     private static func plan(name: String = "Home", exclusions: [String], revision: Int) -> Plan {
         var plan = Plan.newHotPlan(
@@ -49,13 +56,13 @@ struct AgentStateDefaultExclusionsTests {
         try #require(try await AgentState.configStore(in: dir.url).load()).plans
     }
 
-    @Test func aRevisionOnePlanGainsTheCoreSpeechCachesOnce() async throws {
+    @Test func aRevisionOnePlanGainsTheLaterDefaultsOnce() async throws {
         let dir = try AgentStateTests.TempDirectory()
         let own = ["/Users/me/Library/Caches", "**/scratch"]
         let loaded = try await Self.load(dir, writing: [Self.plan(exclusions: own, revision: 1)])
 
         let plan = try #require(await loaded.state.status().plans.first?.plan)
-        #expect(plan.exclusions == own + [Self.coreSpeech], "added at the end, the rest untouched")
+        #expect(plan.exclusions == own + Self.added, "added at the end, oldest first, the rest untouched")
         #expect(plan.exclusionDefaultsRevision == DefaultExclusions.revision)
         #expect(await loaded.store.saveCount == 1)
         #expect(try await Self.onDisk(dir) == [plan])
@@ -63,6 +70,7 @@ struct AgentStateDefaultExclusionsTests {
         #expect(lines.count == 1)
         #expect(lines.first?.contains("Home") == true, "\(lines)")
         #expect(lines.first?.contains(Self.coreSpeech) == true, "\(lines)")
+        #expect(lines.first?.contains(Self.beeper[0]) == true, "\(lines)")
 
         // The next start finds nothing to add and writes nothing.
         let again = try await Self.load(dir)
@@ -73,7 +81,7 @@ struct AgentStateDefaultExclusionsTests {
 
     @Test func aPlanThatAlreadyListsItIsntGivenADuplicate() async throws {
         let dir = try AgentStateTests.TempDirectory()
-        let own = [Self.coreSpeech, "**/scratch"]
+        let own = Self.added + ["**/scratch"]
         let loaded = try await Self.load(dir, writing: [Self.plan(exclusions: own, revision: 1)])
 
         let plan = try #require(await loaded.state.status().plans.first?.plan)
@@ -83,6 +91,15 @@ struct AgentStateDefaultExclusionsTests {
         #expect(await loaded.store.saveCount == 1)
         #expect(try await Self.onDisk(dir) == [plan])
         #expect(loaded.log.all.isEmpty)
+    }
+
+    /// A plan made at revision 2 already had the CoreSpeech caches: it is given only Beeper's logs (revision 3).
+    @Test func aRevisionTwoPlanGainsOnlyBeepersLogs() async throws {
+        let dir = try AgentStateTests.TempDirectory()
+        let loaded = try await Self.load(dir, writing: [Self.plan(exclusions: ["**/scratch"], revision: 2)])
+        let plan = try #require(await loaded.state.status().plans.first?.plan)
+        #expect(plan.exclusions == ["**/scratch"] + Self.beeper)
+        #expect(plan.exclusionDefaultsRevision == 3)
     }
 
     /// The person removed the default from a plan that already had this revision: it stays removed, and the file
@@ -108,7 +125,7 @@ struct AgentStateDefaultExclusionsTests {
         let loaded = try await Self.load(dir, writing: [behind, current, alsoBehind])
 
         let plans = await loaded.state.status().plans.map(\.plan)
-        #expect(plans.map(\.exclusions) == [[Self.coreSpeech], [], [Self.coreSpeech]])
+        #expect(plans.map(\.exclusions) == [Self.added, [], Self.added])
         #expect(plans.allSatisfy { $0.exclusionDefaultsRevision == DefaultExclusions.revision })
         #expect(await loaded.store.saveCount == 1)
         let lines = loaded.log.all

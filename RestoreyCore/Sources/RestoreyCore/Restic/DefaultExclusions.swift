@@ -49,14 +49,22 @@ public enum DefaultExclusions {
             "\(h)/Library/Group Containers/group.com.apple.secure-control-center-preferences",
             // Not under a `Library/` level, so the Group Containers pattern above misses it; EPERM on every run.
             "\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches",
-        ]
+        ] + beeperLogs(h)
+    }
+
+    /// Beeper's logs (owner, 26 Nov 2026): its worker log, 1.7 GB on the Mac this was measured on, grows all day, so
+    /// every backup read it whole (the run log's "Files read whole" line). The rest of Beeper's folder (its accounts,
+    /// messages and settings) is the person's, and is kept. Not logs in general: the owner keeps those.
+    private static func beeperLogs(_ h: String) -> [String] {
+        let beeper = "\(h)/Library/Application Support/BeeperTexts"
+        return ["\(beeper)/worker-log.log*", "\(beeper)/logs", "\(beeper)/logs-*"]
     }
 
     /// The folder list's revision. Moves on by one with each folder added to `paths(home:)`, whose patterns go in
     /// `additions(after:home:)` under the new number; an old revision's entry is never edited. A plan records the
     /// revision its list was made from (`Plan.exclusionDefaultsRevision`), so the agent can add a later default to it
     /// once (owner, 20 Nov 2026). Defaults are never removed or changed in an existing plan.
-    public static let revision = 2
+    public static let revision = 3
 
     /// The patterns `paths(home:)` gained after `revision`, oldest first: what a plan made at that revision is given.
     /// Revision 1 is the list every plan saved before schema 4 started with.
@@ -65,6 +73,8 @@ public enum DefaultExclusions {
         let added: [(revision: Int, patterns: [String])] = [
             // 17 Nov 2026 (final review m1).
             (2, ["\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches"]),
+            // 26 Nov 2026 (backup robustness, C).
+            (3, beeperLogs(h)),
         ]
         return added.filter { $0.revision > revision }.flatMap(\.patterns)
     }

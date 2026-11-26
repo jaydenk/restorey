@@ -336,12 +336,17 @@ struct ResticInvocationAcceptanceTests {
         let kept = [
             "keep.txt", "Docs/notes.log", "Library/Containers/com.foo/Data/Documents/keep.txt",
             "Library/Mail/V10/MailData/Messages/1.emlx", "Library/Metadata/keep.txt",
+            "Library/Application Support/BeeperTexts/account.db", "Library/Application Support/BeeperTexts/logs.txt",
         ]
         let excluded = [
             "Library/Caches/c.bin", "Library/Logs/l.log", "Library/Containers/com.foo/Data/Library/Caches/x",
             "Library/Group Containers/group.foo/Library/Caches/y", "Library/Mail/V10/MailData/Envelope Index-wal",
             "Library/Application Support/FileProvider/ABC/wharf/t", "Library/Developer/CoreSimulator/d",
             "a/b/node_modules/x.js", "Docs/Installer.DMG", "VMs/Windows.pvm/disk.bin", "VMs/old.vmdk", ".cache/z",
+            "Library/Application Support/BeeperTexts/worker-log.log",
+            "Library/Application Support/BeeperTexts/worker-log.log.1",
+            "Library/Application Support/BeeperTexts/logs/renderer/r.log",
+            "Library/Application Support/BeeperTexts/logs-1777867818290/x.log",
         ]
         for relative in kept + excluded {
             let url = home.appendingPathComponent(relative)

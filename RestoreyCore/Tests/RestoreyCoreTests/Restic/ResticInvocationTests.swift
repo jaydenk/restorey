@@ -546,6 +546,9 @@ struct ResticInvocationTests {
             "\(h)/Library/Application Support/FileProvider/*/wharf",
             "\(h)/Library/Group Containers/group.com.apple.secure-control-center-preferences",
             "\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches",
+            "\(h)/Library/Application Support/BeeperTexts/worker-log.log*",
+            "\(h)/Library/Application Support/BeeperTexts/logs",
+            "\(h)/Library/Application Support/BeeperTexts/logs-*",
         ])
         // The owner keeps logs and project build folders: none of these become defaults.
         for unwanted in ["*.log", "**/.venv", "**/Pods", "**/target", "**/.build"] {
