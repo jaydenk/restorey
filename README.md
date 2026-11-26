@@ -1115,11 +1115,16 @@ much of that was the disk. `Process` reaps restic the moment it exits, which dis
 while restic runs, at most once a second from its progress lines and always at the summary, the last line restic
 prints; a reading whose process start time differs from the first is another process given the pid, and is ignored. A
 backup that made a snapshot also says what it read whole: "Files read whole (new or changed): 14 GB in 17789 files, by
-their size now; biggest: …" (`FilesRead`, up to 10 named). restic reads every new or changed file from start to end,
-one whose date changed but whose bytes didn't included, and its per-file line gives neither the size nor what it read
-(`data_size` is only data the repository didn't have), so the agent keeps those paths (up to 200,000) and looks their
-sizes up after the backup, on a thread of its own and for at most 10 seconds. Set against the disk reads on the line
-above, it shows which files that change every time cost the most to read again.
+their size as restic read them; biggest: …" (`FilesRead`, up to 10 named). restic reads every new or changed file from
+start to end, one whose date changed but whose bytes didn't included, and its per-file line gives neither the size nor
+what it read (`data_size` is only data the repository didn't have), so the agent looks each file's size up (up to
+200,000 files) as its line arrives, on a thread of its own that never holds up restic's output. It does so then, not
+after the backup, because just after restic read a file the kernel still has the file's details in memory: by the end
+of a walk of more than a million files it doesn't (the kernel keeps about 263,000), and looking 37,000 files up
+afterwards took longer than 10 seconds. Once restic finishes, the agent waits at most 10 seconds for look-ups still to
+be made and counts any left as not measured; while an earlier backup's look-up is still stuck on the disk, a backup
+measures nothing and says so, so only one thread is ever stuck. Set against the disk reads on the line above, it shows
+which files that change every time cost the most to read again.
 Run logs are kept
 for 400 days: the agent removes older ones when it starts and once a day after that, and deleting a plan
 removes its folder at once. Logging out, restarting or shutting down the Mac stops the agent with SIGTERM:
