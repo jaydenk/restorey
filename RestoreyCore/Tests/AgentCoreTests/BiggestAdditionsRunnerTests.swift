@@ -89,6 +89,9 @@ struct BiggestAdditionsRunnerTests {
         let text = try log(s.f, record)
         let lines = text.split(separator: "\n")
         #expect(lines.filter { $0.contains("Biggest additions") }.count == 1)
+        // And what it read whole: the two files, not the folder (FilesRead; neither is on disk in this fixture).
+        #expect(lines.filter { $0.contains(" Files read whole (new or changed): ") }.count == 1)
+        #expect(lines.contains { $0.hasSuffix(" Files read whole (new or changed): 0 B in 0 files, by their size now (2 no longer there)") })
         #expect(lines.contains {
             $0.hasSuffix(" Biggest additions (files added 3 kB, folder listings 0 B to the repository): \(source)/Pictures/big.jpg 2 kB, "
                 + "\(source)/notes.txt 1 kB; by folder: \(source)/Pictures 2 kB, \(source) 1 kB")

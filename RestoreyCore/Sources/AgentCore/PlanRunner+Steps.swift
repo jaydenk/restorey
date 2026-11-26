@@ -107,6 +107,7 @@ extension PlanRunner {
             : nil
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
         let timeline = op == .backup ? BackupTimeline() : nil
+        let filesRead = op == .backup ? FilesReadCollector() : nil
 
         var outcome: RunOutcome
         var termination: ResticTermination?
@@ -119,6 +120,7 @@ extension PlanRunner {
                 feed?.send(message)
                 collector?.collect(message)
                 additions?.collect(message)
+                filesRead?.collect(message)
             }
             termination = finished
             // A restic that exits 130 with no request from us, while the system is stopping the agent,
@@ -169,6 +171,7 @@ extension PlanRunner {
                 log.line(shortfall)
             }
         }
+        if let filesRead, Self.madeSnapshot(outcome) { log.line(FilesRead.logLine(await filesRead.measure())) }
         // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
         // reading could be long before they ended.
         if op == .backup, termination?.summary != nil, let used = termination?.usage { log.line(BackupTimeline.usageLine(used)) }

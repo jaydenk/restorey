@@ -1113,7 +1113,13 @@ a line says what restic used: "restic used 12 min 3 s of processor time (9 min 5
 means restic was mostly waiting, and the disk figures (real disk transfers, not reads the file cache answered) say how
 much of that was the disk. `Process` reaps restic the moment it exits, which discards its usage, so the agent reads it
 while restic runs, at most once a second from its progress lines and always at the summary, the last line restic
-prints; a reading whose process start time differs from the first is another process given the pid, and is ignored.
+prints; a reading whose process start time differs from the first is another process given the pid, and is ignored. A
+backup that made a snapshot also says what it read whole: "Files read whole (new or changed): 14 GB in 17789 files, by
+their size now; biggest: …" (`FilesRead`, up to 10 named). restic reads every new or changed file from start to end,
+one whose date changed but whose bytes didn't included, and its per-file line gives neither the size nor what it read
+(`data_size` is only data the repository didn't have), so the agent keeps those paths (up to 200,000) and looks their
+sizes up after the backup, on a thread of its own and for at most 10 seconds. Set against the disk reads on the line
+above, it shows which files that change every time cost the most to read again.
 Run logs are kept
 for 400 days: the agent removes older ones when it starts and once a day after that, and deleting a plan
 removes its folder at once. Logging out, restarting or shutting down the Mac stops the agent with SIGTERM:
