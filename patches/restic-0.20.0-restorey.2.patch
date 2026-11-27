@@ -1,0 +1,513 @@
+diff -ruN a/cmd/restic/cmd_backup.go b/cmd/restic/cmd_backup.go
+--- a/cmd/restic/cmd_backup.go
++++ b/cmd/restic/cmd_backup.go
+@@ -386,6 +386,35 @@
+ 		funcs = append(funcs, f)
+ 	}
+ 
++	// Restorey's patch (not in upstream restic): skip items marked not for backup, as Time Machine does.
++	if os.Getenv("RESTIC_BACKUP_SKIP_MARKED") == "1" && !opts.Stdin && !opts.StdinCommand {
++		var keep []string
++		if keepPath := os.Getenv("RESTIC_BACKUP_MARKED_KEEP_FILE"); keepPath != "" {
++			// A file that can't be read fails the backup rather than skip an item the person chose to back up.
++			var err error
++			if keep, err = archiver.ReadMarkedKeepFile(keepPath); err != nil {
++				return nil, errors.Fatalf("RESTIC_BACKUP_MARKED_KEEP_FILE: %v", err)
++			}
++		}
++
++		var report io.Writer
++		if reportPath := os.Getenv("RESTIC_BACKUP_MARKED_REPORT_FILE"); reportPath != "" {
++			// Opened for appending and never created: the file belongs to whoever started the backup.
++			reportFile, err := os.OpenFile(reportPath, os.O_WRONLY|os.O_APPEND, 0)
++			if err != nil {
++				warnf("cannot open RESTIC_BACKUP_MARKED_REPORT_FILE, skipped items will not be listed: %v", err)
++			} else {
++				report = reportFile
++			}
++		}
++
++		f, err := archiver.RejectMarkedNotForBackup(keep, report, warnf)
++		if err != nil {
++			return nil, err
++		}
++		funcs = append(funcs, f)
++	}
++
+ 	if opts.ExcludeCaches {
+ 		opts.ExcludeIfPresent = append(opts.ExcludeIfPresent, "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55")
+ 	}
+diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
+--- a/internal/archiver/exclude.go
++++ b/internal/archiver/exclude.go
+@@ -2,13 +2,16 @@
+ 
+ import (
+ 	"bytes"
++	"encoding/binary"
+ 	"fmt"
+ 	"io"
+ 	"os"
++	"path/filepath"
+ 	"runtime"
+ 	"strings"
+ 	"sync"
+ 
++	"github.com/pkg/xattr"
+ 	"github.com/restic/restic/internal/debug"
+ 	"github.com/restic/restic/internal/errors"
+ 	"github.com/restic/restic/internal/fs"
+@@ -332,5 +335,179 @@
+ 		}
+ 
+ 		return false
++	}, nil
++}
++
++// markedNotForBackupXattr is the extended attribute Time Machine reads to leave
++// an item out of its backups (tmutil addexclusion, CSBackupSetItemExcluded).
++const markedNotForBackupXattr = "com.apple.metadata:com_apple_backup_excludeItem"
++
++// timeMachineExclusionString is the value that marks an item as excluded.
++const timeMachineExclusionString = "com.apple.backupd"
++
++// isTimeMachineExclusionValue reports whether the value of
++// markedNotForBackupXattr is Time Machine's exclusion mark: a binary property
++// list whose top object is the ASCII string com.apple.backupd, or those exact
++// bytes unencoded. Any other value (for example com.apple.MobileBackup, set by
++// the iOS simulator) or a malformed one is not.
++func isTimeMachineExclusionValue(b []byte) bool {
++	if string(b) == timeMachineExclusionString {
++		return true
++	}
++
++	const headerLen, trailerLen = 8, 32
++	if len(b) < headerLen+trailerLen || string(b[:headerLen]) != "bplist00" {
++		return false
++	}
++	trailer := b[len(b)-trailerLen:]
++	offsetIntSize := int(trailer[6])
++	numObjects := binary.BigEndian.Uint64(trailer[8:])
++	topObject := binary.BigEndian.Uint64(trailer[16:])
++	offsetTableOffset := binary.BigEndian.Uint64(trailer[24:])
++	if offsetIntSize < 1 || offsetIntSize > 8 || topObject >= numObjects {
++		return false
++	}
++
++	// Every index is checked against len(b) before it is used. The values are
++	// uint64, so compare before converting to int and before adding.
++	size := uint64(len(b))
++	entry := offsetTableOffset + topObject*uint64(offsetIntSize)
++	if offsetTableOffset >= size || topObject > size || entry < offsetTableOffset || entry+uint64(offsetIntSize) > size {
++		return false
++	}
++	var objectOffset uint64
++	for _, c := range b[entry : entry+uint64(offsetIntSize)] {
++		objectOffset = objectOffset<<8 | uint64(c)
++	}
++	if objectOffset < headerLen || objectOffset >= size {
++		return false
++	}
++
++	marker := b[objectOffset]
++	if marker>>4 != 0x5 { // ASCII string
++		return false
++	}
++	pos := objectOffset + 1
++	length := uint64(marker & 0x0f)
++	if length == 0x0f {
++		// The length follows as an int object: marker 0x1n, then 2^n bytes.
++		if pos >= size || b[pos]>>4 != 0x1 || b[pos]&0x0f > 3 {
++			return false
++		}
++		n := uint64(1) << (b[pos] & 0x0f)
++		pos++
++		if pos+n > size {
++			return false
++		}
++		length = 0
++		for _, c := range b[pos : pos+n] {
++			length = length<<8 | uint64(c)
++		}
++		pos += n
++	}
++	if length > size || pos+length > size {
++		return false
++	}
++	return string(b[pos:pos+length]) == timeMachineExclusionString
++}
++
++// readNULPaths reads paths that each end in a NUL byte, so that any path,
++// newlines included, can be written. An entry with no terminating NUL is an
++// error, as it may be a truncated write.
++func readNULPaths(r io.Reader) ([]string, error) {
++	data, err := io.ReadAll(r)
++	if err != nil {
++		return nil, err
++	}
++	var paths []string
++	for len(data) > 0 {
++		i := bytes.IndexByte(data, 0)
++		if i < 0 {
++			return nil, errors.New("path list does not end with a NUL byte")
++		}
++		if i > 0 {
++			paths = append(paths, string(data[:i]))
++		}
++		data = data[i+1:]
++	}
++	return paths, nil
++}
++
++// ReadMarkedKeepFile reads the "Back up anyway" paths for RejectMarkedNotForBackup
++// from the file at path: absolute paths, each ending in a NUL byte.
++func ReadMarkedKeepFile(path string) ([]string, error) {
++	f, err := os.Open(path)
++	if err != nil {
++		return nil, err
++	}
++	defer func() { _ = f.Close() }()
++	paths, err := readNULPaths(f)
++	if err != nil {
++		return nil, fmt.Errorf("%v: %w", path, err)
++	}
++	return paths, nil
++}
++
++// RejectMarkedNotForBackup returns a func which rejects items carrying Time
++// Machine's not-for-backup mark (markedNotForBackupXattr), the check Time
++// Machine itself makes as it walks.
++//
++// keep holds absolute paths that are backed up even when marked ("Back up
++// anyway"): an entry, anything inside it, and any folder holding it. Each
++// rejected path is written to report followed by a NUL byte, under a mutex as
++// the archiver runs in parallel; report may be nil. A failure to write the
++// report is warned about once and the item is still rejected.
++//
++// This is not part of upstream restic 0.20.0.
++func RejectMarkedNotForBackup(keep []string, report io.Writer, warnf func(msg string, args ...any)) (RejectFunc, error) {
++	entries := make(map[string]struct{}, len(keep))
++	holders := make(map[string]struct{})
++	for _, k := range keep {
++		k = filepath.Clean(k)
++		entries[k] = struct{}{}
++		for dir := filepath.Dir(k); ; dir = filepath.Dir(dir) {
++			holders[dir] = struct{}{}
++			if dir == filepath.Dir(dir) {
++				break
++			}
++		}
++	}
++
++	var (
++		mu         sync.Mutex
++		warnedOnce bool
++	)
++	return func(item string, _ *fs.ExtendedFileInfo, _ fs.FS) bool {
++		value, err := xattr.LGet(item, markedNotForBackupXattr)
++		if err != nil || !isTimeMachineExclusionValue(value) {
++			return false
++		}
++
++		// Back up anyway: the item is an entry, holds one, or is inside one.
++		if _, ok := entries[item]; ok {
++			return false
++		}
++		if _, ok := holders[item]; ok {
++			return false
++		}
++		for dir := filepath.Dir(item); ; dir = filepath.Dir(dir) {
++			if _, ok := entries[dir]; ok {
++				return false
++			}
++			if dir == filepath.Dir(dir) {
++				break
++			}
++		}
++
++		if report != nil {
++			mu.Lock()
++			if _, err := io.WriteString(report, item+"\x00"); err != nil && !warnedOnce {
++				warnedOnce = true
++				warnf("cannot record items skipped as marked not for backup: %v", err)
++			}
++			mu.Unlock()
++		}
++		debug.Log("rejecting item marked not for backup %s", item)
++		return true
+ 	}, nil
+ }
+diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude_marked_test.go
+--- a/internal/archiver/exclude_marked_test.go
++++ b/internal/archiver/exclude_marked_test.go
+@@ -0,0 +1,202 @@
++package archiver
++
++import (
++	"bytes"
++	"encoding/hex"
++	"errors"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/pkg/xattr"
++)
++
++const markedXattr = "com.apple.metadata:com_apple_backup_excludeItem"
++
++// The property list value of a file marked with tmutil addexclusion (27 Nov 2026), and the one the iOS
++// simulator sets (com.apple.MobileBackup), which is not Time Machine's mark.
++const (
++	backupdPlistHex = "62706c69737430305f1011636f6d2e6170706c652e6261636b75706408000000000000010100000000000000010000000000000000000000000000001c"
++	mobilePlistHex  = "62706c69737430305f1016636f6d2e6170706c652e4d6f62696c654261636b7570080000000000000101000000000000000100000000000000000000000000000021"
++)
++
++func mustHex(t *testing.T, s string) []byte {
++	t.Helper()
++	b, err := hex.DecodeString(s)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return b
++}
++
++func TestTimeMachineExclusionValue(t *testing.T) {
++	backupd := mustHex(t, backupdPlistHex)
++	mobile := mustHex(t, mobilePlistHex)
++
++	// offset table offset (last 8 bytes of the trailer) pointing past the end
++	badOffset := append([]byte(nil), backupd...)
++	badOffset[len(badOffset)-1] = 0xff
++
++	tests := []struct {
++		name string
++		in   []byte
++		want bool
++	}{
++		{"plist com.apple.backupd", backupd, true},
++		{"raw com.apple.backupd", []byte("com.apple.backupd"), true},
++		{"plist com.apple.MobileBackup", mobile, false},
++		{"com.apple.backupdX", []byte("com.apple.backupdX"), false},
++		{"empty", []byte{}, false},
++		{"nil", nil, false},
++		{"plist truncated by one byte", backupd[:len(backupd)-1], false},
++		{"plist offset table offset past the end", badOffset, false},
++		{"header only", []byte("bplist00"), false},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			if got := isTimeMachineExclusionValue(tc.in); got != tc.want {
++				t.Errorf("isTimeMachineExclusionValue = %v, want %v", got, tc.want)
++			}
++		})
++	}
++}
++
++func writeFile(t *testing.T, path string) {
++	t.Helper()
++	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func mark(t *testing.T, path string, value []byte) {
++	t.Helper()
++	if err := xattr.LSet(path, markedXattr, value); err != nil {
++		t.Skipf("extended attributes are not available here: %v", err)
++	}
++}
++
++func TestRejectMarked(t *testing.T) {
++	root := t.TempDir()
++	src := filepath.Join(root, "src")
++	for _, f := range []string{
++		"plain.txt", "marked.txt", "mobile.txt", "dir/inner.txt", "kept/x.txt", "holder/wanted/w.txt", "holder/other.txt",
++	} {
++		writeFile(t, filepath.Join(src, f))
++	}
++	backupd := mustHex(t, backupdPlistHex)
++	for _, p := range []string{"marked.txt", "dir", "kept", "holder"} {
++		mark(t, filepath.Join(src, p), backupd)
++	}
++	mark(t, filepath.Join(src, "mobile.txt"), mustHex(t, mobilePlistHex))
++
++	keep := []string{filepath.Join(src, "kept/x.txt"), filepath.Join(src, "holder/wanted")}
++	var report bytes.Buffer
++	reject, err := RejectMarkedNotForBackup(keep, &report, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	want := []struct {
++		rel    string
++		reject bool
++	}{
++		{"marked.txt", true},
++		{"dir", true},
++		{"plain.txt", false},
++		{"mobile.txt", false},
++		{"kept", false},       // holds a "Back up anyway" entry
++		{"kept/x.txt", false}, // is one
++		{"holder", false},     // holds one, further down
++		{"unmarked-missing", false},
++	}
++	for _, tc := range want {
++		if got := reject(filepath.Join(src, tc.rel), nil, nil); got != tc.reject {
++			t.Errorf("reject(%s) = %v, want %v", tc.rel, got, tc.reject)
++		}
++	}
++	wantReport := filepath.Join(src, "marked.txt") + "\x00" + filepath.Join(src, "dir") + "\x00"
++	if report.String() != wantReport {
++		t.Errorf("report = %q, want %q", report.String(), wantReport)
++	}
++}
++
++func TestRejectMarkedBelowKeptEntry(t *testing.T) {
++	// An item inside a "Back up anyway" entry is kept even when it is marked itself.
++	src := filepath.Join(t.TempDir(), "src")
++	writeFile(t, filepath.Join(src, "wanted/inner/f.txt"))
++	mark(t, filepath.Join(src, "wanted/inner"), []byte("com.apple.backupd"))
++	reject, err := RejectMarkedNotForBackup([]string{filepath.Join(src, "wanted")}, nil, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if reject(filepath.Join(src, "wanted/inner"), nil, nil) {
++		t.Error("an item inside a kept entry was rejected")
++	}
++}
++
++func TestMarkedKeepFileAllowsNewlines(t *testing.T) {
++	got, err := readNULPaths(strings.NewReader("/a\nb\x00/c\x00"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(got) != 2 || got[0] != "/a\nb" || got[1] != "/c" {
++		t.Errorf("readNULPaths = %q", got)
++	}
++	if got, err := readNULPaths(strings.NewReader("")); err != nil || len(got) != 0 {
++		t.Errorf("empty input: %q, %v", got, err)
++	}
++	if _, err := readNULPaths(strings.NewReader("/a\x00/b")); err == nil {
++		t.Error("a trailing entry with no NUL was accepted")
++	}
++}
++
++type failingWriter struct{}
++
++func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
++
++func TestMarkedReportWriteFailureStillSkips(t *testing.T) {
++	src := filepath.Join(t.TempDir(), "src")
++	writeFile(t, filepath.Join(src, "a.txt"))
++	writeFile(t, filepath.Join(src, "b.txt"))
++	mark(t, filepath.Join(src, "a.txt"), []byte("com.apple.backupd"))
++	mark(t, filepath.Join(src, "b.txt"), []byte("com.apple.backupd"))
++
++	warnings := 0
++	reject, err := RejectMarkedNotForBackup(nil, failingWriter{}, func(string, ...any) { warnings++ })
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, f := range []string{"a.txt", "b.txt"} {
++		if !reject(filepath.Join(src, f), nil, nil) {
++			t.Errorf("%s was not skipped after a report write failure", f)
++		}
++	}
++	if warnings != 1 {
++		t.Errorf("warnf called %d times, want 1", warnings)
++	}
++}
++
++func TestMarkedSymlinkNotFollowed(t *testing.T) {
++	src := filepath.Join(t.TempDir(), "src")
++	target := filepath.Join(src, "marked.txt")
++	writeFile(t, target)
++	mark(t, target, []byte("com.apple.backupd"))
++	link := filepath.Join(src, "link")
++	if err := os.Symlink(target, link); err != nil {
++		t.Fatal(err)
++	}
++	reject, err := RejectMarkedNotForBackup(nil, nil, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if reject(link, nil, nil) {
++		t.Error("a symlink to a marked file was rejected")
++	}
++	if !reject(target, nil, nil) {
++		t.Error("the marked file itself was not rejected")
++	}
++}
+diff -ruN a/internal/fs/node_xattr.go b/internal/fs/node_xattr.go
+--- a/internal/fs/node_xattr.go
++++ b/internal/fs/node_xattr.go
+@@ -4,6 +4,8 @@
+ 
+ import (
+ 	"os"
++	"strings"
++	"sync"
+ 	"syscall"
+ 
+ 	"github.com/restic/restic/internal/data"
+@@ -95,6 +97,27 @@
+ 	return nil
+ }
+ 
++// backupExcludedXattrs returns the names of the extended attributes that a
++// backup leaves out: the exact names listed, separated by commas, in the
++// environment variable RESTIC_BACKUP_EXCLUDE_XATTR. Such an attribute is
++// neither read nor stored.
++//
++// This is not part of upstream restic 0.20.0, which stores every extended
++// attribute inside the tree blob of the directory holding the file. On macOS
++// each directory in ~/Library/Containers carries
++// com.apple.data-container-personality, hundreds of megabytes in total, so
++// that one tree blob is about a gigabyte and is uploaded again whenever any
++// entry in it changes (restic issue #21775, a duplicate of #3643).
++var backupExcludedXattrs = sync.OnceValue(func() map[string]struct{} {
++	names := map[string]struct{}{}
++	for _, name := range strings.Split(os.Getenv("RESTIC_BACKUP_EXCLUDE_XATTR"), ",") {
++		if name = strings.TrimSpace(name); name != "" {
++			names[name] = struct{}{}
++		}
++	}
++	return names
++})
++
+ func nodeFillExtendedAttributes(node *data.Node, path string, ignoreListError bool, warnf func(format string, args ...any)) error {
+ 	xattrs, err := listxattr(path)
+ 	debug.Log("fillExtendedAttributes(%v) %v %v", path, xattrs, err)
+@@ -106,7 +129,11 @@
+ 	}
+ 
+ 	node.ExtendedAttributes = make([]data.ExtendedAttribute, 0, len(xattrs))
++	excluded := backupExcludedXattrs()
+ 	for _, attr := range xattrs {
++		if _, skip := excluded[attr]; skip {
++			continue
++		}
+ 		attrVal, err := getxattr(path, attr)
+ 		if err != nil {
+ 			warnf("can not obtain extended attribute %v for %v: %v\n", attr, path, err)
+diff -ruN a/internal/global/global.go b/internal/global/global.go
+--- a/internal/global/global.go
++++ b/internal/global/global.go
+@@ -34,7 +34,11 @@
+ // to a missing backend storage location or config file
+ var ErrNoRepository = errors.New("repository does not exist")
+ 
+-const Version = "0.20.0"
++// Restorey's build of restic 0.20.0: upstream plus RESTIC_BACKUP_EXCLUDE_XATTR
++// (internal/fs/node_xattr.go) and RESTIC_BACKUP_SKIP_MARKED, which skips items
++// marked not for backup (internal/archiver/exclude.go). The suffix is in every snapshot's
++// program_version, so a snapshot made by this build can be told apart.
++const Version = "0.20.0-restorey.2"
+ 
+ // TimeFormat is the format used for all timestamps printed by restic.
+ const TimeFormat = "2006-01-02 15:04:05"

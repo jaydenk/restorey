@@ -150,14 +150,20 @@ against its published SHA-256).
 
 1. Put the pinned binaries into the gitignored `vendor/` folder. rest-server 0.14.0 (only the tests use it) is the
    upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.20.0
-   release's source archive, checked against the same `SHA256SUMS`, with Restorey's one patch applied
-   (`patches/restic-0.20.0-restorey.1.patch`): a backup leaves out the extended attributes named in the environment
-   variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
+   release's source archive, checked against the same `SHA256SUMS`, with Restorey's patch applied
+   (`patches/restic-0.20.0-restorey.2.patch`). It makes two changes. First, a backup leaves out the extended attributes
+   named in the environment variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
    restoring: its issue #21775 asked for it and was closed in favour of #3643, "Store large extended attributes as
    data blobs", a change to the repository format that would make the patch unnecessary; when a restic release has
-   that, Restorey goes back to the upstream binary). It is
-   built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
-   itself as `restic 0.20.0-restorey.1`, which is also the `program_version` of every snapshot it makes. Go fetches
+   that, Restorey goes back to the upstream binary). Second, with `RESTIC_BACKUP_SKIP_MARKED=1` a backup skips every
+   item carrying Time Machine's not-for-backup attribute (`com.apple.metadata:com_apple_backup_excludeItem`, value
+   `com.apple.backupd`, as a binary property list or unencoded), checked as restic reaches the item, as Time Machine
+   does, and never on a backup source itself. `RESTIC_BACKUP_MARKED_KEEP_FILE` names a file of absolute paths, each
+   ending in a NUL byte, that are backed up anyway (an entry, what is inside it, and the folders holding it), and
+   `RESTIC_BACKUP_MARKED_REPORT_FILE` names an existing file that restic appends each skipped path to, NUL-terminated.
+   The patch's Go tests (`go test ./internal/archiver -run 'Marked|TimeMachine'`) run before the build, and a failure
+   stops it. It is built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
+   itself as `restic 0.20.0-restorey.2`, which is also the `program_version` of every snapshot it makes. Go fetches
    restic's modules itself and checks them against the `go.sum` inside the verified archive. A cached binary is
    reused only while it still matches the checksum recorded when it was made (`vendor/<name>.sha256`) and, for
    restic, the patch it was built from (`vendor/restic.patch.sha256`); otherwise it is fetched or built again.

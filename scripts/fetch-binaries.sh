@@ -2,10 +2,11 @@
 # Put the pinned restic and rest-server (darwin_arm64) into vendor/. No Homebrew binaries.
 #
 # restic is built here, from the upstream release's source archive (checked against the SHA256SUMS published
-# with the release) with Restorey's one patch applied (patches/restic-<version>.patch): a backup can leave out
-# extended attributes named in RESTIC_BACKUP_EXCLUDE_XATTR, which upstream restic can't (its issue #21775). The
-# build needs Go (https://go.dev/dl, or `brew install go`); its modules are fetched by Go itself and checked
-# against the go.sum inside that verified archive.
+# with the release) with Restorey's patch applied (patches/restic-<version>.patch): a backup can leave out
+# extended attributes named in RESTIC_BACKUP_EXCLUDE_XATTR, which upstream restic can't (its issue #21775), and
+# skip items marked not for backup when RESTIC_BACKUP_SKIP_MARKED=1. The build
+# needs Go (https://go.dev/dl, or `brew install go`); its modules are fetched by Go itself and checked against the
+# go.sum inside that verified archive.
 #
 # rest-server (only the tests use it) is the upstream release binary, verified against its SHA256SUMS.
 set -euo pipefail
@@ -13,7 +14,7 @@ cd "$(dirname "$0")/.."
 
 RESTIC_UPSTREAM_VERSION="0.20.0"
 # What `restic version` prints for the patched build: the patch sets it, and it is in every snapshot it makes.
-RESTIC_VERSION="${RESTIC_UPSTREAM_VERSION}-restorey.1"
+RESTIC_VERSION="${RESTIC_UPSTREAM_VERSION}-restorey.2"
 RESTIC_PATCH="patches/restic-${RESTIC_VERSION}.patch"
 REST_SERVER_VERSION="0.14.0"
 VENDOR="vendor"
@@ -71,6 +72,9 @@ else
   tar -xzf "$VENDOR/$asset" -C "$build_dir"
   source_dir="$build_dir/restic-${RESTIC_UPSTREAM_VERSION}"
   patch -d "$source_dir" -p1 --quiet < "$RESTIC_PATCH"
+  # The patch's own tests (skipping items marked not for backup) run first: a failure stops here, before any build.
+  (cd "$source_dir" && GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
+    go test ./internal/archiver -run 'Marked|TimeMachine' -count=1)
   # GOTOOLCHAIN=local: build with the Go that is installed, or fail saying it is too old, never fetch another.
   (cd "$source_dir" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly \
     go build -trimpath -tags disable_grpc_modules -ldflags "-s -w" -o "$OLDPWD/$VENDOR/restic" ./cmd/restic)
