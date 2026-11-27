@@ -6,10 +6,15 @@ import Synchronization
 /// rebuildable, constantly rewritten data (`tmutil addexclusion` writes the same). Time Machine, Arq and Backblaze
 /// honour it, and so does Restorey, per plan (`Plan.skipsItemsMarkedNotForBackup`, `Plan.backUpAnyway`).
 ///
-/// restic 0.20.0 knows nothing of the attribute, so before each backup the agent asks Spotlight for the items carrying
-/// it within the plan's sources (`MarkedItemsScan`), checks each still has it, collapses the list (`collapse`) and
-/// passes it to restic as literal patterns in a file (`excludeFile`, `--exclude-file`). Anything Spotlight can't see
-/// (indexing off, a volume not indexed, a folder on Spotlight's privacy list) is simply backed up: the safe direction.
+/// Upstream restic 0.20.0 knows nothing of the attribute, but Restorey's build does (`patches/restic-0.20.0-restorey.2.patch`):
+/// with `RESTIC_BACKUP_SKIP_MARKED=1` it checks every item it walks and rejects one marked `com.apple.backupd`, and
+/// never skips a backup's own sources. The "Back up anyway" entries reach it as a NUL-terminated file
+/// (`keepFileData`, `RESTIC_BACKUP_MARKED_KEEP_FILE`): an item is kept when an entry is it, is inside it, or is held
+/// by it. Each skipped path is appended to a report file (`RESTIC_BACKUP_MARKED_REPORT_FILE`, read back by
+/// `reportedPaths`), the top-most items only, as a skipped folder's contents are never reached. Spotlight
+/// (`MarkedItemsScan`) is no longer what a backup skips by, so an item it can't see (indexing off, a volume not indexed,
+/// a folder on its privacy list) is skipped like any other; it still lists the items for the Folders tab's sheet and
+/// count, which `collapse` folds into the outer items.
 public enum MarkedNotForBackup {
     /// The extended attribute's name, as `getxattr(2)` takes it.
     public static let attributeName = "com.apple.metadata:com_apple_backup_excludeItem"
@@ -26,10 +31,6 @@ public enum MarkedNotForBackup {
     /// (owner, 25 Nov 2026: Spotlight took over 10 s at a load average of 246; 2 s on the same Mac when quiet). A
     /// minute holds up only those first backups, and only while Spotlight is that slow.
     public static let firstTimeLimit: TimeInterval = 60
-    /// The longest line restic can read: `bufio.Scanner`'s 64 KiB token limit, with room to spare. A longer line would
-    /// fail the whole backup ("token too long").
-    static let maxLineBytes = 60_000
-
     // MARK: Collapse
 
     /// The marked items to pass to restic, sorted, with no item inside another. Dropped:
@@ -76,59 +77,30 @@ public enum MarkedNotForBackup {
         return path
     }
 
-    // MARK: The exclude file
-
-    /// What `excludeFile` writes, and which paths it could and couldn't write.
-    public struct ExcludeFile: Sendable, Equatable {
-        /// One pattern per line, each ending in a newline; empty for no paths.
-        public var text: String
-        /// The paths the text excludes, in order.
-        public var written: [String]
-        /// The paths left out because no line could mean exactly them: they are backed up.
-        public var unrepresentable: [String]
+    /// The "Back up anyway" file restic reads (`RESTIC_BACKUP_MARKED_KEEP_FILE`): each entry trimmed of trailing slashes,
+    /// followed by a NUL, in the given order. NUL-terminated because it is the one byte a path can't hold, so a name
+    /// with a newline needs no escaping and nothing is a pattern. Entries must be absolute (the plan's are; restic
+    /// fails the backup on one that is not, rather than guess).
+    public static func keepFileData(_ backUpAnyway: [String]) -> Data {
+        var data = Data()
+        for path in backUpAnyway.map(trimmed) {
+            data.append(contentsOf: path.utf8)
+            data.append(0)
+        }
+        return data
     }
 
-    /// The file for `--exclude-file`, one literal pattern per path (`excludeLine`).
-    public static func excludeFile(_ paths: [String]) -> ExcludeFile {
-        var file = ExcludeFile(text: "", written: [], unrepresentable: [])
-        for path in paths {
-            if let line = excludeLine(for: path) {
-                file.text += line + "\n"
-                file.written.append(path)
-            } else {
-                file.unrepresentable.append(path)
-            }
+    /// The paths restic reports skipping (`RESTIC_BACKUP_MARKED_REPORT_FILE`): split at each NUL, empty entries
+    /// dropped. A last entry with no NUL after it is dropped too: restic appends each path and its NUL together, so a
+    /// partial one is a write cut short (the process was killed), and half a path names something else.
+    public static func reportedPaths(_ data: Data) -> [String] {
+        var paths: [String] = []
+        var start = data.startIndex
+        for index in data.indices where data[index] == 0 {
+            if index > start { paths.append(String(decoding: data[start..<index], as: UTF8.self)) }
+            start = data.index(after: index)
         }
-        return file
-    }
-
-    /// The exclude-file line that matches exactly `path`, or nil when there is none. restic 0.20.0 reads the file with
-    /// `readPatternsFromFiles` (`internal/filter/exclude.go`): split into lines by `bufio.Scanner` (`\n`, and a `\r`
-    /// before it dropped), `strings.TrimSpace`, a line starting with `#` skipped, then `os.Expand` with `$$` meaning `$`;
-    /// the pattern is then `filepath.Clean`ed and matched with `filepath.Match` per component (`internal/filter/filter.go`).
-    /// So:
-    /// - glob characters and the backslash are escaped (`DefaultExclusions.escapedGlob`), and every `$` is doubled;
-    /// - the path must be absolute (so no line starts with `#` or `!`) and already clean (no empty, `.` or `..`
-    ///   component), or `filepath.Clean` would change what it names;
-    /// - a newline or carriage return, or white space at the end (which `TrimSpace` would remove: the Unicode
-    ///   White_Space property, checked on the last scalar as Go does per rune), can't be written: nil;
-    /// - a line too long for the scanner would fail the backup: nil.
-    public static func excludeLine(for path: String) -> String? {
-        guard path.unicodeScalars.first == "/", path.unicodeScalars.count > 1,
-            !path.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }),
-            let last = path.unicodeScalars.last, !last.properties.isWhitespace,
-            // Split by scalar, as Go does: a "/" followed by a combining mark is one Character but still a separator.
-            path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-                .allSatisfy({ !$0.isEmpty && !$0.elementsEqual(".".unicodeScalars) && !$0.elementsEqual("..".unicodeScalars) })
-        else { return nil }
-        // `$` doubled per scalar too (`String.replacing` matches whole Characters, so it would miss "$" + a mark).
-        var doubled = String.UnicodeScalarView()
-        for scalar in DefaultExclusions.escapedGlob(path).unicodeScalars {
-            if scalar == "$" { doubled.append(scalar) }
-            doubled.append(scalar)
-        }
-        let line = String(doubled)
-        return line.utf8.count <= maxLineBytes ? line : nil
+        return paths
     }
 }
 

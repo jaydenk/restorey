@@ -129,7 +129,7 @@ extension PlanRunner {
             return await skippedForUpdate()
         }
         var backupSession = session
-        backupSession.context.notForBackupExcludeFile = marked.file
+        // Interim (Task 3 rewrites this): restic no longer takes the list as `--exclude-file`, so it is not passed on.
         // With a complete backup to go by, restic's scanner (a second walk of every folder, only for the totals) is
         // left out and the progress is measured against what that backup held.
         if let last = try? await deps.state.runInputs(plan.id).history.completeBackup, last.files > 0, last.bytes > 0 {
@@ -330,7 +330,10 @@ extension PlanRunner {
         }
         let collapsed = MarkedNotForBackup.collapse(
             verified, sources: plan.sources, exclusions: plan.exclusions, backUpAnyway: plan.backUpAnyway)
-        let file = MarkedNotForBackup.excludeFile(collapsed)
+        // Interim (Task 3 rewrites this): `MarkedNotForBackup.excludeFile` is gone, and restic no longer reads the file.
+        let file = (
+            text: collapsed.map { $0 + "\n" }.joined(), written: collapsed, unrepresentable: [String]()
+        )
         let unlogged = file.unrepresentable.filter { loggedUnrepresentable.insert($0).inserted }
         if !unlogged.isEmpty {
             deps.agentInfo(

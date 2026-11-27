@@ -65,21 +65,59 @@ struct ResticInvocationTests {
         }
     }
 
-    /// Task 15c: the list of items apps mark as not for backup goes in a file, only when there is one.
-    @Test func theNotForBackupListIsPassedAsAnExcludeFileOnlyWhenThereIsOne() {
-        let p = plan()
-        #expect(!inv(.backup, p).arguments.contains { $0.hasPrefix("--exclude-file") })
+    /// restic skips items marked not for backup itself, as it walks (`patches/restic-0.20.0-restorey.2.patch`): a backup
+    /// of a plan that skips them carries the three variables, no other operation does, and a raw repository's own
+    /// environment can't set them.
+    @Test func aBackupSkippingMarkedItemsSetsTheThreeVariables() {
+        let keep = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/marked/keep-a.bin")
+        let report = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/marked/report-a.bin")
+        let names = ["RESTIC_BACKUP_SKIP_MARKED", "RESTIC_BACKUP_MARKED_KEEP_FILE", "RESTIC_BACKUP_MARKED_REPORT_FILE"]
         var ctx = Self.context
-        ctx.notForBackupExcludeFile = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/not-for-backup/a.txt")
-        let args = inv(.backup, p, ctx).arguments
-        let flag = "--exclude-file=/Users/x/Library/Application Support/Restorey/not-for-backup/a.txt"
-        #expect(args.filter { $0.hasPrefix("--exclude-file") } == [flag])
-        // Before the sources, with the other exclusions.
-        #expect(args.firstIndex(of: flag)! < args.firstIndex(of: "--")!)
-        // Only the backup reads it.
-        for op in [ResticOperation.forget(dryRun: false), .prune, .check, .snapshots(allHosts: false), .stats] {
-            #expect(!inv(op, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") }, "\(op)")
+        ctx.markedKeepFile = keep
+        ctx.markedReportFile = report
+        var p = plan()
+        p.skipsItemsMarkedNotForBackup = true
+
+        let env = inv(.backup, p, ctx).environment
+        #expect(env["RESTIC_BACKUP_SKIP_MARKED"] == "1")
+        #expect(env["RESTIC_BACKUP_MARKED_KEEP_FILE"] == keep.path)
+        #expect(env["RESTIC_BACKUP_MARKED_REPORT_FILE"] == report.path)
+        // The list no longer rides on an exclude file.
+        #expect(!inv(.backup, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") })
+        // Only the backup walks the sources.
+        for op in [ResticOperation.forget(dryRun: false), .prune, .check, .snapshots(allHosts: false), .stats, .unlock] {
+            let other = inv(op, p, ctx).environment
+            for name in names { #expect(other[name] == nil, "\(op) \(name)") }
         }
+        // Off, or without either file: nothing.
+        var off = p
+        off.skipsItemsMarkedNotForBackup = false
+        var noKeep = ctx, noReport = ctx
+        noKeep.markedKeepFile = nil
+        noReport.markedReportFile = nil
+        for (label, environment) in [
+            ("skip off", inv(.backup, off, ctx).environment), ("no keep file", inv(.backup, p, noKeep).environment),
+            ("no report file", inv(.backup, p, noReport).environment),
+        ] {
+            for name in names { #expect(environment[name] == nil, "\(label) \(name)") }
+        }
+        #expect(!inv(.backup, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") })
+
+        // A raw repository's environment can set none of them: replaced when the skip is on, dropped when it is off.
+        var raw = p
+        raw.repository = .raw(repository: "sftp:nas:/restic", environmentNames: names)
+        var rawContext = ctx
+        rawContext.rawEnvironment = [
+            "RESTIC_BACKUP_SKIP_MARKED": "0", "RESTIC_BACKUP_MARKED_KEEP_FILE": "/evil", "RESTIC_BACKUP_MARKED_REPORT_FILE": "/evil",
+        ]
+        let rawOn = inv(.backup, raw, rawContext).environment
+        #expect(rawOn["RESTIC_BACKUP_SKIP_MARKED"] == "1")
+        #expect(rawOn["RESTIC_BACKUP_MARKED_KEEP_FILE"] == keep.path)
+        #expect(rawOn["RESTIC_BACKUP_MARKED_REPORT_FILE"] == report.path)
+        raw.skipsItemsMarkedNotForBackup = false
+        for name in names { #expect(inv(.backup, raw, rawContext).environment[name] == nil, Comment(rawValue: name)) }
+        // The paths are not secrets: "Copy as restic command" shows them.
+        #expect(displayCommand(inv(.backup, p, ctx)).contains("RESTIC_BACKUP_MARKED_KEEP_FILE='\(keep.path)'"))
     }
 
     @Test func adoptedBackupOmitsPackSize() {

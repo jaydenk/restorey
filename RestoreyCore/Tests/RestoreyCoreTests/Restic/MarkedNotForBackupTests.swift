@@ -78,66 +78,31 @@ struct MarkedNotForBackupTests {
         #expect(collapse(["/Users/me/A", "/Users/me/A/B/C"], backUpAnyway: ["/Users/me/A/B"]).isEmpty)
     }
 
-    // MARK: The exclude file
-
-    @Test func anOrdinaryPathIsWrittenAsItIs() {
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/Library/App Data/x.db") == "/Users/me/Library/App Data/x.db")
-    }
-
-    @Test func globCharactersAreEscaped() {
-        #expect(MarkedNotForBackup.excludeLine(for: #"/Users/me/a*b?c[d]e\f"#) == #"/Users/me/a\*b\?c\[d\]e\\f"#)
-    }
-
-    /// Review I1: a glob character, `\` or `$` followed by a combining mark is one Swift `Character` with it, but restic
-    /// (Go) reads runes, so escaping must work on Unicode scalars.
+    /// Review I1: a glob character or `\` followed by a combining mark is one Swift `Character` with it, but restic (Go)
+    /// reads runes, so `DefaultExclusions`' escaping (still used for the plan's own exclusions) works on Unicode scalars.
     @Test func escapingWorksOnScalarsNotGraphemeClusters() {
         let mark = "\u{0301}"
         for special in ["[", "]", "*", "?", "\\"] {
             let escaped = DefaultExclusions.escapedGlob("/a/x\(special)\(mark)y")
             #expect(Array(escaped.unicodeScalars) == Array("/a/x\\\(special)\(mark)y".unicodeScalars), "\(special)")
         }
-        let line = MarkedNotForBackup.excludeLine(for: "/a/b[\(mark)c*\(mark)d$\(mark)e?\(mark)")
-        #expect(line.map { Array($0.unicodeScalars) }
-            == Array("/a/b\\[\(mark)c\\*\(mark)d$$\(mark)e\\?\(mark)".unicodeScalars))
-        // A folder the person picks is escaped the same way.
         #expect(Array(DefaultExclusions.pattern(forFolder: "/a/x*\(mark)").unicodeScalars)
             == Array("/a/x\\*\(mark)".unicodeScalars))
-        // A slash followed by a mark still separates components: an empty one is caught.
-        #expect(MarkedNotForBackup.excludeLine(for: "/a//\(mark)b") == nil)
     }
 
-    @Test func aDollarIsDoubledSoResticNeverExpandsIt() {
-        // restic 0.19.1 readPatternsFromFiles runs os.Expand on each line: `$$` is a literal `$`.
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/$HOME/a$") == "/Users/me/$$HOME/a$$")
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/${X}") == "/Users/me/$${X}")
+    // MARK: The keep and report files
+
+    @Test func keepFileDataEndsEachPathWithNUL() {
+        #expect(MarkedNotForBackup.keepFileData(["/a/", "/b\nc"]) == Data("/a\0/b\nc\0".utf8))
+        #expect(MarkedNotForBackup.keepFileData([]).isEmpty)
     }
 
-    @Test func aHashIsKeptBecauseNoLineStartsWithOne() {
-        // Only a line that starts with `#` is a comment, and every line starts with `/`.
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/#notes") == "/Users/me/#notes")
-        #expect(MarkedNotForBackup.excludeLine(for: "#relative") == nil)
-    }
-
-    @Test func pathsThatCantBeWrittenExactlyAreNotSkipped() {
-        // A newline or carriage return would split or shorten the line; trailing white space is trimmed.
-        for path in [
-            "/Users/me/a\nb", "/Users/me/a\rb", "/Users/me/trailing ", "/Users/me/tab\t", "/Users/me/nbsp\u{00A0}",
-            "/Users/me/a//b", "/Users/me/./b", "/Users/me/../b", "relative/path", "",
-            "/Users/me/" + String(repeating: "x", count: 70_000),
-        ] {
-            #expect(MarkedNotForBackup.excludeLine(for: path) == nil, "\(path.debugDescription)")
-        }
-        // White space inside a name is fine, and so is a combining mark after a space (not trimmed by Go's TrimSpace).
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/a b") == "/Users/me/a b")
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/a \u{0301}") == "/Users/me/a \u{0301}")
-    }
-
-    @Test func theFileListsOneLinePerPathAndSaysWhatItLeftOut() {
-        let file = MarkedNotForBackup.excludeFile(["/Users/me/a", "/Users/me/b\nc", "/Users/me/$d"])
-        #expect(file.text == "/Users/me/a\n/Users/me/$$d\n")
-        #expect(file.written == ["/Users/me/a", "/Users/me/$d"])
-        #expect(file.unrepresentable == ["/Users/me/b\nc"])
-        #expect(MarkedNotForBackup.excludeFile([]).text.isEmpty)
+    @Test func reportedPathsSplitsOnNULAndDropsAPartialLast() {
+        #expect(MarkedNotForBackup.reportedPaths(Data("/x\0/y\0/z".utf8)) == ["/x", "/y"])
+        #expect(MarkedNotForBackup.reportedPaths(Data("/x\0\0/y\0".utf8)) == ["/x", "/y"])
+        #expect(MarkedNotForBackup.reportedPaths(Data("/a\nb\0".utf8)) == ["/a\nb"])
+        #expect(MarkedNotForBackup.reportedPaths(Data()).isEmpty)
+        #expect(MarkedNotForBackup.reportedPaths(Data("/partial".utf8)).isEmpty)
     }
 
     // MARK: The scan

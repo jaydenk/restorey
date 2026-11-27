@@ -32,9 +32,13 @@ public struct ResticContext: Sendable {
     /// How long the maintenance commands (`forget`, `prune`, `check`, `stats`) wait for a lock another client
     /// holds, as restic's `--retry-lock` duration. Five minutes in the agent; tests shorten it.
     public var maintenanceRetryLock: String
-    /// This run's list of items apps mark as not for backup (`MarkedNotForBackup.excludeFile`), passed to `backup` as
-    /// `--exclude-file`. Nil when there is nothing to skip: the flag is then left out.
-    public var notForBackupExcludeFile: URL?
+    /// This run's "Back up anyway" list (`MarkedNotForBackup.keepFileData`), which restic reads as
+    /// `RESTIC_BACKUP_MARKED_KEEP_FILE`. With `markedReportFile`, set when the plan skips items apps mark as not for
+    /// backup; a backup is given the skip only when both are.
+    public var markedKeepFile: URL?
+    /// The empty, private file restic appends each skipped path to (`RESTIC_BACKUP_MARKED_REPORT_FILE`;
+    /// `MarkedNotForBackup.reportedPaths` reads it back). Restic never creates it.
+    public var markedReportFile: URL?
     /// Where the plan's local repository folder leads once links are followed (`SourcePaths.resolvingLinks`), worked
     /// out by the caller off its actor: a backup excludes it as well as the path as given. Nil when not resolved; the
     /// builder never reads the file system itself (final review I1).
@@ -62,7 +66,8 @@ public struct ResticContext: Sendable {
         macWideUploadLimitKiB: Int? = nil,
         networkedBackupsRunning: Int = 1,
         maintenanceRetryLock: String = "5m",
-        notForBackupExcludeFile: URL? = nil,
+        markedKeepFile: URL? = nil,
+        markedReportFile: URL? = nil,
         repositoryLinkTarget: String? = nil,
         otherFileSystemMountPoints: [String] = [],
         checkReadDataSubset: String? = nil,
@@ -77,7 +82,8 @@ public struct ResticContext: Sendable {
         self.networkedBackupsRunning = networkedBackupsRunning
         self.maintenanceRetryLock = maintenanceRetryLock
         self.repositoryLinkTarget = repositoryLinkTarget
-        self.notForBackupExcludeFile = notForBackupExcludeFile
+        self.markedKeepFile = markedKeepFile
+        self.markedReportFile = markedReportFile
         self.otherFileSystemMountPoints = otherFileSystemMountPoints
         self.checkReadDataSubset = checkReadDataSubset
         self.backupEstimate = backupEstimate
@@ -239,8 +245,6 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
                 args.append("--exclude=\(DefaultExclusions.pattern(forFolder: path))")
             }
         }
-        // Items apps mark as not for backup (Task 15c): literal patterns, one per line, written for this run.
-        if let file = context.notForBackupExcludeFile { args.append("--exclude-file=\(file.path)") }
         // A relative pattern matches a whole path component at any depth (restic 0.20.0
         // internal/filter/filter.go), so `*.pvm` also excludes a `.pvm` bundle directory; `--iexclude`
         // lower-cases pattern and path. Invalid entries never get here: the plan fails validation.
@@ -293,12 +297,31 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
     }
 
     var environment = environment(plan: plan, context: context)
+    // A raw repository's environment can set none of the skip's variables: cleared for every operation, then set below.
+    for name in markedItemsVariables { environment[name] = nil }
     // Only a backup reads attributes; Restorey's build of restic leaves these out (`DefaultExclusions`).
     if case .backup = op, !DefaultExclusions.extendedAttributes.isEmpty {
         environment[excludedAttributesVariable] = DefaultExclusions.extendedAttributes.joined(separator: ",")
     }
+    // Items apps mark as not for backup: Restorey's build of restic checks the attribute of each item as it walks
+    // (`MarkedNotForBackup`), so no list is made beforehand.
+    if case .backup = op, plan.skipsItemsMarkedNotForBackup, let keep = context.markedKeepFile,
+        let report = context.markedReportFile
+    {
+        environment[skipMarkedVariable] = "1"
+        environment[markedKeepFileVariable] = keep.path
+        environment[markedReportFileVariable] = report.path
+    }
     return ResticInvocation(arguments: args, environment: environment)
 }
+
+/// The variables Restorey's build of restic reads to skip items marked not for backup
+/// (`patches/restic-0.20.0-restorey.2.patch`): the switch, the NUL-terminated "Back up anyway" paths, and the file it
+/// appends each skipped path to.
+let skipMarkedVariable = "RESTIC_BACKUP_SKIP_MARKED"
+let markedKeepFileVariable = "RESTIC_BACKUP_MARKED_KEEP_FILE"
+let markedReportFileVariable = "RESTIC_BACKUP_MARKED_REPORT_FILE"
+private let markedItemsVariables = [skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable]
 
 /// The variable Restorey's build of restic reads the attribute names from: exact names, separated by commas.
 let excludedAttributesVariable = "RESTIC_BACKUP_EXCLUDE_XATTR"
@@ -374,6 +397,7 @@ private func environment(plan: Plan, context: ResticContext) -> [String: String]
 /// Environment variables whose values are shown by `displayCommand`.
 private let visibleEnvironment: Set<String> = [
     "RESTIC_PROGRESS_FPS", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", excludedAttributesVariable,
+    skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable,
 ]
 
 /// A shell-pasteable rendering of an invocation for "Copy as restic command". Every environment

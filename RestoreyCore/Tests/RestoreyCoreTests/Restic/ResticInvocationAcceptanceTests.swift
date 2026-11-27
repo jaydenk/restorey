@@ -382,52 +382,42 @@ struct ResticInvocationAcceptanceTests {
         #expect(!paths.contains("VMs/Windows.pvm"), "a .pvm bundle directory is excluded whole")
     }
 
-    /// Task 15c: the exclude file `MarkedNotForBackup.excludeFile` writes means exactly its paths under real restic
-    /// 0.19.1 (readPatternsFromFiles trims, skips `#` lines and expands `$VAR`): names with `$`, glob characters, a
-    /// backslash and `#` are excluded, and their look-alike siblings are kept. `HOME` is set, so an unescaped `$HOME`
-    /// would have expanded.
-    @Test func theNotForBackupExcludeFileMatchesExactlyUnderRealRestic() async throws {
-        let restic = try TestBinaries.requireRestic()
+    // MARK: Items marked not for backup
+
+    /// Backs up `source` to a fresh local repository and lists the latest snapshot's paths, relative to `source`.
+    /// `skip` turns on the skip, with `keep` as the "Back up anyway" entries; returns the paths and the report file's bytes.
+    private func backUpMarked(
+        restic: URL, dir: URL, source: URL, skip: Bool, keep: [String]
+    ) async throws -> (paths: Set<String>, report: Data) {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("restorey-marked-\(UUID().uuidString)")
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: dir) }
         let helper = dir.appendingPathComponent("fake-helper.sh")
-        try "#!/bin/sh\necho test-password-not-a-secret\n".write(to: helper, atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
-
-        let source = dir.appendingPathComponent("source")
-        // Review I1: a glob character followed by a combining mark (one Swift Character, two runes to restic). Unescaped,
-        // `br[\u{301}` would be an invalid pattern that fails the backup, and `st*\u{301}` would also take `stXY\u{301}`.
-        let marked = [
-            "$HOME", "a$b", "x[1]", "star*", "back\\slash", "#hash", "sp ace", "deep/inner$", "ends$",
-            "br[\u{301}", "st*\u{301}",
-        ]
-        let kept = ["HOMEx", "ab", "x1", "starry", "backslash", "hash", "space", "deep/keep", "ends", "br", "stXY\u{301}"]
-        for relative in marked + kept {
-            let url = source.appendingPathComponent(relative).appendingPathComponent("f.txt")
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try relative.write(to: url, atomically: true, encoding: .utf8)
+        if !fm.fileExists(atPath: helper.path) {
+            try "#!/bin/sh\necho test-password-not-a-secret\n".write(to: helper, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
         }
-        let file = MarkedNotForBackup.excludeFile(marked.map { source.appendingPathComponent($0).path })
-        #expect(file.unrepresentable.isEmpty)
-        let list = dir.appendingPathComponent("not-for-backup.txt")
-        try file.text.write(to: list, atomically: true, encoding: .utf8)
+        let tag = skip ? "on" : "off"
+        let keepFile = dir.appendingPathComponent("keep-\(tag).bin")
+        let reportFile = dir.appendingPathComponent("report-\(tag).bin")
+        try MarkedNotForBackup.keepFileData(keep).write(to: keepFile)
+        // Created empty and private by the caller: restic only appends to it.
+        #expect(fm.createFile(atPath: reportFile.path, contents: nil, attributes: [.posixPermissions: 0o600]))
 
-        let plan = Plan.newHotPlan(
-            name: "T", repository: .raw(repository: dir.appendingPathComponent("repo").path, environmentNames: []),
+        var plan = Plan.newHotPlan(
+            name: "T", repository: .raw(repository: dir.appendingPathComponent("repo-\(tag)").path, environmentNames: []),
             origin: .created, hostLabel: "testhost", sources: [source.path], exclusions: [], now: Date())
+        plan.skipsItemsMarkedNotForBackup = skip
         var context = ResticContext(
-            cacheDirectory: dir.appendingPathComponent("cache"), helperExecutable: helper,
+            cacheDirectory: dir.appendingPathComponent("cache-\(tag)"), helperExecutable: helper,
             credentialsFile: nil, rawEnvironment: [:], homeDirectory: dir)
-        context.notForBackupExcludeFile = list
+        context.markedKeepFile = keepFile
+        context.markedReportFile = reportFile
         for (name, op) in [("init", ResticOperation.initRepository), ("backup", .backup)] {
-            let r = try await run(restic, makeInvocation(op, plan: plan, context: context), dir: dir, tag: name)
+            let r = try await run(restic, makeInvocation(op, plan: plan, context: context), dir: dir, tag: "\(tag)-\(name)")
             #expect(r.status == 0, "\(name) exited \(r.status): \(r.stderr)")
         }
         var ls = makeInvocation(.check, plan: plan, context: context)
         ls.arguments = ["ls", "--json", "latest"]
-        let listed = try await run(restic, ls, dir: dir, tag: "ls")
+        let listed = try await run(restic, ls, dir: dir, tag: "\(tag)-ls")
         #expect(listed.status == 0, "\(listed.stderr)")
         let paths = Set(listed.stdout.split(separator: "\n").compactMap { line -> String? in
             guard let node = try? JSONDecoder().decode(Node.self, from: Data(line.utf8)),
@@ -435,7 +425,90 @@ struct ResticInvocationAcceptanceTests {
             else { return nil }
             return String(path.dropFirst(source.path.count + 1))
         })
-        for relative in kept { #expect(paths.contains(relative + "/f.txt"), "\(relative) should be backed up") }
-        for relative in marked { #expect(!paths.contains(relative), "\(relative) should be excluded") }
+        return (paths, (try? Data(contentsOf: reportFile)) ?? Data())
+    }
+
+    private func setMark(_ value: [UInt8], on path: String) throws {
+        let result = value.withUnsafeBytes {
+            setxattr(path, MarkedNotForBackup.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+        }
+        if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// The vendored restic (`patches/restic-0.20.0-restorey.2.patch`) skips items whose
+    /// `com.apple.metadata:com_apple_backup_excludeItem` is `com.apple.backupd` as it walks, honours "Back up anyway"
+    /// entries (an item is kept when an entry is it, is inside it, or is held by it), leaves other values alone, and
+    /// reports each skipped item. The tree is the patch's own `TestRejectMarked`, with `raw.txt` marked with raw bytes
+    /// instead of a plist. `holder` is marked and holds the entry `holder/wanted`, so it is kept, and its other
+    /// children are backed up unless marked themselves: `holder/other.txt` is, so it is skipped and reported.
+    @Test func markedItemsAreSkippedByTheVendoredRestic() async throws {
+        let restic = try TestBinaries.requireRestic()
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("restorey-marked-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let source = dir.appendingPathComponent("source")
+        for relative in [
+            "plain.txt", "marked.txt", "raw.txt", "mobile.txt", "dir/inner.txt", "kept/x.txt", "holder/wanted/w.txt",
+            "holder/other.txt",
+        ] {
+            let url = source.appendingPathComponent(relative)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try relative.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let plist = { (value: String) throws -> [UInt8] in
+            [UInt8](try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0))
+        }
+        let backupd = try plist("com.apple.backupd")
+        for relative in ["marked.txt", "dir", "kept", "holder", "holder/other.txt"] {
+            do { try setMark(backupd, on: source.appendingPathComponent(relative).path) } catch {
+                Issue.record("extended attributes are not available here: \(error)")
+                return
+            }
+        }
+        try setMark(try plist("com.apple.MobileBackup"), on: source.appendingPathComponent("mobile.txt").path)
+        try setMark(Array("com.apple.backupd".utf8), on: source.appendingPathComponent("raw.txt").path)
+
+        let keep = [source.appendingPathComponent("kept/x.txt").path, source.appendingPathComponent("holder/wanted").path]
+        let on = try await backUpMarked(restic: restic, dir: dir, source: source, skip: true, keep: keep)
+        for relative in ["plain.txt", "mobile.txt", "kept/x.txt", "holder/wanted/w.txt"] {
+            #expect(on.paths.contains(relative), "\(relative) should be backed up")
+        }
+        for relative in ["marked.txt", "raw.txt", "dir", "dir/inner.txt", "holder/other.txt"] {
+            #expect(!on.paths.contains(relative), "\(relative) should be skipped")
+        }
+        let expected = Set(["marked.txt", "raw.txt", "dir", "holder/other.txt"].map { source.appendingPathComponent($0).path })
+        #expect(Set(MarkedNotForBackup.reportedPaths(on.report)) == expected, "\(String(decoding: on.report, as: UTF8.self))")
+
+        // The same tree with the skip off: every path, and nothing reported.
+        let off = try await backUpMarked(restic: restic, dir: dir, source: source, skip: false, keep: keep)
+        for relative in [
+            "plain.txt", "marked.txt", "raw.txt", "mobile.txt", "dir", "dir/inner.txt", "kept", "kept/x.txt", "holder",
+            "holder/wanted/w.txt", "holder/other.txt",
+        ] {
+            #expect(off.paths.contains(relative), "\(relative) should be backed up with the skip off")
+        }
+        #expect(off.report.isEmpty)
+    }
+
+    /// A source that carries the mark itself is the person's own choice and is backed up whole; nothing is reported.
+    @Test func aMarkedSourceIsBackedUpWhole() async throws {
+        let restic = try TestBinaries.requireRestic()
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("restorey-marked-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let source = dir.appendingPathComponent("source")
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        try "inside".write(to: source.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        let backupd = [UInt8](try PropertyListSerialization.data(fromPropertyList: "com.apple.backupd", format: .binary, options: 0))
+        do { try setMark(backupd, on: source.path) } catch {
+            Issue.record("extended attributes are not available here: \(error)")
+            return
+        }
+        let result = try await backUpMarked(restic: restic, dir: dir, source: source, skip: true, keep: [])
+        #expect(result.paths.contains("a.txt"))
+        #expect(result.report.isEmpty)
     }
 }
