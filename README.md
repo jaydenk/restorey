@@ -409,7 +409,8 @@ resumed setup gets its values back from the agent's status. **Where backups go**
 folder or drive on this Mac (a read-only "Folder or drive" field showing the path, with Choose… beside it, which can
 make a new folder; the
 agent’s check then finds whether it is empty or holds a repository) or another restic location (an address such as
-sftp:nas:/restic, with its environment variables, whose values go to the keychain), with Backblaze's and AWS's pages on making a bucket and a key; `StorageForm`
+sftp:nas:/restic, with its environment variables, whose values go to the keychain; a name Restorey sets itself, such as
+`RESTIC_PASSWORD` or one its restic build reads, like `RESTIC_BACKUP_SKIP_MARKED`, is refused), with Backblaze's and AWS's pages on making a bucket and a key; `StorageForm`
 (`RestoreyCore`) checks the
 fields with `FormValidation` and reads them into the plan's repository. "Check" saves the plan with a stand-in
 generated password and asks the agent what is there (`probeRepository`): nothing (`empty`), or a repository the

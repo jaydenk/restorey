@@ -84,6 +84,22 @@ import Testing
             repository: "rest:https://nas.local:8000/", environmentNames: ["RESTIC_REST_PASSWORD", "RESTIC_REST_USERNAME"]))
     }
 
+    /// The variables Restorey's build of restic reads (`patches/restic-0.20.0-restorey.2.patch`) are set by each
+    /// invocation itself, so a raw value under one of their names would be ignored: the form says so.
+    @Test func theVariablesRestoreysResticReadsAreReserved() {
+        var form = StorageForm(kind: .other)
+        form.repository = "rest:https://nas.local:8000/"
+        for name in [
+            "RESTIC_BACKUP_SKIP_MARKED", "RESTIC_BACKUP_MARKED_KEEP_FILE", "RESTIC_BACKUP_MARKED_REPORT_FILE",
+            "RESTIC_BACKUP_EXCLUDE_XATTR",
+        ] {
+            let row = StorageForm.EnvironmentRow(name: name)
+            form.environment = [row]
+            #expect(form.environmentProblem(row) == "Restorey sets \(name) itself: leave it out.")
+            #expect(form.repositoryValue == nil, "\(name)")
+        }
+    }
+
     @Test func aNewPlanNeedsEveryKeyAndASavedOneKeepsEmptyOnes() {
         let form = Self.b2()
         let id = Self.planID

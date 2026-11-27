@@ -43,10 +43,13 @@ public struct StorageForm: Sendable, Equatable {
         }
     }
 
-    /// Set by restic invocations themselves: a raw value under one of these names would be ignored.
+    /// Set by restic invocations themselves: a raw value under one of these names would be ignored. The last four are
+    /// read only by Restorey's build of restic (`patches/restic-0.20.0-restorey.2.patch`): `ResticInvocation` sets them
+    /// for a backup, and clears the marked-item ones for every command.
     public static let reservedEnvironmentNames: Set<String> = [
         "RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE", "RESTIC_PASSWORD", "RESTIC_PASSWORD_FILE",
         "RESTIC_PASSWORD_COMMAND", "RESTIC_PROGRESS_FPS",
+        skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable, excludedAttributesVariable,
     ]
 
     public var kind: Kind
