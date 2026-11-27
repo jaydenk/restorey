@@ -6,7 +6,8 @@ extension PlanRunner {
     // MARK: Recovery
 
     func recover() async {
-        // Lists of marked items left by an agent that died while restic ran: no restic of this plan is running now.
+        // Marked-item files (`<plan>-keep`, `<plan>-report`) left by an agent that died while restic ran: no restic of
+        // this plan is running now.
         try? FileManager.default.removeItem(at: deps.notForBackupDirectory)
         let entries = await deps.state.allRunInputs()
         let now = deps.now()

@@ -172,6 +172,11 @@ extension PlanRunner {
             }
         }
         if let filesRead, Self.madeSnapshot(outcome) { log.line(FilesRead.logLine(await filesRead.measure())) }
+        let markedSkipped = op == .backup
+            ? markedItemsSkipped(report: context.markedReportFile, outcome: outcome, plan: plan) : nil
+        if let markedSkipped, let line = MarkedNotForBackupText.skippedLogLine(markedSkipped, home: deps.homeDirectory) {
+            log.line(line)
+        }
         // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
         // reading could be long before they ended.
         if op == .backup, termination?.summary != nil, let used = termination?.usage { log.line(BackupTimeline.usageLine(used)) }
@@ -181,7 +186,7 @@ extension PlanRunner {
         let record = RunRecord(
             id: id, planID: plan.id, operation: op, trigger: trigger, startedAt: startedAt, endedAt: deps.now(),
             outcome: outcome, summary: op == .backup ? termination?.summary : nil, logFile: logFile,
-            droppedLogLines: log.droppedLineCount,
+            droppedLogLines: log.droppedLineCount, markedNotForBackupSkipped: markedSkipped?.count,
             unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions,
             readBackGroup: readBackGroup)
         var tail = termination?.stderrTail ?? []

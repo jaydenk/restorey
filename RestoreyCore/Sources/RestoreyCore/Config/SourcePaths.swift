@@ -81,7 +81,7 @@ public enum SourcePaths {
 /// once rather than leave another blocked thread behind. Nil when the answer didn't come in time or an earlier check is
 /// still stuck; callers then fall back to the paths as written.
 public struct LinkResolver: Sendable {
-    /// The same bound as the agent's other blocking file-system looks (`MarkedNotForBackup.timeLimit`, 10 s).
+    /// The same bound as the other blocking file-system looks (`MarkedNotForBackup.timeLimit`, 10 s).
     public static let defaultDeadline: TimeInterval = MarkedNotForBackup.timeLimit
     /// One for the whole process, so a stuck check leaves one blocked thread there: in the agent every save and every
     /// backup share it; in the app, every add to a plan's lists.

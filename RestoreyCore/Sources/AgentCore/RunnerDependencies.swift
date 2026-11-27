@@ -49,17 +49,10 @@ public struct RunnerDependencies: Sendable {
     /// Seconds the runner waits for the count before carrying on without it, even if the walk is stuck in one system
     /// call. The walk may finish later on its own thread; its result is discarded.
     public var cloudOnlyDeadline: TimeInterval
-    /// Finds the items apps mark as not for backup before each backup of a plan that skips them (Task 15c); the agent
-    /// passes `SpotlightMarkedItems`. Nil: none are looked for, so none are skipped and nothing is recorded.
-    public var markedItems: (any MarkedItemsFinding)?
-    /// Seconds the look for marked items may take before the backup carries on without it (`MarkedItemsScan.offPool`).
-    public var markedItemsDeadline: TimeInterval
-    /// The same for a plan with no list from a look that worked yet (`PlanRunHistory.lastMarkedItems`), which has
-    /// nothing to fall back on: longer, so a busy Mac's slow Spotlight still gives it one.
-    public var markedItemsFirstDeadline: TimeInterval
-    /// Where each backup's list of marked items is written (`<planID>.txt`, 0600, in a 0700 folder) for restic's
-    /// `--exclude-file`, and removed once restic has finished. Leftovers from an agent that died mid-run go at the
-    /// next start (`recoverAfterStart`). Defaults to `<credentialsDirectory>/not-for-backup`.
+    /// Where each backup of a plan that skips the items apps mark as not for backup writes the two files restic is
+    /// given for them (`<planID>-keep`, the "Back up anyway" entries, and `<planID>-report`, which restic appends each
+    /// item it skipped to; 0600, in a 0700 folder), removed once restic has finished. Leftovers from an agent that died
+    /// mid-run go at the next start (`recoverAfterStart`). Defaults to `<credentialsDirectory>/not-for-backup`.
     public var notForBackupDirectory: URL
     /// restic's `--retry-lock` for the maintenance commands (`ResticContext.maintenanceRetryLock`): five minutes;
     /// tests that hold a lock shorten it.
@@ -90,9 +83,6 @@ public struct RunnerDependencies: Sendable {
         binaryReplaced: @escaping @Sendable () -> Bool = { false },
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result? = { _, _ in nil },
         cloudOnlyDeadline: TimeInterval = CloudOnlyCounter.defaultTimeLimit,
-        markedItems: (any MarkedItemsFinding)? = nil,
-        markedItemsDeadline: TimeInterval = MarkedNotForBackup.timeLimit,
-        markedItemsFirstDeadline: TimeInterval = MarkedNotForBackup.firstTimeLimit,
         notForBackupDirectory: URL? = nil,
         maintenanceRetryLock: String = "5m",
         linkResolver: LinkResolver = .live,
@@ -122,9 +112,6 @@ public struct RunnerDependencies: Sendable {
         self.binaryReplaced = binaryReplaced
         self.cloudOnlySkipped = cloudOnlySkipped
         self.cloudOnlyDeadline = cloudOnlyDeadline
-        self.markedItems = markedItems
-        self.markedItemsDeadline = markedItemsDeadline
-        self.markedItemsFirstDeadline = markedItemsFirstDeadline
         self.notForBackupDirectory = notForBackupDirectory
             ?? credentialsDirectory.appendingPathComponent("not-for-backup", isDirectory: true)
         self.maintenanceRetryLock = maintenanceRetryLock

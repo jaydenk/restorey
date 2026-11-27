@@ -141,6 +141,39 @@ struct RunStateTests {
         #expect(loaded.plans[planID]?.activeAlerts.keys.map(\.rawValue) == ["checkFailed"])
     }
 
+    /// Builds before restic checked the mark itself (spec 2026-11-27-marked-items-in-restic) kept each plan's last
+    /// Spotlight list of marked items as `lastMarkedItems`. Their `state.json` still loads, the list ignored and not
+    /// written back.
+    @Test func aStateFileWithTheOldLastListStillLoads() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-runstate-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("state.json")
+        let store = VersionedStore<RunState>(fileURL: url, currentVersion: 1, migrations: [:])
+        var state = RunState()
+        var history = PlanRunHistory()
+        history.lastCheckAt = date(1_800_000_000)
+        state.plans[planID] = history
+        try await store.save(state)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        func addingLastList(_ value: Any) -> Any {
+            guard var dictionary = value as? [String: Any] else { return value }
+            if dictionary["lastCheckAt"] != nil {
+                dictionary["lastMarkedItems"] = ["paths": ["/Users/me/Library/pnpm"], "foundAt": 1_800_000_000]
+                return dictionary
+            }
+            return dictionary.mapValues(addingLastList)
+        }
+        let older = try JSONSerialization.data(withJSONObject: addingLastList(object))
+        #expect(String(decoding: older, as: UTF8.self).contains("lastMarkedItems"))
+        try older.write(to: url)
+
+        let loaded = try #require(try await store.load())
+        #expect(loaded.plans[planID]?.lastCheckAt == date(1_800_000_000))
+        try await store.save(loaded)
+        #expect(!String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("lastMarkedItems"))
+    }
+
     /// A record whose outcome, skip reason or operation only a newer build knows is dropped, so a
     /// downgrade keeps the rest of the history (as for alert keys). Real corruption still fails.
     @Test func recordsWithCasesFromANewerBuildAreDropped() throws {

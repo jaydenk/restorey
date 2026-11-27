@@ -52,11 +52,6 @@ public actor PlanRunner {
     let logger: Logger
     /// Runs in flight, by plan.
     var handles: [UUID: RunHandle] = [:]
-    /// Marked items already logged as backed up because restic can't be given their names exactly: each is logged once.
-    var loggedUnrepresentable: Set<String> = []
-    /// Set once a backup has logged that an earlier Spotlight look is still outstanding; cleared by the next look that
-    /// runs, so a stuck episode is logged once.
-    var loggedStuckLook = false
     /// One cloud-only walk at a time (task 18 fix round 1): an `fts` walk stuck in a File Provider call can't be
     /// stopped, so without it every backup would leave one more blocked thread behind.
     nonisolated let cloudOnlyWalkGate = OneOutstandingGate()

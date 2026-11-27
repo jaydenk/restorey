@@ -104,12 +104,6 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     /// which the next warning backup is measured against. Set by `record(_:)`. State written before it existed takes
     /// it from `lastBackupRecord`.
     public var completeBackup: BackupSize?
-    /// The items apps mark as not for backup that the plan's last look found (before they are collapsed for the plan,
-    /// so a changed "Back up anyway" or folder still applies). A look that gives up uses them, each checked again for
-    /// the mark, instead of backing everything up: Spotlight giving up every so often had made each flip a long
-    /// backup of hundreds of thousands of "new" files and the next one removing them (owner, 25 Nov 2026). Nil before
-    /// a look has worked, and in state written before it existed.
-    public var lastMarkedItems: LastMarkedItems?
 
     public static let recentLimit = 50
 
@@ -142,7 +136,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
-        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup, lastMarkedItems
+        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
         case lastReadBackAt, lastReadBackGroup
     }
 
@@ -194,18 +188,6 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         pendingEarlierRemovalFailures = try c.decodeIfPresent(PendingRemovalFailures.self, forKey: .pendingEarlierRemovalFailures)
         completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
             ?? lastBackupRecord.flatMap { $0.shrink == nil ? BackupSize($0) : nil }
-        lastMarkedItems = try c.decodeIfPresent(LastMarkedItems.self, forKey: .lastMarkedItems)
-    }
-}
-
-/// What a plan's last look for items apps mark as not for backup found, and when (`PlanRunHistory.lastMarkedItems`).
-public struct LastMarkedItems: Codable, Sendable, Equatable {
-    public var paths: [String]
-    public var foundAt: Date
-
-    public init(paths: [String], foundAt: Date) {
-        self.paths = paths
-        self.foundAt = foundAt
     }
 }
 

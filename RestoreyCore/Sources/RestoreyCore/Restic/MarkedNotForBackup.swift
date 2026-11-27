@@ -22,18 +22,14 @@ public enum MarkedNotForBackup {
     /// macOS 27: 1,145 items in a home folder, the same as `=`). Items with another value (`com.apple.MobileBackup`, set
     /// inside simulator devices for iOS backups) are not Time Machine's flag and are left alone.
     public static let spotlightQuery = #"com_apple_backup_excludeItem == "com.apple.backupd""#
-    /// Results after which the scan gives up for that run: restic matches every pattern against every path
-    /// (`internal/filter/filter.go` `list()`), so a huge list would cost more than it saves.
+    /// Results after which the Folders tab's scan gives up: a list that long is no use to read.
     public static let resultLimit = 100_000
-    /// Seconds after which the scan gives up for that run.
+    /// Seconds after which the Folders tab's scan gives up.
     public static let timeLimit: TimeInterval = 10
-    /// The same for a plan with no list from a look that worked yet, which would otherwise back up everything marked
-    /// (owner, 25 Nov 2026: Spotlight took over 10 s at a load average of 246; 2 s on the same Mac when quiet). A
-    /// minute holds up only those first backups, and only while Spotlight is that slow.
-    public static let firstTimeLimit: TimeInterval = 60
     // MARK: Collapse
 
-    /// The marked items to pass to restic, sorted, with no item inside another. Dropped:
+    /// The marked items a backup skips, as the Folders tab lists and counts them, sorted, with no item inside another
+    /// (restic decides for itself as it walks; this is the same rule, worked out from Spotlight's list). Dropped:
     /// - anything not strictly inside one of `sources` (a source itself, or a folder holding one, is the person's own
     ///   choice and is never skipped whole);
     /// - anything that is, or sits under, a literal path in `exclusions` (globs are ignored: they say nothing exact);
@@ -92,12 +88,19 @@ public enum MarkedNotForBackup {
 
     /// The paths restic reports skipping (`RESTIC_BACKUP_MARKED_REPORT_FILE`): split at each NUL, empty entries
     /// dropped. A last entry with no NUL after it is dropped too: restic appends each path and its NUL together, so a
-    /// partial one is a write cut short (the process was killed), and half a path names something else.
+    /// partial one is a write cut short (the process was killed), and half a path names something else. Each path
+    /// once, in the order first reported: restic's scanner (the second walk, only for the progress totals, left out
+    /// with `--no-scan`) applies the same check as the backup's own walk, so with it running every skipped item is
+    /// reported twice (seen in the runner's tests, 27 Nov 2026).
     public static func reportedPaths(_ data: Data) -> [String] {
         var paths: [String] = []
+        var seen = Set<String>()
         var start = data.startIndex
         for index in data.indices where data[index] == 0 {
-            if index > start { paths.append(String(decoding: data[start..<index], as: UTF8.self)) }
+            if index > start {
+                let path = String(decoding: data[start..<index], as: UTF8.self)
+                if seen.insert(path).inserted { paths.append(path) }
+            }
             start = data.index(after: index)
         }
         return paths
@@ -125,17 +128,17 @@ public protocol MarkedItemsFinding: Sendable {
     var gate: OneOutstandingGate { get }
 }
 
-/// One look for marked items within a plan's sources, within a bound: Spotlight's candidates, each checked to still
-/// carry the attribute (a stale index entry is dropped). The caller collapses the result for the plan.
+/// One look for marked items within a plan's sources, within a bound, for the Folders tab and its sheet: Spotlight's
+/// candidates, each checked to still carry the attribute (a stale index entry is dropped). The caller collapses the
+/// result for the plan. Backups don't use it: restic checks the attribute itself as it walks.
 public struct MarkedItemsScan: Sendable {
     public enum Result: Sendable, Equatable {
         /// The verified items, in Spotlight's order; empty is none (or none Spotlight could see).
         case found([String])
-        /// Too many results, too slow, or the query failed (which, for the agent's log): the agent then uses the plan's
-        /// last list that worked (`PlanRunHistory.lastMarkedItems`), and with none, skips nothing extra.
+        /// Too many results, too slow, or the query failed: the Folders tab shows its line without a count.
         case gaveUp(GiveUp)
         /// An earlier look is still outstanding past its deadline (Spotlight seems hung), so none was started: treated
-        /// like `gaveUp`, but the agent logs it once per episode rather than at every backup.
+        /// like `gaveUp`.
         case busy
     }
 
@@ -206,8 +209,8 @@ public struct MarkedItemsScan: Sendable {
     }
 }
 
-/// The Folders tab's sheet: each outer marked item with a "Back up anyway" checkbox, and the count its line shows. The same
-/// collapse as the agent's, so the sheet lists what a backup would skip.
+/// The Folders tab's sheet: each outer marked item with a "Back up anyway" checkbox, and the count its line shows. The
+/// same rule restic applies as it walks (`MarkedNotForBackup.collapse`), so the sheet lists what a backup would skip.
 public enum MarkedItemsList {
     public struct Row: Sendable, Equatable, Identifiable {
         public var path: String
@@ -244,7 +247,7 @@ public enum MarkedItemsList {
         }
     }
 
-    /// How many items a backup would skip: the count the agent records.
+    /// How many items a backup would skip: what restic reports, and the agent records, for the items Spotlight can see.
     public static func skippedCount(verified: [String], sources: [String], exclusions: [String], backUpAnyway: [String]) -> Int {
         MarkedNotForBackup.collapse(verified, sources: sources, exclusions: exclusions, backUpAnyway: backUpAnyway).count
     }
@@ -261,9 +264,24 @@ public enum MarkedItemsList {
     }
 }
 
-/// The words for items apps mark as not for backup, in the Folders tab and its sheet. Information, never a warning.
+/// The words for items apps mark as not for backup, in the Folders tab, its sheet and a backup's run log. Information,
+/// never a warning.
 public enum MarkedNotForBackupText {
     static let items = "items apps mark as not for backup"
+    /// Paths `skippedLogLine` names before it only counts the rest.
+    static let loggedPathLimit = 10
+
+    /// The run log's line for the items restic reported skipping: "Skipped 3 items apps mark as not for backup:
+    /// ~/Library/Caches/x, …" ("1 item"), the first ten paths with the home folder as `~`, then ", and N more". Nil
+    /// when none were skipped.
+    public static func skippedLogLine(_ paths: [String], home: URL) -> String? {
+        guard !paths.isEmpty else { return nil }
+        let what = paths.count == 1 ? "1 item apps mark as not for backup" : "\(paths.count) \(items)"
+        var line = "Skipped \(what): "
+            + paths.prefix(loggedPathLimit).map { displayPath($0, home: home) }.joined(separator: ", ")
+        if paths.count > loggedPathLimit { line += ", and \(paths.count - loggedPathLimit) more" }
+        return line
+    }
 
     /// "Also skipped: 1,145 items apps mark as not for backup" ("1 item"), the count grouped for `locale`; without a
     /// count (still checking, or the look gave up) or with none found, the same words without a number. When the plan

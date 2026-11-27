@@ -1185,22 +1185,21 @@ reasons are in the design spec, §5.7):
 - **Items apps mark as not for backup**: Time Machine's per-item exclusion attribute
   (`com_apple_backup_excludeItem`), which macOS and apps set on data they can rebuild or download again, such as
   Lightroom previews, virtual machine disks, build folders and app caches. Restorey skips them as Time Machine does
-  (`MarkedNotForBackup.swift`). Before each backup the agent asks Spotlight for them within the plan's sources, checks
-  each still carries the attribute, folds items inside another (or inside an excluded folder) away, and passes the
-  list to restic in a per-run file (`--exclude-file`, removed when restic finishes). Each plan has a switch for this
-  (on by default) and a "Back up anyway" list (Plans → Folders → Show…). Spotlight is the source, so items in folders
-  Spotlight doesn't index (indexing off, an unindexed drive, a folder on Spotlight's privacy list) are backed up.
-  A look that works is kept with the plan's history (`lastMarkedItems` in `state.json`). If a look fails, takes over
-  10 seconds or finds over 100,000 items, or can't start because a look Spotlight never answered is still outstanding
-  (no new one starts then: one blocked thread at most), that backup uses the last list that worked, each item checked
-  again for the attribute, and `agent.log` says why the look gave up, after how long, and how many of the list's items
-  are still marked. A plan with no list yet has nothing to fall back on, so its look may take a minute instead of 10
-  seconds (`MarkedNotForBackup.firstTimeLimit`; Spotlight took over 10 s on the owner's Mac at a load average of 246,
-  2 s when quiet); only if that also gives up does the backup include them all. Before this, Spotlight giving up every so often
-  made each such backup add every marked item as new (330,258 files on the owner's Mac, mostly a pnpm package store)
-  and the next one remove them again. Without Full Disk
-  Access the Folders tab's list may be incomplete, and says so; backups are unaffected. The count
-  is recorded on the backup's run record and is never a warning.
+  (`MarkedNotForBackup.swift`). Since 27 Nov 2026 Restorey's own restic build checks the attribute on each item as it
+  walks (`RESTIC_BACKUP_SKIP_MARKED=1`, `patches/restic-0.20.0-restorey.2.patch`;
+  `docs/superpowers/specs/2026-11-27-marked-items-in-restic-design.md`), so whatever state Spotlight is in, every
+  marked item is skipped, including ones Spotlight never indexes, and a plan's own folders are never skipped whole.
+  Before, the agent asked Spotlight for a list before each backup and passed it as `--exclude-file`; a slow Spotlight
+  made one backup on 26 Nov include every marked item (257,747 files, 6.2 GB, 44 minutes), and two marked files in
+  `~/Library/DuetExpertCenter` that Spotlight doesn't index were reported unreadable whenever they changed. Each
+  plan has a switch for this (on by default) and a "Back up anyway" list (Plans → Folders → Show…), which the agent
+  writes before restic starts to `not-for-backup/<plan>-keep` in Application Support, next to an empty
+  `<plan>-report` that restic adds each skipped item to (both readable only by you, removed when restic finishes,
+  and at the next start if the agent died mid-run). If they can't be written, that backup includes the marked items
+  and `agent.log` says why. The count, read from the report, is recorded on the backup's run record and its run log
+  names the first 10 ("Skipped 3 items apps mark as not for backup: ~/Library/Caches/x, …"); it is never a warning.
+  The Folders tab and its sheet still list the items from Spotlight, so they can miss one a backup skips; without
+  Full Disk Access their list may be incomplete too, and says so. Backups are unaffected by either.
 
 restic also skips folders tagged with `CACHEDIR.TAG` (`--exclude-caches`) and iCloud files that aren't
 downloaded to this Mac (`--exclude-cloud-files`). Time Machine's own exclusion list can't be read on macOS 27,

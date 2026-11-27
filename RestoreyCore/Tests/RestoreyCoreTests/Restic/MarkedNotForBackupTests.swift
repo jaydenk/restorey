@@ -105,6 +105,11 @@ struct MarkedNotForBackupTests {
         #expect(MarkedNotForBackup.reportedPaths(Data("/partial".utf8)).isEmpty)
     }
 
+    /// restic's scanner and its backup walk both report a skipped item, so each is counted once.
+    @Test func reportedPathsListsEachPathOnce() {
+        #expect(MarkedNotForBackup.reportedPaths(Data("/b\0/a\0/b\0/a\0/c\0".utf8)) == ["/b", "/a", "/c"])
+    }
+
     // MARK: The scan
 
     /// Spotlight's answer, and which paths still carry the attribute.
@@ -147,17 +152,6 @@ struct MarkedNotForBackupTests {
         #expect(MarkedItemsScan(finder: failing, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp(.queryFailed))
         let found = FakeIndex(.found(["/Users/me/a"]), stillMarked: ["/Users/me/a"])
         #expect(MarkedItemsScan(finder: found, limit: 100, isOutOfTime: { true }).run(sources: ["/Users/me"]) == .gaveUp(.outOfTime))
-    }
-
-    /// The last look that worked is kept with the plan's history (owner, 25 Nov 2026), so a restart doesn't lose it:
-    /// a look that gives up later uses it instead of backing everything up. State from before it has none.
-    @Test func theLastListSurvivesARestart() throws {
-        var history = PlanRunHistory()
-        history.lastMarkedItems = LastMarkedItems(paths: ["/Users/me/Library/pnpm"], foundAt: Date(timeIntervalSince1970: 1_800_000_000))
-        let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONEncoder().encode(history))
-        #expect(decoded.lastMarkedItems == history.lastMarkedItems)
-        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: Data(#"{"recent":[],"activeAlerts":{}}"#.utf8))
-            .lastMarkedItems == nil)
     }
 
     @Test func noSourcesAskNothing() {

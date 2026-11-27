@@ -154,7 +154,7 @@ final class RunnerFixture: Sendable {
         self.planID = planID
     }
 
-    /// The default for `cloudOnlyDeadline` and `markedItemsDeadline`: no test that isn't about a deadline can reach it,
+    /// The default for `cloudOnlyDeadline` and `preflightDeadline`: no test that isn't about a deadline can reach it,
     /// however slow the runner. A test whose subject is the deadline passes a tiny one and holds the work past it.
     static let unreachableDeadline: TimeInterval = 3600
 
@@ -178,10 +178,8 @@ final class RunnerFixture: Sendable {
         change: (inout Plan) -> Void = { _ in },
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result? = { _, _ in nil },
         cloudOnlyDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
-        markedItems: (any MarkedItemsFinding)? = nil,
-        markedItemsDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
-        /// Nil: the same as `markedItemsDeadline`.
-        markedItemsFirstDeadline: TimeInterval? = nil,
+        /// Nil: the runner's default, `<support>/not-for-backup`.
+        notForBackupDirectory: URL? = nil,
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] },
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
@@ -195,9 +193,8 @@ final class RunnerFixture: Sendable {
                 root: root, origin: origin, executable: executable, createRepository: createRepository,
                 confirmKit: confirmKit, gracePeriod: gracePeriod, pingDelay: pingDelay,
                 networkSettings: networkSettings, retryLock: retryLock, cloudOnlySkipped: cloudOnlySkipped,
-                cloudOnlyDeadline: cloudOnlyDeadline, markedItems: markedItems,
-                markedItemsDeadline: markedItemsDeadline,
-                markedItemsFirstDeadline: markedItemsFirstDeadline ?? markedItemsDeadline, linkResolver: linkResolver,
+                cloudOnlyDeadline: cloudOnlyDeadline, notForBackupDirectory: notForBackupDirectory,
+                linkResolver: linkResolver,
                 otherFileSystems: otherFileSystems, fileExists: fileExists, preflightDeadline: preflightDeadline,
                 change: change)
         } catch {
@@ -212,7 +209,7 @@ final class RunnerFixture: Sendable {
         gracePeriod: Duration, pingDelay: Duration, networkSettings: NetworkSettings, retryLock: String,
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result?,
         cloudOnlyDeadline: TimeInterval,
-        markedItems: (any MarkedItemsFinding)?, markedItemsDeadline: TimeInterval, markedItemsFirstDeadline: TimeInterval,
+        notForBackupDirectory: URL?,
         linkResolver: LinkResolver,
         otherFileSystems: @escaping @Sendable ([String]) -> [String],
         fileExists: @escaping @Sendable (String) -> Bool, preflightDeadline: TimeInterval,
@@ -290,8 +287,7 @@ final class RunnerFixture: Sendable {
             agentInfo: { line in agentInfo.mutate { $0.append(line) } },
             binaryReplaced: { binaryReplaced.value },
             cloudOnlySkipped: cloudOnlySkipped, cloudOnlyDeadline: cloudOnlyDeadline,
-            markedItems: markedItems, markedItemsDeadline: markedItemsDeadline,
-            markedItemsFirstDeadline: markedItemsFirstDeadline,
+            notForBackupDirectory: notForBackupDirectory,
             maintenanceRetryLock: retryLock, linkResolver: linkResolver, otherFileSystems: otherFileSystems,
             speedTester: speedTester)
         let runner = PlanRunner(dependencies: dependencies)
