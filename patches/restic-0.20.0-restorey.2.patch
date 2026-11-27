@@ -1,10 +1,53 @@
 diff -ruN a/cmd/restic/cmd_backup.go b/cmd/restic/cmd_backup.go
 --- a/cmd/restic/cmd_backup.go
 +++ b/cmd/restic/cmd_backup.go
-@@ -386,6 +386,35 @@
+@@ -354,13 +354,18 @@
+ }
+ 
+ // collectRejectFuncs returns a list of all functions which may reject data
+-// from being saved in a snapshot based on path and file info
+-func collectRejectFuncs(opts BackupOptions, targets []string, fs fs.FS, warnf func(msg string, args ...any)) (funcs []archiver.RejectFunc, err error) {
++// from being saved in a snapshot based on path and file info, and the list for
++// the scanner, which differs only in that it does not record skipped items.
++func collectRejectFuncs(opts BackupOptions, targets []string, fs fs.FS, warnf func(msg string, args ...any)) (funcs, scannerFuncs []archiver.RejectFunc, err error) {
++	// Restorey's patch: the scanner's func for items marked not for backup, and its place in funcs.
++	var markedForScanner archiver.RejectFunc
++	markedIndex := -1
++
+ 	// allowed devices
+ 	if opts.ExcludeOtherFS && !opts.Stdin && !opts.StdinCommand {
+ 		f, err := archiver.RejectByDevice(targets, fs)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
  		funcs = append(funcs, f)
  	}
+@@ -368,12 +373,12 @@
+ 	if len(opts.ExcludeLargerThan) != 0 && !opts.Stdin && !opts.StdinCommand {
+ 		maxSize, err := ui.ParseBytes(opts.ExcludeLargerThan)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
  
+ 		f, err := archiver.RejectBySize(maxSize)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
+ 		funcs = append(funcs, f)
+ 	}
+@@ -381,9 +386,39 @@
+ 	if opts.ExcludeCloudFiles && !opts.Stdin && !opts.StdinCommand {
+ 		f, err := archiver.RejectCloudFiles(warnf)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
+ 		funcs = append(funcs, f)
++	}
++
 +	// Restorey's patch (not in upstream restic): skip items marked not for backup, as Time Machine does.
 +	if os.Getenv("RESTIC_BACKUP_SKIP_MARKED") == "1" && !opts.Stdin && !opts.StdinCommand {
 +		var keep []string
@@ -12,7 +55,7 @@ diff -ruN a/cmd/restic/cmd_backup.go b/cmd/restic/cmd_backup.go
 +			// A file that can't be read fails the backup rather than skip an item the person chose to back up.
 +			var err error
 +			if keep, err = archiver.ReadMarkedKeepFile(keepPath); err != nil {
-+				return nil, errors.Fatalf("RESTIC_BACKUP_MARKED_KEEP_FILE: %v", err)
++				return nil, nil, errors.Fatalf("RESTIC_BACKUP_MARKED_KEEP_FILE: %v", err)
 +			}
 +		}
 +
@@ -27,20 +70,64 @@ diff -ruN a/cmd/restic/cmd_backup.go b/cmd/restic/cmd_backup.go
 +			}
 +		}
 +
-+		f, err := archiver.RejectMarkedNotForBackup(keep, report, warnf)
++		forArchiver, forScanner, err := archiver.RejectMarkedNotForBackup(keep, report, warnf)
 +		if err != nil {
-+			return nil, err
++			return nil, nil, err
 +		}
-+		funcs = append(funcs, f)
-+	}
-+
- 	if opts.ExcludeCaches {
- 		opts.ExcludeIfPresent = append(opts.ExcludeIfPresent, "CACHEDIR.TAG:Signature: 8a477f597d28d172789f06886806bc55")
++		markedIndex, markedForScanner = len(funcs), forScanner
++		funcs = append(funcs, forArchiver)
  	}
+ 
+ 	if opts.ExcludeCaches {
+@@ -393,13 +428,17 @@
+ 	for _, spec := range opts.ExcludeIfPresent {
+ 		f, err := archiver.RejectIfPresent(spec, warnf)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
+ 
+ 		funcs = append(funcs, f)
+ 	}
+ 
+-	return funcs, nil
++	scannerFuncs = append([]archiver.RejectFunc(nil), funcs...)
++	if markedIndex >= 0 {
++		scannerFuncs[markedIndex] = markedForScanner
++	}
++	return funcs, scannerFuncs, nil
+ }
+ 
+ // collectTargets returns a list of target files/dirs from several sources.
+@@ -626,13 +665,14 @@
+ 	}
+ 
+ 	// rejectFuncs collect functions that can reject items from the backup based on path and file info
+-	rejectFuncs, err := collectRejectFuncs(opts, targets, targetFS, printer.E)
++	rejectFuncs, scannerRejectFuncs, err := collectRejectFuncs(opts, targets, targetFS, printer.E)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+ 	selectByNameFilter := archiver.CombineRejectByNames(rejectByNameFuncs)
+ 	selectFilter := archiver.CombineRejects(rejectFuncs)
++	scannerSelectFilter := archiver.CombineRejects(scannerRejectFuncs)
+ 
+ 	wg, wgCtx := errgroup.WithContext(ctx)
+ 	cancelCtx, cancel := context.WithCancel(wgCtx)
+@@ -641,7 +681,7 @@
+ 	if !opts.NoScan {
+ 		sc := archiver.NewScanner(targetFS)
+ 		sc.SelectByName = selectByNameFilter
+-		sc.Select = selectFilter
++		sc.Select = scannerSelectFilter
+ 		sc.Error = printer.ScannerError
+ 		sc.Result = progressReporter.ReportTotal
+ 
 diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 --- a/internal/archiver/exclude.go
 +++ b/internal/archiver/exclude.go
-@@ -2,13 +2,16 @@
+@@ -2,9 +2,11 @@
  
  import (
  	"bytes"
@@ -52,21 +139,19 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
  	"runtime"
  	"strings"
  	"sync"
- 
-+	"github.com/pkg/xattr"
- 	"github.com/restic/restic/internal/debug"
- 	"github.com/restic/restic/internal/errors"
- 	"github.com/restic/restic/internal/fs"
-@@ -332,5 +335,179 @@
- 		}
+@@ -333,4 +335,204 @@
  
  		return false
-+	}, nil
+ 	}, nil
 +}
 +
 +// markedNotForBackupXattr is the extended attribute Time Machine reads to leave
 +// an item out of its backups (tmutil addexclusion, CSBackupSetItemExcluded).
 +const markedNotForBackupXattr = "com.apple.metadata:com_apple_backup_excludeItem"
++
++// markedValueBufferSize bounds the value of markedNotForBackupXattr that is
++// read: Time Machine's binary property list is 61 bytes.
++const markedValueBufferSize = 64
 +
 +// timeMachineExclusionString is the value that marks an item as excluded.
 +const timeMachineExclusionString = "com.apple.backupd"
@@ -137,9 +222,10 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +	return string(b[pos:pos+length]) == timeMachineExclusionString
 +}
 +
-+// readNULPaths reads paths that each end in a NUL byte, so that any path,
-+// newlines included, can be written. An entry with no terminating NUL is an
-+// error, as it may be a truncated write.
++// readNULPaths reads absolute paths that each end in a NUL byte, so that any
++// path, newlines included, can be written. An entry with no terminating NUL is
++// an error, as it may be a truncated write, and so is one that is not absolute,
++// as it could never match an item and would keep nothing.
 +func readNULPaths(r io.Reader) ([]string, error) {
 +	data, err := io.ReadAll(r)
 +	if err != nil {
@@ -152,15 +238,20 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +			return nil, errors.New("path list does not end with a NUL byte")
 +		}
 +		if i > 0 {
-+			paths = append(paths, string(data[:i]))
++			path := string(data[:i])
++			if !filepath.IsAbs(path) {
++				return nil, fmt.Errorf("path %q is not absolute", path)
++			}
++			paths = append(paths, path)
 +		}
 +		data = data[i+1:]
 +	}
 +	return paths, nil
-+}
+ }
 +
 +// ReadMarkedKeepFile reads the "Back up anyway" paths for RejectMarkedNotForBackup
-+// from the file at path: absolute paths, each ending in a NUL byte.
++// from the file at path: absolute paths, each ending in a NUL byte. A path that
++// is not absolute, or a last one with no NUL, is an error.
 +func ReadMarkedKeepFile(path string) ([]string, error) {
 +	f, err := os.Open(path)
 +	if err != nil {
@@ -174,18 +265,21 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +	return paths, nil
 +}
 +
-+// RejectMarkedNotForBackup returns a func which rejects items carrying Time
++// RejectMarkedNotForBackup returns two funcs which reject items carrying Time
 +// Machine's not-for-backup mark (markedNotForBackupXattr), the check Time
-+// Machine itself makes as it walks.
++// Machine itself makes as it walks: one for the archiver and one for the
++// scanner. They reject the same items, from the same keep paths.
 +//
 +// keep holds absolute paths that are backed up even when marked ("Back up
-+// anyway"): an entry, anything inside it, and any folder holding it. Each
-+// rejected path is written to report followed by a NUL byte, under a mutex as
-+// the archiver runs in parallel; report may be nil. A failure to write the
-+// report is warned about once and the item is still rejected.
++// anyway"): an entry, anything inside it, and any folder holding it. Each path
++// the archiver's func rejects is written to report followed by a NUL byte,
++// under a mutex as the archiver runs in parallel; report may be nil. A failure
++// to write the report is warned about once and the item is still rejected.
++// The scanner's func never writes the report: the scanner walks the same tree
++// only to total it up, and a second write would list each item twice.
 +//
 +// This is not part of upstream restic 0.20.0.
-+func RejectMarkedNotForBackup(keep []string, report io.Writer, warnf func(msg string, args ...any)) (RejectFunc, error) {
++func RejectMarkedNotForBackup(keep []string, report io.Writer, warnf func(msg string, args ...any)) (forArchiver, forScanner RejectFunc, err error) {
 +	entries := make(map[string]struct{}, len(keep))
 +	holders := make(map[string]struct{})
 +	for _, k := range keep {
@@ -199,13 +293,12 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +		}
 +	}
 +
-+	var (
-+		mu         sync.Mutex
-+		warnedOnce bool
-+	)
-+	return func(item string, _ *fs.ExtendedFileInfo, _ fs.FS) bool {
-+		value, err := xattr.LGet(item, markedNotForBackupXattr)
-+		if err != nil || !isTimeMachineExclusionValue(value) {
++	isSkipped := func(item string) bool {
++		// Time Machine's value is 61 bytes. One that fills the buffer, or that does not fit
++		// (an error), is not the mark, and the buffer stays on the stack: no allocation per item.
++		var buf [markedValueBufferSize]byte
++		n, err := getMarkedNotForBackupValue(item, buf[:])
++		if err != nil || n >= len(buf) || !isTimeMachineExclusionValue(buf[:n]) {
 +			return false
 +		}
 +
@@ -224,7 +317,17 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +				break
 +			}
 +		}
++		return true
++	}
 +
++	var (
++		mu         sync.Mutex
++		warnedOnce bool
++	)
++	forArchiver = func(item string, _ *fs.ExtendedFileInfo, _ fs.FS) bool {
++		if !isSkipped(item) {
++			return false
++		}
 +		if report != nil {
 +			mu.Lock()
 +			if _, err := io.WriteString(report, item+"\x00"); err != nil && !warnedOnce {
@@ -235,18 +338,55 @@ diff -ruN a/internal/archiver/exclude.go b/internal/archiver/exclude.go
 +		}
 +		debug.Log("rejecting item marked not for backup %s", item)
 +		return true
- 	}, nil
- }
++	}
++	forScanner = func(item string, _ *fs.ExtendedFileInfo, _ fs.FS) bool {
++		return isSkipped(item)
++	}
++	return forArchiver, forScanner, nil
++}
+diff -ruN a/internal/archiver/exclude_marked_darwin.go b/internal/archiver/exclude_marked_darwin.go
+--- a/internal/archiver/exclude_marked_darwin.go
++++ b/internal/archiver/exclude_marked_darwin.go
+@@ -0,0 +1,11 @@
++package archiver
++
++import "golang.org/x/sys/unix"
++
++// getMarkedNotForBackupValue reads the value of markedNotForBackupXattr for
++// item into buf and returns its length, without following a symlink
++// (unix.Lgetxattr passes XATTR_NOFOLLOW). A value longer than buf is an error
++// (ERANGE). This is not part of upstream restic 0.20.0.
++func getMarkedNotForBackupValue(item string, buf []byte) (int, error) {
++	return unix.Lgetxattr(item, markedNotForBackupXattr, buf)
++}
+diff -ruN a/internal/archiver/exclude_marked_other.go b/internal/archiver/exclude_marked_other.go
+--- a/internal/archiver/exclude_marked_other.go
++++ b/internal/archiver/exclude_marked_other.go
+@@ -0,0 +1,12 @@
++//go:build !darwin
++
++package archiver
++
++import "errors"
++
++// getMarkedNotForBackupValue reports that no item is marked: the mark is
++// Time Machine's, so it exists only on macOS. This is not part of upstream
++// restic 0.20.0.
++func getMarkedNotForBackupValue(string, []byte) (int, error) {
++	return 0, errors.New("items are marked not for backup only on macOS")
++}
 diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude_marked_test.go
 --- a/internal/archiver/exclude_marked_test.go
 +++ b/internal/archiver/exclude_marked_test.go
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,303 @@
 +package archiver
 +
 +import (
 +	"bytes"
++	"encoding/binary"
 +	"encoding/hex"
 +	"errors"
++	"fmt"
 +	"os"
 +	"path/filepath"
 +	"strings"
@@ -338,7 +478,7 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +
 +	keep := []string{filepath.Join(src, "kept/x.txt"), filepath.Join(src, "holder/wanted")}
 +	var report bytes.Buffer
-+	reject, err := RejectMarkedNotForBackup(keep, &report, t.Logf)
++	reject, _, err := RejectMarkedNotForBackup(keep, &report, t.Logf)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
@@ -351,9 +491,10 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +		{"dir", true},
 +		{"plain.txt", false},
 +		{"mobile.txt", false},
-+		{"kept", false},       // holds a "Back up anyway" entry
-+		{"kept/x.txt", false}, // is one
-+		{"holder", false},     // holds one, further down
++		{"kept", false},             // holds a "Back up anyway" entry
++		{"kept/x.txt", false},       // is one
++		{"holder", false},           // holds one, further down
++		{"holder/other.txt", false}, // unmarked, inside a kept holder
 +		{"unmarked-missing", false},
 +	}
 +	for _, tc := range want {
@@ -372,7 +513,7 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +	src := filepath.Join(t.TempDir(), "src")
 +	writeFile(t, filepath.Join(src, "wanted/inner/f.txt"))
 +	mark(t, filepath.Join(src, "wanted/inner"), []byte("com.apple.backupd"))
-+	reject, err := RejectMarkedNotForBackup([]string{filepath.Join(src, "wanted")}, nil, t.Logf)
++	reject, _, err := RejectMarkedNotForBackup([]string{filepath.Join(src, "wanted")}, nil, t.Logf)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
@@ -397,6 +538,104 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +	}
 +}
 +
++func TestMarkedKeepFileRejectsRelativeEntry(t *testing.T) {
++	// A path that is not absolute can never match an item, so it would silently keep nothing.
++	for _, in := range []string{"relative\x00", "/a\x00b/c\x00", "~/x\x00"} {
++		if got, err := readNULPaths(strings.NewReader(in)); err == nil {
++			t.Errorf("readNULPaths(%q) = %q, want an error", in, got)
++		}
++	}
++
++	keepFile := filepath.Join(t.TempDir(), "keep")
++	if err := os.WriteFile(keepFile, []byte("/a\x00b\x00"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := ReadMarkedKeepFile(keepFile); err == nil {
++		t.Error("ReadMarkedKeepFile accepted a relative entry")
++	}
++}
++
++func TestMarkedScannerFuncSkipsWithoutReporting(t *testing.T) {
++	// The scanner walks the same tree as the archiver to total it up; only the archiver's
++	// func writes the report, so each skipped item is listed once.
++	src := filepath.Join(t.TempDir(), "src")
++	writeFile(t, filepath.Join(src, "marked.txt"))
++	writeFile(t, filepath.Join(src, "kept/k.txt"))
++	mark(t, filepath.Join(src, "marked.txt"), []byte("com.apple.backupd"))
++	mark(t, filepath.Join(src, "kept"), []byte("com.apple.backupd"))
++
++	var report bytes.Buffer
++	forArchiver, forScanner, err := RejectMarkedNotForBackup([]string{filepath.Join(src, "kept")}, &report, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !forScanner(filepath.Join(src, "marked.txt"), nil, nil) {
++		t.Error("the scanner's func did not reject a marked item")
++	}
++	if forScanner(filepath.Join(src, "kept"), nil, nil) {
++		t.Error("the scanner's func rejected a kept item")
++	}
++	if report.Len() != 0 {
++		t.Errorf("the scanner's func wrote %q to the report", report.String())
++	}
++	if !forArchiver(filepath.Join(src, "marked.txt"), nil, nil) {
++		t.Error("the archiver's func did not reject a marked item")
++	}
++	if want := filepath.Join(src, "marked.txt") + "\x00"; report.String() != want {
++		t.Errorf("report = %q, want %q", report.String(), want)
++	}
++}
++
++// paddedBackupdPlist is Time Machine's mark as a binary property list with pad bytes between
++// the string object and the offset table: still a well-formed value, pad bytes longer.
++func paddedBackupdPlist(pad int) []byte {
++	b := []byte("bplist00")
++	b = append(b, 0x5f, 0x10, 0x11)
++	b = append(b, "com.apple.backupd"...)
++	b = append(b, make([]byte, pad)...)
++	offsetTable := len(b)
++	b = append(b, 0x08)
++	trailer := make([]byte, 32)
++	trailer[6], trailer[7] = 1, 1
++	trailer[15] = 1 // one object; the top object is object 0
++	binary.BigEndian.PutUint64(trailer[24:], uint64(offsetTable))
++	return append(b, trailer...)
++}
++
++func TestMarkedValueTooLongIsNotMarked(t *testing.T) {
++	// The mark is read into a fixed buffer, as Time Machine's value is 61 bytes. A value that
++	// fills it or does not fit is not the mark: the item is backed up.
++	if got := paddedBackupdPlist(0); !bytes.Equal(got, mustHex(t, backupdPlistHex)) {
++		t.Fatalf("paddedBackupdPlist(0) = %x, want the tmutil value", got)
++	}
++	src := filepath.Join(t.TempDir(), "src")
++	for _, pad := range []int{3, 39} { // 64 bytes (fills the buffer), 100 bytes (does not fit)
++		value := paddedBackupdPlist(pad)
++		if !isTimeMachineExclusionValue(value) {
++			t.Fatalf("the %d-byte value does not decode as the mark", len(value))
++		}
++		item := filepath.Join(src, fmt.Sprintf("long-%d.txt", len(value)))
++		writeFile(t, item)
++		mark(t, item, value)
++	}
++	short := filepath.Join(src, "short.txt")
++	writeFile(t, short)
++	mark(t, short, paddedBackupdPlist(2)) // 63 bytes fits
++
++	reject, _, err := RejectMarkedNotForBackup(nil, nil, t.Logf)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, name := range []string{"long-64.txt", "long-100.txt"} {
++		if reject(filepath.Join(src, name), nil, nil) {
++			t.Errorf("%s was rejected", name)
++		}
++	}
++	if !reject(short, nil, nil) {
++		t.Error("a 63-byte mark was not rejected")
++	}
++}
++
 +type failingWriter struct{}
 +
 +func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
@@ -409,7 +648,7 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +	mark(t, filepath.Join(src, "b.txt"), []byte("com.apple.backupd"))
 +
 +	warnings := 0
-+	reject, err := RejectMarkedNotForBackup(nil, failingWriter{}, func(string, ...any) { warnings++ })
++	reject, _, err := RejectMarkedNotForBackup(nil, failingWriter{}, func(string, ...any) { warnings++ })
 +	if err != nil {
 +		t.Fatal(err)
 +	}
@@ -432,7 +671,7 @@ diff -ruN a/internal/archiver/exclude_marked_test.go b/internal/archiver/exclude
 +	if err := os.Symlink(target, link); err != nil {
 +		t.Fatal(err)
 +	}
-+	reject, err := RejectMarkedNotForBackup(nil, nil, t.Logf)
++	reject, _, err := RejectMarkedNotForBackup(nil, nil, t.Logf)
 +	if err != nil {
 +		t.Fatal(err)
 +	}

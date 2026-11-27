@@ -75,8 +75,10 @@ public enum MarkedNotForBackup {
 
     /// The "Back up anyway" file restic reads (`RESTIC_BACKUP_MARKED_KEEP_FILE`): each entry trimmed of trailing slashes,
     /// followed by a NUL, in the given order. NUL-terminated because it is the one byte a path can't hold, so a name
-    /// with a newline needs no escaping and nothing is a pattern. Entries must be absolute (the plan's are; restic
-    /// fails the backup on one that is not, rather than guess).
+    /// with a newline needs no escaping and nothing is a pattern. Entries must be absolute: the sheet adds only
+    /// absolute paths, and restic fails the backup on an entry that isn't, as a malformed file, rather than guess (it
+    /// could never match an item, so it would silently keep nothing). An empty entry is a bare NUL, which restic
+    /// ignores.
     public static func keepFileData(_ backUpAnyway: [String]) -> Data {
         var data = Data()
         for path in backUpAnyway.map(trimmed) {
@@ -86,21 +88,16 @@ public enum MarkedNotForBackup {
         return data
     }
 
-    /// The paths restic reports skipping (`RESTIC_BACKUP_MARKED_REPORT_FILE`): split at each NUL, empty entries
-    /// dropped. A last entry with no NUL after it is dropped too: restic appends each path and its NUL together, so a
-    /// partial one is a write cut short (the process was killed), and half a path names something else. Each path
-    /// once, in the order first reported: restic's scanner (the second walk, only for the progress totals, left out
-    /// with `--no-scan`) applies the same check as the backup's own walk, so with it running every skipped item is
-    /// reported twice (seen in the runner's tests, 27 Nov 2026).
+    /// The paths restic reports skipping (`RESTIC_BACKUP_MARKED_REPORT_FILE`), in the order reported: split at each
+    /// NUL, empty entries dropped. A last entry with no NUL after it is dropped too: restic appends each path and its
+    /// NUL together, so a partial one is a write cut short (the process was killed), and half a path names something
+    /// else. Each skipped item is reported once: restic's scanner (the second walk, only for the progress totals, left
+    /// out with `--no-scan`) skips the same items but writes nothing, so nothing here needs de-duplicating.
     public static func reportedPaths(_ data: Data) -> [String] {
         var paths: [String] = []
-        var seen = Set<String>()
         var start = data.startIndex
         for index in data.indices where data[index] == 0 {
-            if index > start {
-                let path = String(decoding: data[start..<index], as: UTF8.self)
-                if seen.insert(path).inserted { paths.append(path) }
-            }
+            if index > start { paths.append(String(decoding: data[start..<index], as: UTF8.self)) }
             start = data.index(after: index)
         }
         return paths

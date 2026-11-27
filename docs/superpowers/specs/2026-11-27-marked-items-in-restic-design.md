@@ -62,8 +62,10 @@ One patch file, `patches/restic-0.20.0-restorey.2.patch`, replacing `.1`: everyt
   `backup` only and not with `--stdin`. It is implemented in `internal/archiver/exclude.go` next to
   `RejectCloudFiles`. restic calls it after the item's `lstat` and before opening it, and never on a backup target
   (`explicit` in `archiver.go`). So a source is never skipped, and a rejected folder is not descended into.
-- **Marked** means `xattr.LGet(path, "com.apple.metadata:com_apple_backup_excludeItem")` (no symlink followed)
-  succeeds, and its value is the string `com.apple.backupd`. The value can be either:
+- **Marked** means `unix.Lgetxattr(path, "com.apple.metadata:com_apple_backup_excludeItem", buf)` (no symlink
+  followed: `XATTR_NOFOLLOW`) succeeds into a 64-byte buffer on the stack, with room to spare (revised 27 Nov 2026,
+  final review: no allocation per item), and its value is the string `com.apple.backupd`. Time Machine's value is 61
+  bytes; one that fills the buffer, or doesn't fit (`ERANGE`), is not marked. The value can be either:
   - a binary property list whose top object is that ASCII string (what `tmutil addexclusion` and
     `CSBackupSetItemExcluded` write: `bplist00_\x10\x11com.apple.backupd…`), decoded through its trailer and offset
     table, not by substring;
@@ -72,15 +74,21 @@ One patch file, `patches/restic-0.20.0-restorey.2.patch`, replacing `.1`: everyt
   Any other value is not marked: for example `com.apple.MobileBackup`, which the simulator sets for iOS backups.
   Neither is an error (absent, permission, anything else). No warning is printed for either.
 - **"Back up anyway"**: `RESTIC_BACKUP_MARKED_KEEP_FILE=<path>` names a file of absolute paths, each ending in a NUL
-  byte (any path can be written, newlines included), read once. A marked item is still backed up when an entry is
+  byte (any path can be written, newlines included), read once. An entry that isn't absolute, or a last one with no
+  NUL, is a malformed file and fails the backup (an entry that can't match would silently keep nothing). A marked
+  item is still backed up when an entry is
   the item itself, is inside it, or holds it. Paths are compared as restic sees them (absolute, cleaned), as
   `collapse` compares them today.
 - **What was skipped**: `RESTIC_BACKUP_MARKED_REPORT_FILE=<path>` names a file restic appends each skipped item's
   path to, NUL-terminated, under a mutex (the archiver runs in parallel). The items are top-most by construction,
   since nothing below a skipped folder is reached. The file is opened `O_WRONLY|O_APPEND`, and not created by restic.
-  If it can't be written, the run gets one warning and the skip still happens.
-- Go tests alongside the patch, in `internal/archiver/exclude_test.go`, covering the value decoding and the "Back up
-  anyway" rules. They are run by `fetch-binaries.sh` before it builds (`go test ./internal/archiver -run Marked`).
+  If it can't be written, the run gets one warning and the skip still happens. restic's scanner (the second walk, which
+  only totals the backup up for progress, left out with `--no-scan`) gets its own reject function from the same keep
+  entries: it skips the same items but never writes the report, so each item is reported once (revised 27 Nov 2026,
+  final review: the scanner had shared the archiver's function and reported every item a second time).
+- Go tests alongside the patch, in `internal/archiver/exclude_marked_test.go`, covering the value decoding and the
+  "Back up anyway" rules. They are run by `fetch-binaries.sh` before it builds
+  (`go test ./internal/archiver -run 'Marked|TimeMachine'`).
 
 ### Agent
 

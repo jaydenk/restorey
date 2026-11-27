@@ -478,8 +478,12 @@ struct ResticInvocationAcceptanceTests {
         for relative in ["marked.txt", "raw.txt", "dir", "dir/inner.txt", "holder/other.txt"] {
             #expect(!on.paths.contains(relative), "\(relative) should be skipped")
         }
+        // The scanner runs too (no `--no-scan`) and walks the same tree, but only the backup's own walk writes the
+        // report: each skipped item is listed exactly once.
+        let reported = on.report.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
         let expected = Set(["marked.txt", "raw.txt", "dir", "holder/other.txt"].map { source.appendingPathComponent($0).path })
-        #expect(Set(MarkedNotForBackup.reportedPaths(on.report)) == expected, "\(String(decoding: on.report, as: UTF8.self))")
+        #expect(reported.count == 4, "\(reported)")
+        #expect(Set(reported) == expected, "\(reported)")
 
         // The same tree with the skip off: every path, and nothing reported.
         let off = try await backUpMarked(restic: restic, dir: dir, source: source, skip: false, keep: keep)

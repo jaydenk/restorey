@@ -95,8 +95,8 @@ struct MarkedNotForBackupRunnerTests {
         #expect(log.contains("RESTIC_BACKUP_SKIP_MARKED=1"))
         #expect(!log.contains("--exclude-file"))
 
-        // The first backup ran restic's scanner, which reports each item too; the second, with the first to go by, runs
-        // with `--no-scan`. Both count the one item.
+        // The first backup ran restic's scanner, which skips the item too but never reports it; the second, with the
+        // first to go by, runs with `--no-scan`. Both count the one item.
         try f.write("keep/d.txt", "d")
         let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         #expect(try Self.runLog(f, second).contains("--no-scan"))

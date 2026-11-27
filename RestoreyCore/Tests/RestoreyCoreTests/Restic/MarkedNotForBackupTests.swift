@@ -105,11 +105,6 @@ struct MarkedNotForBackupTests {
         #expect(MarkedNotForBackup.reportedPaths(Data("/partial".utf8)).isEmpty)
     }
 
-    /// restic's scanner and its backup walk both report a skipped item, so each is counted once.
-    @Test func reportedPathsListsEachPathOnce() {
-        #expect(MarkedNotForBackup.reportedPaths(Data("/b\0/a\0/b\0/a\0/c\0".utf8)) == ["/b", "/a", "/c"])
-    }
-
     // MARK: The scan
 
     /// Spotlight's answer, and which paths still carry the attribute.
