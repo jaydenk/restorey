@@ -130,7 +130,7 @@ public enum DefaultExclusions {
     ]
 
     /// Extended attributes a backup never stores, by exact name, passed to Restorey's build of restic as
-    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.20.0-restorey.1.patch`; upstream restic can only leave
+    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.20.0-restorey.2.patch`; upstream restic can only leave
     /// attributes out when restoring; asked for in its issue #21775, closed in favour of #3643, a change to the repository
     /// format that would store such attributes once. When a restic release has that, the patch and this list go).
     ///

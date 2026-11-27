@@ -218,6 +218,47 @@ struct MarkedNotForBackupRunnerTests {
         #expect(try Data(contentsOf: seen) == MarkedNotForBackup.keepFileData([cache + "/inner"]))
     }
 
+    /// A report that can't be read after restic finishes leaves the count unknown (nil, not zero) and says why in the
+    /// agent's log; the backup itself still succeeds, with the marked item skipped. The stub runs the real restic, then
+    /// removes the report before it exits.
+    @Test func aReportThatCantBeReadLeavesTheCountUnknown() async throws {
+        let restic = try ResticBinary.require()
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-marked-stub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let wrapper = scratch.appendingPathComponent("restic.sh")
+        try """
+            #!/bin/sh
+            if [ "$1" = backup ]; then
+              '\(restic.path)' "$@"
+              status=$?
+              rm -f "$RESTIC_BACKUP_MARKED_REPORT_FILE"
+              exit $status
+            fi
+            exec '\(restic.path)' "$@"
+
+            """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+
+        let f = try await RunnerFixture.make(executable: wrapper)
+        defer { f.remove() }
+        try Self.markedSource(f)
+
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = record.outcome else {
+            Issue.record("expected success, got \(record.outcome)")
+            return
+        }
+        #expect(record.markedNotForBackupSkipped == nil)
+        #expect(!(try await Self.latestPaths(f)).contains("cache"))
+        #expect(!(try Self.runLog(f, record)).contains("apps mark as not for backup:"))
+        let prefix = "Couldn’t read restic’s report of the items apps mark as not for backup for plan "
+            + "\(f.planID.uuidString), so this backup doesn’t count them: "
+        #expect(f.agentLog.value.contains { $0.hasPrefix(prefix) }, "\(f.agentLog.value)")
+        #expect(Self.filesLeft(f).isEmpty)
+    }
+
     /// A keep file that can't be written backs up everything marked, the safe direction, and says why in the agent's
     /// log. The folder is under one that is read-only (0500), so it can't be made.
     @Test func aKeepFileThatCantBeWrittenBacksUpEverything() async throws {

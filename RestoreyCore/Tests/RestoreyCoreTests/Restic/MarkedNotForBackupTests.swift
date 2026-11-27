@@ -336,6 +336,23 @@ struct MarkedNotForBackupTests {
         #expect(MarkedNotForBackupText.displayPath("/Users/meow/x", home: home) == "/Users/meow/x")
     }
 
+    /// The run log's line: "1 item" or "N items", paths under home with `~`, the first ten named and the rest counted.
+    @Test func theSkippedLineNamesTheFirstTenAndCountsTheRest() {
+        let home = URL(fileURLWithPath: Self.home)
+        #expect(MarkedNotForBackupText.skippedLogLine([], home: home) == nil)
+        #expect(MarkedNotForBackupText.skippedLogLine(["/Users/me/Library/Caches/x"], home: home)
+            == "Skipped 1 item apps mark as not for backup: ~/Library/Caches/x")
+        #expect(MarkedNotForBackupText.skippedLogLine(["/Users/me/a", "/Volumes/Data/b"], home: home)
+            == "Skipped 2 items apps mark as not for backup: ~/a, /Volumes/Data/b")
+        let ten = (1...10).map { "/Users/me/\($0)" }
+        #expect(MarkedNotForBackupText.skippedLogLine(ten, home: home)
+            == "Skipped 10 items apps mark as not for backup: " + (1...10).map { "~/\($0)" }.joined(separator: ", "))
+        let thirteen = (1...13).map { "/Users/me/\($0)" }
+        #expect(MarkedNotForBackupText.skippedLogLine(thirteen, home: home)
+            == "Skipped 13 items apps mark as not for backup: " + (1...10).map { "~/\($0)" }.joined(separator: ", ")
+                + ", and 3 more")
+    }
+
     // MARK: The sheet's list
 
     @Test func theSheetListsEachOuterItemAndWhetherItIsSkipped() {
