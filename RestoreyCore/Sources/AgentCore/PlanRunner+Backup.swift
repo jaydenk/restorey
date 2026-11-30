@@ -168,6 +168,7 @@ extension PlanRunner {
         await commit(backup.record, plan: plan, fda: fda, stoppedReason: backup.stoppedReason)
         queueEndPing(backup, redactor: session.redactor)
         await deps.state.noteBackupEnded(plan, record: backup.record)
+        measureCacheSize()
 
         guard handle.intent == nil, let history = try? await deps.state.runInputs(plan.id).history else {
             return backup

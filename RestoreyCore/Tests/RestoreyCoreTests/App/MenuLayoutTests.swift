@@ -358,7 +358,20 @@ struct MenuLayoutTests {
 
     private static let diagnostics = MenuDiagnostics(
         appVersion: "0.1.0", appBuild: "11", health: .healthy, agentVersion: "0.1.0", agentBuild: "11",
-        lastLog: "runs/2026-11-12/a.log", system: "macOS Version 27.2 (Build 27C60)")
+        lastLog: "runs/2026-11-12/a.log", system: "macOS Version 27.2 (Build 27C60)", cacheBytes: 38_000_000_000)
+
+    @Test func cacheLine() {
+        var d = Self.diagnostics
+        #expect(d.cacheLine == "restic cache: 38 GB")
+        d.cacheBytes = nil
+        #expect(d.cacheLine == "restic cache: not measured yet")
+    }
+
+    @Test func cacheLineFollowsTheAgentLineInTheCopiedText() {
+        let lines = Self.diagnostics.text(MenuContent(icon: .ok)).split(separator: "\n").map(String.init)
+        #expect(lines[1] == Self.diagnostics.agentLine)
+        #expect(lines[2] == "restic cache: 38 GB")
+    }
 
     /// Audit T1: Option-click adds a Diagnostics section before Settings; nothing in it changes a backup.
     @Test func diagnosticsSection() {
@@ -367,6 +380,7 @@ struct MenuLayoutTests {
             .header("Diagnostics"),
             .item(.line("Restorey 0.1.0 (11)")),
             .item(.line("Background process 0.1.0 (11)")),
+            .item(.line("restic cache: 38 GB")),
             Self.button("Show Last Run Log", .showLog("runs/2026-11-12/a.log")),
             Self.button("Show Logs in Finder", .showLogsFolder),
             Self.button("Copy Diagnostics", .copyDiagnostics),
@@ -377,7 +391,7 @@ struct MenuLayoutTests {
         ])
         var none = Self.diagnostics
         none.lastLog = nil
-        #expect(MenuLayout.rows(MenuContent(icon: .ok), developer: false, diagnostics: none)[3]
+        #expect(MenuLayout.rows(MenuContent(icon: .ok), developer: false, diagnostics: none)[4]
             == .item(MenuItem("Show Last Run Log", command: nil, enabled: false)))
     }
 
@@ -413,6 +427,7 @@ struct MenuLayoutTests {
         #expect(text == """
             Restorey 0.1.0 (11)
             Background process 0.1.0 (11)
+            restic cache: 38 GB
             macOS Version 27.2 (Build 27C60)
             Warning: Notifications are off. Turn them on.
             MacBook: Backed up at 14:16 · Next 15:16 · B2 · my-backups

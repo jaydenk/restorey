@@ -899,7 +899,9 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   recovery kit and perhaps no repository yet), which opens the plan's restic restore commands (see "The recovery
   kit").
 - **Diagnostics**, only when the icon is Option-clicked (as Apple's Wi-Fi and Bluetooth extras do): "Restorey 0.1.0
-  (11)", the background process's version or state, "Show Last Run Log" (the newest run's log), "Show Logs in
+  (11)", the background process's version or state, "restic cache: 38 GB" (the size of restic's whole cache
+  folder, which grows with the repository's size; "not measured yet" until the background process has measured it,
+  which it does at most once an hour, after a backup), "Show Last Run Log" (the newest run's log), "Show Logs in
   Finder" and "Copy Diagnostics" (the versions, macOS and everything the menu shows, in full, on the clipboard).
   Nothing in it changes a backup or a setting. The section comes with the click and stays until the menu closes;
   NSMenu reports no change of modifier keys while it is open, and an Option alternate (`isAlternate`) only swaps

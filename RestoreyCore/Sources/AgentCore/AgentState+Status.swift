@@ -30,12 +30,20 @@ extension AgentState {
         return AgentStatus(
             plans: config.plans.map { planStatus($0, now: now) }, configError: nil, fdaMissing: fdaMissing,
             generatedAt: now, agentRun: statusRun, sequence: statusSequence, network: config.network,
-            notifications: config.notifications, uploadSpeed: uploadSpeedStatus)
+            notifications: config.notifications, uploadSpeed: uploadSpeedStatus,
+            resticCacheBytes: resticCacheBytes)
     }
 
     /// The upload speed where the Mac is, and whether any test is running.
     private var uploadSpeedStatus: UploadSpeedStatus? {
         uploadSpeedView.map { UploadSpeedStatus(network: $0.network, record: $0.record, testing: speedTestsRunning > 0) }
+    }
+
+    /// The cache size the meter last measured (`CacheSizeMeter`): kept, and pushed when it changed. The status only reads it.
+    public func noteResticCacheBytes(_ bytes: Int64) {
+        guard resticCacheBytes != bytes else { return }
+        resticCacheBytes = bytes
+        pushStatus(deliveringAlerts: false)
     }
 
     /// A test has started on `key`'s network (the daily one, one before a backup, or Test now): pushes the status with

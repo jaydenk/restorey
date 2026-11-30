@@ -51,6 +51,18 @@ extension PlanRunner {
                 + "measured: \(problem)")
     }
 
+    /// Measures restic's cache folder for Diagnostics (hourly at most) in a task of its own, once a backup's record is
+    /// committed: never before restic starts, and not holding up the repository's queue. Only the stored number reaches
+    /// the status.
+    func measureCacheSize() {
+        let meter = cacheMeter
+        let state = deps.state
+        Task.detached(priority: .utility) {
+            await meter.measureIfDue()
+            if let bytes = await meter.bytes { await state.noteResticCacheBytes(bytes) }
+        }
+    }
+
     /// The repository's cache folder now, right before restic starts. Nil without an ID, when the folder can't be read,
     /// and when it is empty or missing: the cache was cleared (macOS purging ~/Library/Caches, or the person clearing
     /// it), so restic downloads the parent snapshot's folder listings again during the backup, and counting them as

@@ -97,8 +97,12 @@ public actor PlanRunner {
     /// The latest measurement queued after an adopt, by plan, for `waitForMeasurement`.
     var measurements: [UUID: Task<Void, Never>] = [:]
 
+    /// Measures restic's cache folder for Diagnostics, at most hourly (`measureCacheSize`).
+    let cacheMeter: CacheSizeMeter
+
     public init(dependencies: RunnerDependencies) {
         deps = dependencies
+        cacheMeter = CacheSizeMeter(directory: dependencies.cacheDirectory, now: dependencies.now)
         logger = Logger(subsystem: dependencies.logSubsystem, category: "runner")
     }
 

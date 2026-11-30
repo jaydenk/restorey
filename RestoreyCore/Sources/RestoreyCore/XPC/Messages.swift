@@ -153,11 +153,15 @@ public struct AgentStatus: Codable, Sendable, Equatable {
     /// The upload speed on the network the Mac is on, and whether a test is running. Nil from an agent older than
     /// the upload speed tests, until the agent has looked at the network, and while `config.json` can't be read.
     public var uploadSpeed: UploadSpeedStatus?
+    /// The size of restic's cache folder when the agent last measured it (at most hourly, after a backup). Nil until
+    /// it has, and from an agent older than the cache size; omitted from the message then.
+    public var resticCacheBytes: Int64?
 
     public init(
         plans: [PlanStatus], configError: String?, fdaMissing: Bool?, generatedAt: Date,
         agentRun: UUID? = nil, sequence: UInt64? = nil, network: NetworkSettings? = nil,
-        notifications: NotificationSettings? = nil, uploadSpeed: UploadSpeedStatus? = nil
+        notifications: NotificationSettings? = nil, uploadSpeed: UploadSpeedStatus? = nil,
+        resticCacheBytes: Int64? = nil
     ) {
         self.plans = plans
         self.configError = configError
@@ -168,6 +172,7 @@ public struct AgentStatus: Codable, Sendable, Equatable {
         self.network = network
         self.notifications = notifications
         self.uploadSpeed = uploadSpeed
+        self.resticCacheBytes = resticCacheBytes
     }
 
     /// Whether the app should show `self` in place of `current`: a status from another agent process (a

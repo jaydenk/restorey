@@ -106,6 +106,8 @@ public actor AgentState {
     /// The network the Mac was on and its measurement when the runner last looked (`noteUploadSpeed`); nil until it
     /// has. Its `testing` is never read: the status derives it from `speedTestsRunning`.
     var uploadSpeedView: UploadSpeedStatus?
+    /// The size of restic's cache folder as `CacheSizeMeter` last measured it; nil until it has.
+    var resticCacheBytes: Int64?
     /// Upload speed tests running now, of any kind (`speedTestBegan`, `noteUploadSpeed(endingTest:)`).
     var speedTestsRunning = 0
 
