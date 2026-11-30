@@ -155,9 +155,10 @@ struct PlanRunnerTests {
         let recordsBefore = await f.history().recent.count
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         // The backup and each maintenance step after it (sequential, through the repository's queue)
-        // take one and give it back before the next: strictly create, release, create, release…
-        let steps = await f.history().recent.count - recordsBefore
-        #expect(steps >= 2)
+        // take one and give it back before the next: strictly create, release, create, release… So does the
+        // `cat config` before the plan's first backup, which reads the repository ID and leaves no record.
+        let steps = await f.history().recent.count - recordsBefore + 1
+        #expect(steps >= 3)
         #expect(f.sleepAssertions.value == Array(repeating: ["create", "release"], count: steps).flatMap { $0 })
         #expect(!f.sleepPrevention.isHeld)
     }
@@ -821,6 +822,9 @@ struct PlanRunnerTests {
         defer { f.remove() }
         try f.write("a.txt", "one")
         try "".write(to: f.passwordFile, atomically: true, encoding: .utf8) // restic refuses an empty password
+        // The failure is noted once, where the real helper notes one for each request restic makes. With the repository
+        // ID already known, as for a plan that has backed up before, no `cat config` runs first to take it.
+        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = String(repeating: "ab", count: 32) }
         await f.state.noteHelperFailure(planID: f.planID, reason: "The repository password isn’t in the Keychain")
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
@@ -850,6 +854,9 @@ struct PlanRunnerTests {
         defer { try? FileManager.default.removeItem(at: stub) }
         let f = try await RunnerFixture.make(executable: stub)
         defer { f.remove() }
+        // The failure is noted once, where the real helper notes one for each request restic makes. With the repository
+        // ID already known, as for a plan that has backed up before, no `cat config` runs first to take it.
+        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = String(repeating: "ab", count: 32) }
         await f.state.noteHelperFailure(planID: f.planID, reason: "The S3 secret access key isn’t in the Keychain")
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)

@@ -72,8 +72,9 @@ struct ForgetHeldBackRunnerTests {
         let second = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
         #expect(second.outcome == .warning(unreadable: 412))
 
-        // Only the backup ran after it: no forget (and so no prune), and the skip is its own record.
-        #expect(Array(stub.subcommands().dropFirst(before)) == ["backup"])
+        // Only the backup ran after it: no forget (and so no prune), and the skip is its own record. The stub has no
+        // repository to give an ID, so each backup first tries `cat config` for the folder-listings check (unrecorded).
+        #expect(Array(stub.subcommands().dropFirst(before)) == ["cat", "backup"])
         let history = await f.history()
         let held = try #require(Self.forgets(history).first)
         #expect(held.outcome == .skipped(.forgetHeldBack(unreadable: 412, previous: 3)))
@@ -173,7 +174,8 @@ struct ForgetHeldBackRunnerTests {
         try stub.setUnreadable(450)
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
 
-        #expect(Array(stub.subcommands().dropFirst(before)).prefix(2) == ["backup", "forget"])
+        // The `cat config` first is the folder-listings check's ID read, which the stub never answers.
+        #expect(Array(stub.subcommands().dropFirst(before)).prefix(3) == ["cat", "backup", "forget"])
         let history = await f.history()
         #expect(Self.forgets(history).allSatisfy { $0.outcome == .success(snapshotID: nil) })
         let status = try #require(await f.state.status().plans.first { $0.plan.id == f.planID })

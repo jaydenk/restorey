@@ -183,7 +183,8 @@ final class RunnerFixture: Sendable {
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] },
         fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
-        preflightDeadline: TimeInterval = RunnerFixture.unreachableDeadline
+        preflightDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
+        listingsThresholds: ListingsGrowth.Thresholds = .standard
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
         let base = stableAncestors ? URL(fileURLWithPath: "/Users/Shared", isDirectory: true) : fm.temporaryDirectory
@@ -196,7 +197,7 @@ final class RunnerFixture: Sendable {
                 cloudOnlyDeadline: cloudOnlyDeadline, notForBackupDirectory: notForBackupDirectory,
                 linkResolver: linkResolver,
                 otherFileSystems: otherFileSystems, fileExists: fileExists, preflightDeadline: preflightDeadline,
-                change: change)
+                listingsThresholds: listingsThresholds, change: change)
         } catch {
             // The caller's `defer { remove() }` isn't in place yet.
             try? fm.removeItem(at: root)
@@ -213,6 +214,7 @@ final class RunnerFixture: Sendable {
         linkResolver: LinkResolver,
         otherFileSystems: @escaping @Sendable ([String]) -> [String],
         fileExists: @escaping @Sendable (String) -> Bool, preflightDeadline: TimeInterval,
+        listingsThresholds: ListingsGrowth.Thresholds,
         change: (inout Plan) -> Void
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
@@ -289,7 +291,7 @@ final class RunnerFixture: Sendable {
             cloudOnlySkipped: cloudOnlySkipped, cloudOnlyDeadline: cloudOnlyDeadline,
             notForBackupDirectory: notForBackupDirectory,
             maintenanceRetryLock: retryLock, linkResolver: linkResolver, otherFileSystems: otherFileSystems,
-            speedTester: speedTester)
+            speedTester: speedTester, listingsThresholds: listingsThresholds)
         let runner = PlanRunner(dependencies: dependencies)
         await runner.recoverAfterStart()
         await state.attach(runner: runner)

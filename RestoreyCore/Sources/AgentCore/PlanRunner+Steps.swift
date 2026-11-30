@@ -30,9 +30,13 @@ extension PlanRunner {
 
     /// Runs one restic command with its own log and record. While it runs, history marks it in progress
     /// (`runningRecord`), so an agent that dies mid-step leaves an `.interrupted` record on recovery.
+    ///
+    /// `listings`, for a backup: restic's cache folder for the repository as it was before, so the folder listings the
+    /// backup stored are measured here, while its run log is still open for their line (PlanRunner+Listings.swift).
     func runStep(
         _ op: ResticOperation, trigger: RunTrigger, session: RunSession, handle: RunHandle?,
-        progress: Bool = false, collector: LineCollector? = nil, recorded: Bool = true
+        progress: Bool = false, collector: LineCollector? = nil, recorded: Bool = true,
+        listings listingsBefore: ListingsBefore? = nil
     ) async -> StepResult {
         let plan = session.plan
         let id = UUID()
@@ -177,6 +181,9 @@ extension PlanRunner {
         if let markedSkipped, let line = MarkedNotForBackupText.skippedLogLine(markedSkipped, home: deps.homeDirectory) {
             log.line(line)
         }
+        let listings = op == .backup
+            ? await listingsMeasured(listingsBefore, outcome: outcome, summary: termination?.summary, plan: plan) : nil
+        if let listings { log.line(Self.listingsLogLine(listings)) }
         // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
         // reading could be long before they ended.
         if op == .backup, termination?.summary != nil, let used = termination?.usage { log.line(BackupTimeline.usageLine(used)) }
@@ -188,7 +195,8 @@ extension PlanRunner {
             outcome: outcome, summary: op == .backup ? termination?.summary : nil, logFile: logFile,
             droppedLogLines: log.droppedLineCount, markedNotForBackupSkipped: markedSkipped?.count,
             unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions,
-            readBackGroup: readBackGroup)
+            readBackGroup: readBackGroup, listingsStored: listings?.stored, listingsGrowth: listings?.growth,
+            isFirstBackup: listings?.isFirstBackup ?? false)
         var tail = termination?.stderrTail ?? []
         if let helperFailure { tail.append(helperFailure) }
         return StepResult(
@@ -212,7 +220,7 @@ extension PlanRunner {
     }
 
     /// restic finished the backup with a snapshot.
-    private static func madeSnapshot(_ outcome: RunOutcome) -> Bool {
+    static func madeSnapshot(_ outcome: RunOutcome) -> Bool {
         switch outcome {
         case .success(snapshotID: .some), .warning: true
         default: false

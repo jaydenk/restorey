@@ -114,7 +114,8 @@ struct AgentReplacementTests {
         #expect(await f.pings() == [.success])
         // A created plan forgets after every snapshot and checks weekly: neither ran.
         #expect(await f.operations() == [.catConfig, .initRepository, .backup])
-        #expect(held.calls.map { $0.split(separator: " ").first.map(String.init) ?? "" } == ["cat", "init", "backup"])
+        // The second `cat config` reads the repository ID for the folder-listings check, before the drain; unrecorded.
+        #expect(held.calls.map { $0.split(separator: " ").first.map(String.init) ?? "" } == ["cat", "init", "cat", "backup"])
         #expect(await f.history().activeAlerts.isEmpty)
     }
 

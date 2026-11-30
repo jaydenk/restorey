@@ -67,6 +67,9 @@ public struct RunnerDependencies: Sendable {
     /// Measures the upload speed of the network the Mac is on, for a Mac-wide limit given as a percentage (the
     /// upload-limit design). Nil: nothing is measured, so a percentage is never resolved to a limit.
     public var speedTester: SpeedTester?
+    /// The lines for an unusually large backup of folder listings (`ListingsGrowth`): `standard` in the agent; tests
+    /// lower them to flag the small backups they make.
+    public var listingsThresholds: ListingsGrowth.Thresholds
 
     public init(
         state: AgentState, secrets: any SecretStore, queues: RepositoryQueues, supervisor: SupervisedProcesses,
@@ -87,7 +90,8 @@ public struct RunnerDependencies: Sendable {
         maintenanceRetryLock: String = "5m",
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = OtherFileSystems.current,
-        speedTester: SpeedTester? = nil
+        speedTester: SpeedTester? = nil,
+        listingsThresholds: ListingsGrowth.Thresholds = .standard
     ) {
         self.state = state
         self.secrets = secrets
@@ -118,5 +122,6 @@ public struct RunnerDependencies: Sendable {
         self.linkResolver = linkResolver
         self.otherFileSystems = otherFileSystems
         self.speedTester = speedTester
+        self.listingsThresholds = listingsThresholds
     }
 }

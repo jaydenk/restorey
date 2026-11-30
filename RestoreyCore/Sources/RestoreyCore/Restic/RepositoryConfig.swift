@@ -2,7 +2,8 @@ import Foundation
 
 /// Reads what the folder-listings check needs from `restic cat config`.
 public enum RepositoryConfig {
-    /// The repository ID in `restic cat config --json` output (`{"version":2,"id":"<64 hex>","chunker_polynomial":"..."}`),
+    /// The repository ID in `restic cat config` output (`{"version":2,"id":"<64 hex>","chunker_polynomial":"..."}`, which
+    /// restic 0.20.0 prints indented over several lines, `--json` or not),
     /// which names the repository's folder inside restic's cache. Nil unless it is 64 lower-case hex characters, so
     /// nothing odd in the output can become part of a path.
     public static func id(fromCatConfig output: String) -> String? {

@@ -122,6 +122,11 @@ extension PlanRunner {
             await commit(unlock.record, plan: plan)
         }
 
+        // The repository's ID names its folder in restic's cache, for the folder listings this backup stores. Read (once
+        // per plan) before the check for winding down below, which then still comes right before the backup, so a stop
+        // asked for meanwhile is never held up by it; and not started at all while winding down.
+        let repositoryID = await isWindingDown()
+            ? nil : await repositoryIDForListings(session: session, handle: handle, trigger: trigger)
         // Written first, so the check for winding down still comes right before restic starts.
         let marked = markedItemFiles(plan: plan)
         if await isWindingDown() {
@@ -140,7 +145,10 @@ extension PlanRunner {
         }
         // Queued, not awaited: the notification centre never holds restic up.
         await deps.state.noteBackupStarted(plan, at: deps.now())
-        var backup = await runStep(.backup, trigger: trigger, session: backupSession, handle: handle, progress: true)
+        // Listed as late as can be before restic starts: what the folder gains from here is what the backup stored.
+        let listings = listingsBefore(repositoryID: repositoryID, plan: plan)
+        var backup = await runStep(
+            .backup, trigger: trigger, session: backupSession, handle: handle, progress: true, listings: listings)
         // restic has exited (or never started), however the step ended: success, failure, a cancel, a pause or the
         // system stopping the agent (which waits for the run to end before it exits).
         removeMarkedItemFiles(marked)
