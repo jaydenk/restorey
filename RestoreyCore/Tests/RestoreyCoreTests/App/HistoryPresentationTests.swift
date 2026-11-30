@@ -77,6 +77,34 @@ struct HistoryPresentationTests {
         #expect(held.kind == .skipped)
     }
 
+    // MARK: Unusually large folder listings
+
+    @Test func aFlaggedBackupIsAmberWithTheListingsNote() {
+        var flagged = Self.record(.success(snapshotID: "a"))
+        flagged.listingsGrowth = ListingsGrowth(bytes: 1_100_000_000, usual: 18_000_000)
+        let row = Self.row(flagged)
+        #expect(row.kind == .warning)
+        #expect(row.outcome == "Backed up")
+        #expect(row.note == "Folder listings 1.1 GB, about 61 times the usual 18 MB")
+        // Nothing flagged: as before.
+        #expect(Self.row(Self.record(.success(snapshotID: "a"))).kind == .success)
+        // Shown among the problems.
+        #expect(HistoryPresentation.rows(
+            [flagged], plan: nil, filter: .problems, planNames: Self.names, now: Self.now, calendar: Self.calendar,
+            locale: Self.locale).count == 1)
+    }
+
+    @Test func aShrunkAndFlaggedBackupSaysTheShrinkFirst() {
+        var both = Self.record(.warning(unreadable: 1))
+        both.shrink = BackupShrink(files: 1, previousFiles: 1_320_000, bytes: 1, previousBytes: 2)
+        both.listingsGrowth = ListingsGrowth(bytes: 1_100_000_000, usual: nil)
+        let note = Self.row(both).note ?? ""
+        let shrink = note.range(of: "Much smaller than the last complete backup")
+        let listings = note.range(of: "Folder listings 1.1 GB, unusually large for this plan")
+        #expect(shrink != nil && listings != nil)
+        if let shrink, let listings { #expect(shrink.lowerBound < listings.lowerBound) }
+    }
+
     // MARK: Task 16b: the files that couldn't be read
 
     @Test func aWarningRowWithItemsCarriesThemForTheSheet() {

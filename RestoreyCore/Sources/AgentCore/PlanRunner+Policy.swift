@@ -134,7 +134,7 @@ extension PlanRunner {
     /// ones (`fullDiskAccessMissing`, `notificationsOff`) are left alone.
     static func refreshAlerts(_ history: inout PlanRunHistory, plan: Plan, now: Date) {
         let raised = activeConditions(history: history, plan: plan, now: now)
-        for condition in [AlertCondition.backupFailed, .checkFailed, .configurationError, .noRecentSuccess] {
+        for condition in [AlertCondition.backupFailed, .checkFailed, .configurationError, .listingsGrowth, .noRecentSuccess] {
             if raised.contains(condition) {
                 if history.activeAlerts[condition] == nil {
                     history.activeAlerts[condition] = AlertNotificationState(raisedAt: now, lastNotifiedAt: nil, count: 0)

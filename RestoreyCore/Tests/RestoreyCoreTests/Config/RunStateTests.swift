@@ -92,7 +92,7 @@ struct RunStateTests {
         let all = AlertCondition.allCases
         #expect(all.map(\.rawValue) == [
             "backupFailed", "checkFailed", "checkInRejected", "configurationError", "fullDiskAccessMissing",
-            "noRecentSuccess", "notificationsOff",
+            "listingsGrowth", "noRecentSuccess", "notificationsOff",
         ])
         var history = PlanRunHistory()
         for c in all { history.activeAlerts[c] = AlertNotificationState(raisedAt: Date(timeIntervalSince1970: 0), lastNotifiedAt: nil, count: 1) }

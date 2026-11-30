@@ -10,6 +10,9 @@ public enum AlertCondition: String, Codable, Sendable, Hashable, CaseIterable {
     case checkInRejected
     case configurationError
     case fullDiskAccessMissing
+    /// The plan's newest backup with a folder-listings figure stored unusually large listings (`ListingsGrowth`).
+    /// Never a failure. Cleared by the next backup with a figure that isn't flagged.
+    case listingsGrowth
     case noRecentSuccess
     case notificationsOff
 }

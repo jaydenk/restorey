@@ -231,4 +231,53 @@ struct AlertPolicyTests {
     @Test func nilLastNotifiedAlwaysNotifies() {
         #expect(shouldNotify(AlertNotificationState(raisedAt: Self.now, lastNotifiedAt: nil, count: 5), now: Self.now))
     }
+
+    // MARK: Unusually large folder listings
+
+    private func listingsRecord(
+        stored: Int64?, growth: ListingsGrowth?, outcome: RunOutcome = .success(snapshotID: "a"), ago: TimeInterval = 0
+    ) -> RunRecord {
+        var record = record(outcome, ago: ago)
+        record.listingsStored = stored
+        record.listingsGrowth = growth
+        return record
+    }
+
+    private static let flagged = ListingsGrowth(bytes: 1_100_000_000, usual: 18_000_000)
+
+    @Test func listingsGrowthIsRaisedByTheNewestBackupWithAFigureWhenFlagged() {
+        let h = history(successDaysAgo: 0, recent: [listingsRecord(stored: 1_100_000_000, growth: Self.flagged)])
+        #expect(activeConditions(history: h, plan: plan(), now: Self.now) == [.listingsGrowth])
+    }
+
+    @Test func listingsGrowthIsClearedByTheNextBackupThatIsNotFlagged() {
+        let h = history(successDaysAgo: 0, recent: [
+            listingsRecord(stored: 10_000_000, growth: nil, ago: 0),
+            listingsRecord(stored: 1_100_000_000, growth: Self.flagged, ago: Self.hour),
+        ])
+        #expect(activeConditions(history: h, plan: plan(), now: Self.now).isEmpty)
+    }
+
+    @Test func aNewerBackupWithoutAFigureNeitherRaisesNorClearsListingsGrowth() {
+        let withoutFigure = listingsRecord(stored: nil, growth: nil, ago: 0)
+        let raised = history(successDaysAgo: 0, recent: [
+            withoutFigure, listingsRecord(stored: 1_100_000_000, growth: Self.flagged, ago: Self.hour),
+        ])
+        #expect(activeConditions(history: raised, plan: plan(), now: Self.now) == [.listingsGrowth])
+        let clear = history(successDaysAgo: 0, recent: [
+            withoutFigure, listingsRecord(stored: 10_000_000, growth: nil, ago: Self.hour),
+        ])
+        #expect(activeConditions(history: clear, plan: plan(), now: Self.now).isEmpty)
+    }
+
+    /// A flagged backup is not a failure: nothing but `listingsGrowth` is raised, and it still counts as a success.
+    @Test func aFlaggedBackupIsNotAFailure() {
+        var h = history(successDaysAgo: 0, recent: [listingsRecord(stored: 1_100_000_000, growth: Self.flagged)])
+        let conditions = activeConditions(history: h, plan: plan(), now: Self.now)
+        #expect(!conditions.contains(.backupFailed))
+        #expect(!conditions.contains(.noRecentSuccess))
+        #expect(h.lastSuccessAt == Self.now)
+        h.recent = []
+        #expect(!activeConditions(history: h, plan: plan(), now: Self.now).contains(.listingsGrowth))
+    }
 }

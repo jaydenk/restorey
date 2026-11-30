@@ -1108,6 +1108,27 @@ outcome, the icon, an alert or a ping, and it is there to tell which exclusion w
 printing a line per item adds CPU time to every backup (measured on a 100k-file test, `BiggestAdditionsMeasurement`,
 run only with `RESTOREY_MEASURE_16D=1`).
 
+### Unusually large folder listings
+
+Each backup writes a run-log line, `Folder listings stored: 1.1 GB`: the size of the folder listings (tree data)
+the backup added, measured from the new pack files under restic's cache for the repository (`cache/<repository ID>/data`).
+When a backup stores far more than the plan's usual (at least 100 MB and 5 times the median of the last ten backups
+that weren't themselves flagged, or, with fewer than three to compare with, more than 500 MB), Restorey flags it. It is
+information, not a failure: the backup still counts as a success, `lastSuccessAt` moves, retention runs as usual and
+no `/fail` ping is sent. Each plan's first backup after the repository ID is learned isn't measured (the cache was
+empty before it, so its figure would say nothing), and a backup with no figure neither raises nor clears the flag.
+
+- **History**: the row turns amber, the outcome stays "Backed up", and the note reads "Folder listings 1.1 GB, about
+  61 times the usual 18 MB" ("…, unusually large for this plan" when there are too few earlier backups to give a usual
+  size). "Show Biggest Additions…" stays.
+- **Notification**: "Unusually large backups — <plan>" says the size and the usual size, and that History shows the
+  backup. It repeats on the usual alert timing (now, after 1 hour, after 6 hours, then every 24 hours) until a
+  backup with a figure isn't flagged.
+
+What to do: open "Show Biggest Additions…" on the flagged backup, find the folder whose files keep changing (a cache,
+a database or a log under a source), and exclude it in the plan's Exclusions. Then forget the bloated snapshots and
+prune the repository, which also shrinks restic's local cache.
+
 Every restic run has its own log in `~/Library/Logs/Restorey/runs/<plan ID>/` (`Restorey-Dev` for Debug builds),
 with secrets redacted. A log starts with the restic command (values hidden) and ends with the outcome; a
 `forget` log holds one line per snapshot group, `Group host <host>, paths <paths>, tags <tags>: kept N,

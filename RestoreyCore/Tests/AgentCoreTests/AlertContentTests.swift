@@ -104,6 +104,24 @@ struct AlertContentTests {
         #expect(try #require(content(.noRecentSuccess, plan: plan, history: history)).title == "No backup in 1 day — Home")
     }
 
+    @Test func listingsGrowthNamesTheSizeAndWhereToLook() throws {
+        let home = plan()
+        var flagged = record(.backup, .success(snapshotID: "a"), planID: home.id)
+        flagged.listingsStored = 1_100_000_000
+        flagged.listingsGrowth = ListingsGrowth(bytes: 1_100_000_000, usual: 18_000_000)
+        var history = PlanRunHistory()
+        history.record(flagged)
+        let alert = try #require(content(.listingsGrowth, plan: home, history: history))
+        #expect(alert.title == "Unusually large backups — Home")
+        #expect(alert.body
+            == "This backup stored 1.1 GB of folder listings, about 61 times the usual 18 MB. History shows the backup.")
+        #expect(alert.playsSound)
+        #expect(alert.identifier == "alert.\(home.id.uuidString).listingsGrowth")
+        #expect(alert.threadIdentifier == "plan.\(home.id.uuidString)")
+        // Nothing to say when history holds no flagged backup.
+        #expect(content(.listingsGrowth, plan: home) == nil)
+    }
+
     @Test func notificationsOffIsNeverPosted() {
         #expect(content(.notificationsOff, plan: plan()) == nil)
     }
