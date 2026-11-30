@@ -104,6 +104,10 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     /// which the next warning backup is measured against. Set by `record(_:)`. State written before it existed takes
     /// it from `lastBackupRecord`.
     public var completeBackup: BackupSize?
+    /// The ID of the repository the history belongs to (`RepositoryConfig`), so a plan pointed at a different
+    /// repository isn't measured against the old one's backups. Nil until known, and in state written before it
+    /// existed. Omitted from JSON when nil.
+    public var repositoryID: String?
 
     public static let recentLimit = 50
 
@@ -137,7 +141,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
         case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
-        case lastReadBackAt, lastReadBackGroup
+        case lastReadBackAt, lastReadBackGroup, repositoryID
     }
 
     public init(from decoder: any Decoder) throws {
@@ -188,6 +192,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         pendingEarlierRemovalFailures = try c.decodeIfPresent(PendingRemovalFailures.self, forKey: .pendingEarlierRemovalFailures)
         completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
             ?? lastBackupRecord.flatMap { $0.shrink == nil ? BackupSize($0) : nil }
+        repositoryID = try c.decodeIfPresent(String.self, forKey: .repositoryID)
     }
 }
 

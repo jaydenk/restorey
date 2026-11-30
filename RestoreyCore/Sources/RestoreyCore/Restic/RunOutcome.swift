@@ -286,13 +286,24 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
     /// (`--read-data-subset`). Nil for a check of the structure alone, for every other run and for records written
     /// before it existed. Omitted from JSON when nil.
     public var readBackGroup: Int?
+    /// The bytes of folder listings (restic's tree packs in the local cache) this backup stored, from
+    /// `CachePacks`; nil when not measured, for every other run and for records written before it existed. Omitted
+    /// from JSON when nil.
+    public var listingsStored: Int64?
+    /// Set on a backup whose listings came out unusually large for the plan (`ListingsGrowth`). Nil for every other
+    /// run and for records written before it existed. Omitted from JSON when nil.
+    public var listingsGrowth: ListingsGrowth?
+    /// True for the first backup of a plan's repository, whose listings are as large as they will ever be and are never
+    /// flagged or used as a baseline. Omitted from JSON when false, and false for records written before it existed.
+    public var isFirstBackup: Bool
 
     public init(
         id: UUID, planID: UUID, operation: ResticOperation, trigger: RunTrigger,
         startedAt: Date, endedAt: Date, outcome: RunOutcome, summary: BackupSummary?, logFile: String,
         droppedLogLines: Int = 0, cloudOnlySkipped: CloudOnlyCount? = nil,
         markedNotForBackupSkipped: Int? = nil, unreadableItems: [UnreadableItem]? = nil,
-        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil, readBackGroup: Int? = nil
+        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil, readBackGroup: Int? = nil,
+        listingsStored: Int64? = nil, listingsGrowth: ListingsGrowth? = nil, isFirstBackup: Bool = false
     ) {
         self.id = id
         self.planID = planID
@@ -310,6 +321,9 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         self.biggestAdditions = biggestAdditions
         self.shrink = shrink
         self.readBackGroup = readBackGroup
+        self.listingsStored = listingsStored
+        self.listingsGrowth = listingsGrowth
+        self.isFirstBackup = isFirstBackup
     }
 
     /// True for the record of a `forget` that wasn't run because many more files couldn't be read than last time
@@ -325,6 +339,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, planID, operation, trigger, startedAt, endedAt, outcome, summary, logFile, droppedLogLines, cloudOnlySkipped
         case markedNotForBackupSkipped, unreadableItems, biggestAdditions, shrink, readBackGroup
+        case listingsStored, listingsGrowth, isFirstBackup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -345,6 +360,9 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         biggestAdditions = try c.decodeIfPresent(BiggestAdditions.self, forKey: .biggestAdditions)
         shrink = try c.decodeIfPresent(BackupShrink.self, forKey: .shrink)
         readBackGroup = try c.decodeIfPresent(Int.self, forKey: .readBackGroup)
+        listingsStored = try c.decodeIfPresent(Int64.self, forKey: .listingsStored)
+        listingsGrowth = try c.decodeIfPresent(ListingsGrowth.self, forKey: .listingsGrowth)
+        isFirstBackup = try c.decodeIfPresent(Bool.self, forKey: .isFirstBackup) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -365,6 +383,9 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(biggestAdditions, forKey: .biggestAdditions)
         try c.encodeIfPresent(shrink, forKey: .shrink)
         try c.encodeIfPresent(readBackGroup, forKey: .readBackGroup)
+        try c.encodeIfPresent(listingsStored, forKey: .listingsStored)
+        try c.encodeIfPresent(listingsGrowth, forKey: .listingsGrowth)
+        if isFirstBackup { try c.encode(isFirstBackup, forKey: .isFirstBackup) }
     }
 }
 

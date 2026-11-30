@@ -214,6 +214,34 @@ struct RunStateTests {
         #expect(text == #"{"endedAt":2000,"id":"00000000-0000-0000-0000-0000000000B2","logFile":"l.log","operation":{"dryRun":true,"type":"forget"},"outcome":{"type":"warning","unreadable":2},"planID":"00000000-0000-0000-0000-0000000000A1","startedAt":1000,"trigger":"retry"}"#)
     }
 
+    /// The folder-listings fields: state written without them decodes (nil, false); with them it round-trips; nil and
+    /// false are left out of the JSON.
+    @Test func listingsFieldsDecodeWithoutTheKeysAndRoundTripWithThem() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var record = makeRecord()
+        let plain = try encoder.encode(record)
+        let text = String(decoding: plain, as: UTF8.self)
+        #expect(!text.contains("listingsStored") && !text.contains("listingsGrowth") && !text.contains("isFirstBackup"))
+        let decoded = try JSONDecoder().decode(RunRecord.self, from: plain)
+        #expect(decoded.listingsStored == nil && decoded.listingsGrowth == nil && !decoded.isFirstBackup)
+
+        record.listingsStored = 600_000_000
+        record.listingsGrowth = ListingsGrowth(bytes: 600_000_000, usual: nil)
+        record.isFirstBackup = true
+        let full = try encoder.encode(record)
+        #expect(try JSONDecoder().decode(RunRecord.self, from: full) == record)
+        #expect(String(decoding: full, as: UTF8.self).contains(#""isFirstBackup":true"#))
+
+        var history = PlanRunHistory()
+        #expect(history.repositoryID == nil)
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: Data("{}".utf8)).repositoryID == nil)
+        history.repositoryID = "abc123"
+        let data = try encoder.encode(history)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""repositoryID":"abc123""#))
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: data) == history)
+    }
+
     /// Older state files have no `droppedLogLines`; a record with none dropped leaves the key out.
     @Test func droppedLogLinesDefaultsToZeroAndIsOmittedWhenZero() throws {
         let encoder = JSONEncoder()
