@@ -121,6 +121,8 @@ public struct BackupSummary: Codable, Sendable, Equatable {
     public var dataAddedPacked: Int
     public var totalFilesProcessed: Int
     public var totalBytesProcessed: Int
+    /// Tree blobs (folder listings) restic wrote for this backup (`tree_blobs`); 0 when the summary has none.
+    public var treeBlobs: Int
     /// Seconds.
     public var totalDuration: Double
     public var backupStart: Date?
@@ -130,7 +132,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
     public init(
         filesNew: Int = 0, filesChanged: Int = 0, filesUnmodified: Int = 0, dataAdded: Int = 0,
         dataAddedPacked: Int = 0, totalFilesProcessed: Int = 0, totalBytesProcessed: Int = 0,
-        totalDuration: Double = 0, backupStart: Date? = nil, backupEnd: Date? = nil, snapshotID: String? = nil
+        treeBlobs: Int = 0, totalDuration: Double = 0, backupStart: Date? = nil, backupEnd: Date? = nil, snapshotID: String? = nil
     ) {
         self.filesNew = filesNew
         self.filesChanged = filesChanged
@@ -139,6 +141,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         self.dataAddedPacked = dataAddedPacked
         self.totalFilesProcessed = totalFilesProcessed
         self.totalBytesProcessed = totalBytesProcessed
+        self.treeBlobs = treeBlobs
         self.totalDuration = totalDuration
         self.backupStart = backupStart
         self.backupEnd = backupEnd
@@ -153,6 +156,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         case dataAddedPacked = "data_added_packed"
         case totalFilesProcessed = "total_files_processed"
         case totalBytesProcessed = "total_bytes_processed"
+        case treeBlobs = "tree_blobs"
         case totalDuration = "total_duration"
         case backupStart = "backup_start"
         case backupEnd = "backup_end"
@@ -168,6 +172,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         dataAddedPacked = try c.decodeIfPresent(Int.self, forKey: .dataAddedPacked) ?? 0
         totalFilesProcessed = try c.decodeIfPresent(Int.self, forKey: .totalFilesProcessed) ?? 0
         totalBytesProcessed = try c.decodeIfPresent(Int.self, forKey: .totalBytesProcessed) ?? 0
+        treeBlobs = try c.decodeIfPresent(Int.self, forKey: .treeBlobs) ?? 0
         totalDuration = try c.decodeIfPresent(Double.self, forKey: .totalDuration) ?? 0
         // A malformed timestamp must not discard the counts and snapshot ID.
         backupStart = try? c.decodeIfPresent(Date.self, forKey: .backupStart)

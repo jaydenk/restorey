@@ -515,4 +515,65 @@ struct ResticInvocationAcceptanceTests {
         #expect(result.paths.contains("a.txt"))
         #expect(result.report.isEmpty)
     }
+
+    /// restic saves each pack file that holds folder listings into its cache as it uploads it, so the pack files a
+    /// backup adds to `<cache>/<repository id>/data` are the listings it stored (`CachePacks`). Their size is the sum
+    /// of the folders' `metadata_size_in_repo` plus a little per-pack overhead (headers), and an unchanged tree adds
+    /// next to nothing. This is the test that catches restic changing how it caches.
+    @Test func cacheGainsTheBackupsFolderListings() async throws {
+        let restic = try TestBinaries.requireRestic()
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("restorey-accept-listings-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let helper = dir.appendingPathComponent("fake-helper.sh")
+        try "#!/bin/sh\necho test-password-not-a-secret\n".write(to: helper, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+
+        let source = dir.appendingPathComponent("source")
+        for folder in 0..<200 {
+            for file in 0..<3 {
+                let url = source.appendingPathComponent("folder-\(folder)/file-\(file).txt")
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try "folder \(folder) file \(file)".write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
+        let plan = Plan.newHotPlan(
+            name: "T", repository: .raw(repository: dir.appendingPathComponent("repo").path, environmentNames: []),
+            origin: .created, hostLabel: "testhost", sources: [source.path], exclusions: [], now: Date())
+        let cache = dir.appendingPathComponent("cache")
+        let context = ResticContext(
+            cacheDirectory: cache, helperExecutable: helper,
+            credentialsFile: nil, rawEnvironment: [:], homeDirectory: dir)
+        let created = try await run(restic, makeInvocation(.initRepository, plan: plan, context: context), dir: dir, tag: "init")
+        #expect(created.status == 0, "\(created.stderr)")
+        let config = try await run(restic, makeInvocation(.catConfig, plan: plan, context: context), dir: dir, tag: "config")
+        #expect(config.status == 0, "\(config.stderr)")
+        let id = try #require(RepositoryConfig.id(fromCatConfig: config.stdout), "\(config.stdout)")
+        let data = CachePacks.dataFolder(cacheDirectory: cache, repositoryID: id)
+
+        struct Line: Decodable { let message_type: String; let action: String?; let metadata_size_in_repo: Int64? }
+        func listingsStored(_ output: String) -> Int64 {
+            output.split(separator: "\n")
+                .compactMap { try? JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+                .filter { $0.message_type == "verbose_status" && ["new", "modified"].contains($0.action ?? "") }
+                .reduce(0) { $0 + ($1.metadata_size_in_repo ?? 0) }
+        }
+
+        let before = try #require(CachePacks.list(data))
+        let first = try await run(restic, makeInvocation(.backup, plan: plan, context: context), dir: dir, tag: "backup1")
+        #expect(first.status == 0, "\(first.stderr)")
+        let middle = try #require(CachePacks.list(data))
+        let stored = CachePacks.storedBytes(before: before, after: middle)
+        let listings = listingsStored(first.stdout)
+        #expect(listings > 0)
+        #expect(stored > 0)
+        #expect(stored >= listings, "stored \(stored), listings \(listings)")
+        #expect(stored <= listings + 65_536, "stored \(stored), listings \(listings)")
+
+        let second = try await run(restic, makeInvocation(.backup, plan: plan, context: context), dir: dir, tag: "backup2")
+        #expect(second.status == 0, "\(second.stderr)")
+        let after = try #require(CachePacks.list(data))
+        #expect(CachePacks.storedBytes(before: middle, after: after) < 4_096)
+    }
 }

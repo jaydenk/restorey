@@ -318,7 +318,7 @@ struct RunStateTests {
         encoder.dateEncodingStrategy = .millisecondsSince1970
         let s = BackupSummary(filesNew: 1, totalDuration: 2, backupStart: Date(timeIntervalSince1970: 1), snapshotID: "x")
         #expect(String(decoding: try encoder.encode(s), as: UTF8.self) ==
-            #"{"backup_start":1000,"data_added":0,"data_added_packed":0,"files_changed":0,"files_new":1,"files_unmodified":0,"snapshot_id":"x","total_bytes_processed":0,"total_duration":2,"total_files_processed":0}"#)
+            #"{"backup_start":1000,"data_added":0,"data_added_packed":0,"files_changed":0,"files_new":1,"files_unmodified":0,"snapshot_id":"x","total_bytes_processed":0,"total_duration":2,"total_files_processed":0,"tree_blobs":0}"#)
     }
 
     @Test func recordPutsNewestFirstAndCapsAtFifty() {
