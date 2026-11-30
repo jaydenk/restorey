@@ -52,6 +52,14 @@ struct CachePacksTests {
         #expect(CachePacks.list(folder) == nil)
     }
 
+    @Test func anEntryNeedsAPathUnderTheBaseAndAReadableSize() {
+        #expect(CachePacks.entry(fullPath: "/b/ab/1", base: "/b", size: 10)?.0 == "ab/1")
+        #expect(CachePacks.entry(fullPath: "/b/ab/1", base: "/b", size: 10)?.1 == 10)
+        #expect(CachePacks.entry(fullPath: "/b/ab/1", base: "/b", size: nil) == nil)
+        #expect(CachePacks.entry(fullPath: "/other/ab/1", base: "/b", size: 10) == nil)
+        #expect(CachePacks.entry(fullPath: "/bb/ab/1", base: "/b", size: 10) == nil)
+    }
+
     @Test func theDataFolderIsUnderTheRepositoryID() {
         let url = CachePacks.dataFolder(cacheDirectory: URL(fileURLWithPath: "/c"), repositoryID: "abc")
         #expect(url.path == "/c/abc/data")

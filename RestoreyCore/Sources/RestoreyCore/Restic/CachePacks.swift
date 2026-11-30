@@ -37,11 +37,21 @@ public struct CachePacks: Sendable, Equatable {
                 continue
             }
             guard values.isRegularFile == true else { continue }
-            let full = url.resolvingSymlinksInPath().path
-            let relative = full.hasPrefix(base + "/") ? String(full.dropFirst(base.count + 1)) : url.lastPathComponent
-            sizes[relative] = Int64(values.fileSize ?? 0)
+            guard let (relative, size) = entry(fullPath: url.resolvingSymlinksInPath().path, base: base, size: values.fileSize)
+            else {
+                failed = true
+                continue
+            }
+            sizes[relative] = size
         }
         return failed ? nil : CachePacks(sizes: sizes)
+    }
+
+    /// A file's key (its path under `base`) and size, or nil when either can't be trusted: a path outside `base` would
+    /// collide with others on one key, and a size that couldn't be read must not count as 0.
+    static func entry(fullPath: String, base: String, size: Int?) -> (String, Int64)? {
+        guard let size, fullPath.hasPrefix(base + "/") else { return nil }
+        return (String(fullPath.dropFirst(base.count + 1)), Int64(size))
     }
 
     /// Bytes in the files of `after` that weren't in `before`: what was stored in between. A file removed in between
