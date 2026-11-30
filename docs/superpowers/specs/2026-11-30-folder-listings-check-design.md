@@ -58,7 +58,8 @@ watches the effect, not this cause.
 - **Which cache folder.** restic names a repository's cache folder after the repository's ID
   (`<cache dir>/<id>/data/<2 hex>/<pack id>`). The agent learns the ID with `restic cat config` (its JSON `id`; no
   lock) the first time a backup of the plan needs it, and keeps it in the plan's run state
-  (`PlanRunHistory.repositoryID`). It is forgotten when the plan's repository settings change. A repository replaced
+  (`PlanRunHistory.repositoryID`); a plan's repository address never changes (a different repository is a new plan,
+  `PlanEdit`). A repository replaced
   at the same address keeps the old ID, and its folder then gains nothing in a backup whose summary says it added
   folder listings (`tree_blobs` > 0): that backup's figure is nil (not 0, which would look normal), and the ID is
   forgotten so the next backup reads it again.
@@ -109,8 +110,7 @@ The result is kept on the run record (`RunRecord.listingsGrowth`: this backup's 
   to within a few kilobytes (pack headers) of the per-folder `metadata_size_in_repo` sum Restorey adds up today; a
   second, unchanged backup stores close to nothing. This is the test that catches restic changing how it caches.
 - Measurement: files removed during the run don't count; a missing folder counts as empty; a listing failure gives
-  nil; a replaced repository (folder gains nothing, `tree_blobs` > 0) gives nil and forgets the ID; changing the
-  plan's repository forgets it.
+  nil; a replaced repository (folder gains nothing, `tree_blobs` > 0) gives nil and forgets the ID.
 - Rule table: first backup; fewer than 3 in the baseline at 400 MB (no) and 600 MB (yes); 99 MB at 50× (no);
   120 MB at 5× (yes) and at 4.9× (no); ten bloated backups in a row all flagged; one bloated then normal (flagged once);
   records without the figure skipped in the baseline.
