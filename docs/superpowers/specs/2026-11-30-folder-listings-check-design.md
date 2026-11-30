@@ -1,7 +1,9 @@
 # Unusually large folder listings: a check after each backup — design
 
 30 Nov 2026. Owner asked on 27 Nov 2026 to prevent the restic cache building up ("38 GB is too much"); thresholds
-approved 30 Nov 2026 ("yep"); restic reporting the figure itself chosen 30 Nov 2026 ("option 1").
+approved 30 Nov 2026 ("yep"). Owner first chose a restic patch for the figure ("option 1"), then, unsure about
+carrying another patch, chose measuring what the cache gains instead (30 Nov 2026, "yes"). Design approved 30 Nov
+2026 ("looks good").
 
 ## Why
 
@@ -35,29 +37,42 @@ watches the effect, not this cause.
 - A warning on every backup of a new plan, or on a one-off legitimate change (a large folder moved) more than once.
 - A flagged backup counted as a failure: it saved everything; it is information that needs attention.
 
-## Approaches considered (owner chose 1)
+## Approaches considered (owner chose 3)
 
-1. **restic reports the size (chosen).** restic's summary already totals the listings' bytes
-   (`ItemStats.TreeSizeInRepo`, `internal/archiver/archiver.go:43` in 0.20.0) but only adds it into
-   `data_added_packed`. Three lines in our patch output it. Exact on every backup, and independent of restic's
-   per-item lines, which item B (their cost) may remove.
+1. **restic reports the size.** restic's summary already totals the listings' bytes (`ItemStats.TreeSizeInRepo`,
+   `internal/archiver/archiver.go:43` in 0.20.0) but only adds it into `data_added_packed`; three lines in our patch
+   would output it. Exact, but one more change to carry on every restic upgrade (not in restic's master, and no open
+   issue asks for it, checked 30 Nov 2026). Set aside by the owner.
 2. **Use Restorey's own sum** (`BiggestAdditions.listingsBytesAdded`, each folder's `metadata_size_in_repo` from the
-   per-item lines). No restic change, but partial when lines are dropped and gone if B removes them.
+   per-item lines). No restic change, but partial when lines are dropped and gone if item B removes them.
+3. **Measure what the cache gains (chosen).** restic saves every pack of folder listings into its cache as it
+   uploads it (`internal/backend/cache/backend.go:49–74` in 0.20.0: `autoCacheTypes` stores a pack file whose handle
+   `IsMetadata`, which the tree packer sets, `packer_manager.go:252`). So the pack files that appear in the
+   repository's cache folder during a backup are exactly the listings that backup stored. No restic change, no
+   dependence on per-item lines, and it measures the thing that grew.
 
 ## Design
 
-### restic: `0.20.0-restorey.3`
+### The measurement
 
-`patches/restic-0.20.0-restorey.3.patch` replaces `.2`: everything in `.2`, plus a `metadata_added_packed` field in
-the backup summary (`summaryOutput` in `internal/ui/backup/json.go`), set from `summary.ItemStats.TreeSizeInRepo`.
-Nothing else changes; `data_added_packed` keeps its meaning. A Go test alongside the patch checks the field is
-written with that value. `Version`, `fetch-binaries.sh` (including its `go test` filter), `verify-bundle.sh`,
-`THIRD_PARTY_NOTICES`, `App/Credits.rtf` and the README move to `.3`.
+- **Which cache folder.** restic names a repository's cache folder after the repository's ID
+  (`<cache dir>/<id>/data/<2 hex>/<pack id>`). The agent learns the ID with `restic cat config` (its JSON `id`; no
+  lock) the first time a backup of the plan needs it, and keeps it in the plan's run state
+  (`PlanRunHistory.repositoryID`). It is forgotten when the plan's repository settings change. A repository replaced
+  at the same address keeps the old ID, and its folder then gains nothing in a backup whose summary says it added
+  folder listings (`tree_blobs` > 0): that backup's figure is nil (not 0, which would look normal), and the ID is
+  forgotten so the next backup reads it again.
+- **What is counted.** Before restic starts, the agent lists the file names under `<id>/data`; after restic exits,
+  it lists them again and adds up the sizes of the files that are new. Files restic removed meanwhile (it drops
+  cached packs that are no longer in the index) don't count either way. A folder that doesn't exist yet counts as
+  empty.
+- **When.** Backups that made a snapshot only. The figure goes on the run record (`RunRecord.listingsStored: Int64?`);
+  nil when it couldn't be measured (no ID, a listing failed), and on records written before this. The run log gets
+  one line: "Folder listings stored: 18.4 MB".
 
 ### The rule
 
-`BackupSummary` gains `metadataAddedPacked: Int64?`: nil when restic didn't give it (an older restic, a record written
-before this). Each backup that made a snapshot and has the figure is measured, in the runner, against the plan's
+Each backup that made a snapshot and has the figure is measured, in the runner, against the plan's
 **baseline**: the figures of up to the last 10 earlier backups that have one, are not the plan's first backup, and
 were not flagged themselves.
 
@@ -89,20 +104,24 @@ The result is kept on the run record (`RunRecord.listingsGrowth`: this backup's 
 
 ## Tests
 
-- Go (with the patch): the summary carries `metadata_added_packed` equal to `TreeSizeInRepo`.
-- Real restic, local repository (`ResticInvocationAcceptanceTests`; no B2): the summary's field is present, and equals
-  the sum of the per-folder `metadata_size_in_repo` Restorey adds up today (the two sources agree).
+- Real restic, local repository (`ResticInvocationAcceptanceTests`; no B2), with `--cache-dir` in a temp folder:
+  `cat config` gives the ID that names the cache folder; after a backup, the new pack files under `<id>/data` add up
+  to within a few kilobytes (pack headers) of the per-folder `metadata_size_in_repo` sum Restorey adds up today; a
+  second, unchanged backup stores close to nothing. This is the test that catches restic changing how it caches.
+- Measurement: files removed during the run don't count; a missing folder counts as empty; a listing failure gives
+  nil; a replaced repository (folder gains nothing, `tree_blobs` > 0) gives nil and forgets the ID; changing the
+  plan's repository forgets it.
 - Rule table: first backup; fewer than 3 in the baseline at 400 MB (no) and 600 MB (yes); 99 MB at 50× (no);
   120 MB at 5× (yes) and at 4.9× (no); ten bloated backups in a row all flagged; one bloated then normal (flagged once);
   records without the figure skipped in the baseline.
-- `BackupSummary` decodes with and without the field; an old `state.json` loads.
+- An old `state.json` and old run records (no figure, no ID) load.
 - Alert raise and clear, the repeat timing, and that a flagged backup is not a failure (no `/fail`, `lastSuccessAt`
   moves).
 - History row kind and note wording; Diagnostics line and its place in the copied text.
 
 ## Left to the builder
 
-Byte units (follow `DisplayFormat.size` and `BiggestAdditionsText`'s thresholds), the exact Australian English
+How the ID is fetched (its own restic step or folded into the backup step), byte units (follow `DisplayFormat.size` and `BiggestAdditionsText`'s thresholds), the exact Australian English
 wording, the record's coding keys, and where the cache measurement lives in the agent.
 
 ## My calls (owner to check)
@@ -112,3 +131,4 @@ wording, the record's coding keys, and where the cache measurement lives in the 
 - The existing alert repeat timing (now, 1 h, 6 h, then daily) rather than once a day.
 - History shows it amber like a warning; the outcome text stays "Backed up".
 - The cache size is the whole restic cache folder (all repositories), not just the plan's.
+- A figure that can't be trusted is nil, never 0, so a broken measurement can't pass as a normal backup.
