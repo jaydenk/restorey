@@ -51,6 +51,12 @@ public func activeConditions(history: PlanRunHistory, plan: Plan, now: Date) -> 
 extension PlanRunHistory {
     /// The growth flagged on the newest backup record that has a folder-listings figure; nil when that record wasn't
     /// flagged or no record has a figure.
+    ///
+    /// Read from `recent` alone: a flagged record that ages out of it with no figure since clears the alert, with no
+    /// carry-over through `activeAlerts` as `backupFailed` has. That is acceptable because the alert is information,
+    /// not a failure: a flagged record pushed out of the 50 by records with no figure means no backup since has been
+    /// measured (unchanged backups, no ID, a cache that couldn't be read), so nothing says the growth is still
+    /// happening, and the next backup that is measured and flagged raises it again at once.
     public var newestListingsGrowth: ListingsGrowth? {
         recent.first { $0.operation == .backup && $0.listingsStored != nil }?.listingsGrowth
     }

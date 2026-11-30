@@ -294,6 +294,9 @@ final class RunnerFixture: Sendable {
             speedTester: speedTester, listingsThresholds: listingsThresholds)
         let runner = PlanRunner(dependencies: dependencies)
         await runner.recoverAfterStart()
+        // The launch's cache measurement pushes a status of its own: waited for here, so a test counting pushes starts
+        // from a quiet agent rather than racing it.
+        await runner.cacheSizeMeasured()
         await state.attach(runner: runner)
 
         let fixture = RunnerFixture(

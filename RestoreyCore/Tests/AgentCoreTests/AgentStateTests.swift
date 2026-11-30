@@ -748,6 +748,26 @@ struct AgentStateTests {
         #expect(await reloaded.status().network == .defaults, "the network rules are untouched")
     }
 
+    /// The cache size the meter measured goes out in the status, pushed once when it changes and not again for the
+    /// same figure (final review M4).
+    @Test func theResticCacheSizeIsInTheStatusAndPushedOnlyWhenItChanges() async throws {
+        let dir = try TempDirectory()
+        let state = await Self.makeState(dir)
+        #expect(await state.status().resticCacheBytes == nil, "nil until measured")
+        let pushes = Mutex<[AgentStatus]>([])
+        await state.setStatusObserver { status in pushes.withLock { $0.append(status) } }
+
+        await state.noteResticCacheBytes(38_000_000_000)
+        #expect(await state.status().resticCacheBytes == 38_000_000_000)
+        #expect(pushes.withLock { $0 }.map(\.resticCacheBytes) == [38_000_000_000])
+
+        await state.noteResticCacheBytes(38_000_000_000)
+        #expect(pushes.withLock { $0 }.count == 1, "the same figure isn’t pushed again")
+
+        await state.noteResticCacheBytes(1_000)
+        #expect(pushes.withLock { $0 }.map(\.resticCacheBytes) == [38_000_000_000, 1_000])
+    }
+
     @Test func configWriteFailureRestoresTheOldSecrets() async throws {
         let dir = try TempDirectory()
         let clock = TestClock()

@@ -214,6 +214,19 @@ struct PlanOverviewTests {
         #expect(overview.nextBackup == .init(value: "Today at 15:16", detail: nil))
     }
 
+    /// The folder-listings alert reaches the headline the way the check-in alert does: "Needs attention", with the
+    /// menu's sentence as the reason, in amber (final review I1).
+    @Test func unusuallyLargeBackupsNeedAttention() {
+        let flagged = Self.overview(Self.status(alerts: [.listingsGrowth]))
+        #expect(flagged.headline == "Needs attention")
+        #expect(flagged.reason == "Unusually large backups: see History")
+        #expect(flagged.severity == .warning)
+        let plain = Self.overview(Self.status())
+        #expect(plain.headline == "Up to date")
+        #expect(plain.reason == nil)
+        #expect(plain.severity == nil)
+    }
+
     /// Ruling R1 (b), exhaustively (re-review N1): over every phase, every combination of the alerts that colour a
     /// plan, a backup absent, good or with a warning, a failed run known or not, and every kit state, a coloured
     /// headline always comes with its reason or is the reason itself. Also with the agent unable to answer.
@@ -225,7 +238,7 @@ struct PlanOverviewTests {
             .skipped(.onBattery), .skipped(.agentUpdating), .skipped(.volumeNotMounted("Photos")),
         ]
         let colouring: [AlertCondition] = [
-            .backupFailed, .noRecentSuccess, .checkInRejected, .checkFailed, .configurationError,
+            .backupFailed, .noRecentSuccess, .checkInRejected, .checkFailed, .configurationError, .listingsGrowth,
         ]
         let alertSets = (0..<(1 << colouring.count)).map { mask in
             colouring.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)

@@ -421,6 +421,22 @@ struct MenuPresentationTests {
         #expect(content.icon == .warning)
     }
 
+    /// The folder-listings alert drives the plan line and the icon as the notification does, so it is seen with
+    /// notifications off (final review I1). Never an error: the backups succeeded.
+    @Test func unusuallyLargeBackups() {
+        let plan = Self.plan()
+        let content = Self.make(Self.status([Self.line(plan, alerts: [.listingsGrowth])]))
+        #expect(content.plans[0].status == "Backed up at 14:16")
+        #expect(content.plans[0].detail == "Unusually large backups: see History")
+        #expect(content.plans[0].severity == .warning)
+        #expect(content.icon == .warning)
+
+        let without = Self.make(Self.status([Self.line(plan)]))
+        #expect(without.plans[0].detail?.contains("Unusually large") != true)
+        #expect(without.plans[0].severity == nil)
+        #expect(without.icon == .ok)
+    }
+
     // MARK: Errors
 
     @Test func fullDiskAccessMissing() {

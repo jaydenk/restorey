@@ -69,6 +69,9 @@ extension PlanRunner {
             await deps.state.endMeasurement(planID: plan.id)
             measurementEnded(planID: plan.id, handle: handle)
         }
+        // The cache's size for Diagnostics, once per launch: after recovery's restic, in a task of its own that no run
+        // waits for (`measureCacheSize`).
+        measureCacheSize()
     }
 
     private func skippedUnlock(_ plan: Plan, reason: String) {

@@ -144,6 +144,44 @@ struct ListingsRunnerTests {
         #expect(try #require(next.listingsStored) > 0)
     }
 
+    /// A repository created at the plan's address is a new repository with a new ID: the one kept is forgotten, so it
+    /// is read after the next backup rather than naming a folder restic no longer writes (final review I2).
+    @Test func creatingTheRepositoryForgetsAKeptID() async throws {
+        let f = try await RunnerFixture.make(createRepository: false)
+        defer { f.remove() }
+        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = String(repeating: "ab", count: 32) }
+        _ = try await f.runner.createRepository(planID: f.planID)
+        #expect(await f.history().repositoryID == nil)
+    }
+
+    /// A stale ID whose cache folder doesn't exist: the folder is empty before the backup and still empty after one
+    /// that stored folder listings, so restic writes elsewhere. No figure, and the ID is forgotten and read again, so
+    /// the check doesn't go quiet for good (final review I2).
+    @Test func aStaleIDWithNoCacheFolderIsForgotten() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        try Self.addFolders(f, "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let id = try #require(await f.history().repositoryID)
+
+        let stale = String(repeating: "cd", count: 32)
+        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = stale }
+        try Self.addFolders(f, "two")
+        let replaced = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = replaced.outcome else {
+            Issue.record("expected success, got \(replaced.outcome)")
+            return
+        }
+        #expect(try #require(replaced.summary).treeBlobs > 0)
+        #expect(replaced.listingsStored == nil, "nil, never a 0 that would look normal")
+        #expect(replaced.listingsGrowth == nil)
+        #expect(await f.history().repositoryID == id, "forgotten, and read again after the backup")
+
+        try Self.addFolders(f, "three")
+        let next = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(try #require(next.listingsStored) > 0)
+    }
+
     @Test func aClearedCacheGivesNoFigure() async throws {
         let f = try await RunnerFixture.make(listingsThresholds: .init(minimumBytes: 1, earlyBytes: 1, ratio: 1))
         defer { f.remove() }
@@ -224,6 +262,48 @@ struct ListingsRunnerTests {
         #expect(f.agentLog.value.contains {
             $0.contains(f.planID.uuidString) && $0.contains("\(bytes) bytes") && $0.contains("folder listings")
         })
+    }
+}
+
+/// The size of restic's whole cache folder for Diagnostics (final review I3): measured once at launch, and at the end
+/// of each backup's turn of the queue, after its maintenance, where a prune is what shrinks the cache.
+extension ListingsRunnerTests {
+    static func cacheSize(_ f: RunnerFixture) throws -> Int64 {
+        try #require(CachePacks.list(f.cache)).sizes.values.reduce(0, +)
+    }
+
+    @Test func theCacheIsMeasuredAfterAPruneEvenWithinTheHour() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        try Self.addFolders(f, "one")
+        // Half an hour short of a week from the plan's creation, when its first prune is due.
+        f.clock.advance(7 * 86_400 - 30 * 60)
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        await f.runner.cacheSizeMeasured()
+        #expect(!(await f.operations()).contains(.prune))
+        #expect(await f.state.status().resticCacheBytes == (try Self.cacheSize(f)))
+
+        try Self.addFolders(f, "two")
+        f.clock.advance(31 * 60)
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(await f.operations().contains(.prune))
+        await f.runner.cacheSizeMeasured()
+        #expect(
+            await f.state.status().resticCacheBytes == (try Self.cacheSize(f)),
+            "measured after the prune, though the last measurement was within the hour")
+    }
+
+    @Test func theAgentMeasuresTheCacheOnceAtLaunch() async throws {
+        let f = try await RunnerFixture.make(createRepository: false)
+        defer { f.remove() }
+        await f.runner.cacheSizeMeasured()
+        let atLaunch = try #require(await f.state.status().resticCacheBytes, "measured at launch, before any backup")
+
+        try Data(count: 1000).write(to: f.cache.appendingPathComponent("later"))
+        f.clock.advance(2 * 3600)
+        await f.runner.recoverAfterStart()
+        await f.runner.cacheSizeMeasured()
+        #expect(await f.state.status().resticCacheBytes == atLaunch, "once: a second call only waits for the first")
     }
 }
 

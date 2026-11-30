@@ -30,6 +30,14 @@ struct ListingsGrowthTests {
         #expect(ListingsGrowth.of(bytes: 99 * mb, isFirstBackup: false, baseline: baseline) == nil)
     }
 
+    /// "Over 100 MB" (spec): exactly 100 MB isn't, whatever the multiple; a byte more is.
+    @Test func theMinimumIsStrictlyOver() {
+        let baseline = Array(repeating: 1 * mb, count: 5)
+        #expect(ListingsGrowth.of(bytes: 100_000_000, isFirstBackup: false, baseline: baseline) == nil)
+        #expect(ListingsGrowth.of(bytes: 100_000_001, isFirstBackup: false, baseline: baseline)
+            == ListingsGrowth(bytes: 100_000_001, usual: 1 * mb))
+    }
+
     @Test func fiveTimesTheUsual() {
         let baseline = [20 * mb, 22 * mb, 24 * mb]
         #expect(ListingsGrowth.of(bytes: 110 * mb, isFirstBackup: false, baseline: baseline)

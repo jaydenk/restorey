@@ -901,11 +901,12 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
 - **Diagnostics**, only when the icon is Option-clicked (as Apple's Wi-Fi and Bluetooth extras do): "Restorey 0.1.0
   (11)", the background process's version or state, "restic cache: 38 GB" (the size of restic's whole cache
   folder, which grows with the repository's size; "not measured yet" until the background process has measured it,
-  which it does at most once an hour, after a backup), "Show Last Run Log" (the newest run's log), "Show Logs in
-  Finder" and "Copy Diagnostics" (the versions, macOS and everything the menu shows, in full, on the clipboard).
-  Nothing in it changes a backup or a setting. The section comes with the click and stays until the menu closes;
-  NSMenu reports no change of modifier keys while it is open, and an Option alternate (`isAlternate`) only swaps
-  one existing item for another, so holding Option after opening doesn't add it.
+  which it does when it starts and after each backup and its maintenance, at most once an hour except after a
+  prune), "Show Last Run Log" (the newest run's log), "Show Logs in Finder" and "Copy Diagnostics" (the versions,
+  macOS and everything the menu shows, in full, on the clipboard). Nothing in it changes a backup or a setting. The
+  section comes with the click and stays until the menu closes; NSMenu reports no change of modifier keys while it
+  is open, and an Option alternate (`isAlternate`) only swaps one existing item for another, so holding Option after
+  opening doesn't add it.
 - **Open Restorey** (no shortcut), which opens the main window, **Settings…** (⌘,), which opens Settings, the
   Debug-only **Developer…**, and **Quit Restorey** (⌘Q).
 
@@ -1112,17 +1113,22 @@ run only with `RESTOREY_MEASURE_16D=1`).
 
 ### Unusually large folder listings
 
-Each backup writes a run-log line, `Folder listings stored: 1.1 GB`: the size of the folder listings (tree data)
-the backup added, measured from the new pack files under restic's cache for the repository (`cache/<repository ID>/data`).
-When a backup stores far more than the plan's usual (at least 100 MB and 5 times the median of the last ten backups
-that weren't themselves flagged, or, with fewer than three to compare with, more than 500 MB), Restorey flags it. It is
-information, not a failure: the backup still counts as a success, `lastSuccessAt` moves, retention runs as usual and
-no `/fail` ping is sent. Each plan's first backup after the repository ID is learned isn't measured (the cache was
-empty before it, so its figure would say nothing), and a backup with no figure neither raises nor clears the flag.
+Each backup with a figure writes a run-log line, `Folder listings stored: 1.1 GB`: the size of the folder listings
+(tree data) the backup added, measured from the new pack files under restic's cache for the repository
+(`cache/<repository ID>/data`). When a backup stores far more than the plan's usual (over 100 MB and at least 5 times
+the median of the last ten backups that weren't themselves flagged, or, with fewer than three to compare with, more
+than 500 MB), Restorey flags it. It is information, not a failure: the backup still counts as a success,
+`lastSuccessAt` moves, retention runs as usual and no `/fail` ping is sent. The repository ID is read after a backup,
+so the backup during which it is read isn't measured (there was no ID before it); the next one is. A backup with no
+figure (also one after the cache was cleared, or after the repository was replaced, when the ID is read again) writes
+no line and neither raises nor clears the flag.
 
 - **History**: the row turns amber, the outcome stays "Backed up", and the note reads "Folder listings 1.1 GB, about
   61 times the usual 18 MB" ("…, unusually large for this plan" when there are too few earlier backups to give a usual
   size). "Show Biggest Additions…" stays.
+- **Menu and Overview**: while the flag stands, the plan's line and its Overview reason read "Unusually large
+  backups: see History" in amber, the Overview headline says "Needs attention" and the menu bar icon shows a warning,
+  with notifications on or off.
 - **Notification**: "Unusually large backups — <plan>" says the size and the usual size, and that History shows the
   backup. It repeats on the usual alert timing (now, after 1 hour, after 6 hours, then every 24 hours) until a
   backup with a figure isn't flagged.

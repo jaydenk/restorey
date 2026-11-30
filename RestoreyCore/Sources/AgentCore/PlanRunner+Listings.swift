@@ -51,22 +51,31 @@ extension PlanRunner {
                 + "measured: \(problem)")
     }
 
-    /// Measures restic's cache folder for Diagnostics (hourly at most) in a task of its own, once a backup's record is
-    /// committed: never before restic starts, and not holding up the repository's queue. Only the stored number reaches
+    /// Measures restic's cache folder for Diagnostics in a task of its own: once when the agent starts, after recovery
+    /// (`recover`), and at the end of each backup's turn of the repository's queue, after its maintenance, whichever
+    /// way the turn ends (`backupSlot`). Never on the status path, and never holding up a backup's restic or the
+    /// queue. Hourly at most, except after a turn in which a prune ran (`afterPrune`): that is what
+    /// shrinks the cache, so the figure is taken then however recent the last one is. Only the stored number reaches
     /// the status.
-    func measureCacheSize() {
+    func measureCacheSize(afterPrune: Bool = false) {
         let meter = cacheMeter
         let state = deps.state
-        Task.detached(priority: .utility) {
-            await meter.measureIfDue()
+        let previous = cacheMeasurement
+        cacheMeasurement = Task.detached(priority: .utility) {
+            await previous?.value
+            await meter.measureIfDue(force: afterPrune)
             if let bytes = await meter.bytes { await state.noteResticCacheBytes(bytes) }
         }
     }
 
-    /// The repository's cache folder now, right before restic starts. Nil without an ID, when the folder can't be read,
-    /// and when it is empty or missing: the cache was cleared (macOS purging ~/Library/Caches, or the person clearing
-    /// it), so restic downloads the parent snapshot's folder listings again during the backup, and counting them as
-    /// stored would flag an ordinary backup. The ID is kept; the next backup, with the cache filled again, is measured.
+    /// Waits for the cache measurements started so far to reach the state.
+    func cacheSizeMeasured() async {
+        await cacheMeasurement?.value
+    }
+
+    /// The repository's cache folder now, right before restic starts. Nil without an ID, and when the folder can't be
+    /// read. An empty or missing folder is kept: `listingsMeasured` gives it no figure, but lists it again after the
+    /// backup.
     func listingsBefore(repositoryID: String?, plan: Plan) -> ListingsBefore? {
         guard let repositoryID else { return nil }
         let folder = CachePacks.dataFolder(cacheDirectory: deps.cacheDirectory, repositoryID: repositoryID)
@@ -75,19 +84,21 @@ extension PlanRunner {
                 + "listings aren’t measured")
             return nil
         }
-        guard !packs.sizes.isEmpty else {
-            deps.agentInfo("restic’s cache for plan \(plan.id.uuidString) is empty before its backup (cleared?), so this "
-                + "backup’s folder listings aren’t measured")
-            return nil
-        }
         return ListingsBefore(repositoryID: repositoryID, dataFolder: folder, packs: packs)
     }
 
     /// What the backup stored of folder listings, once restic has exited and before its record is committed, so the
     /// history read here is still the one from before it. Nil (never 0) for a backup that made no snapshot, one with no
-    /// `before`, or when the folder can't be listed again. A folder that gained nothing in a backup whose summary says
-    /// it wrote folder listings is the cache of a repository that was at this address before (it kept the old ID): nil
-    /// too, and the ID is forgotten so it is read again after this backup.
+    /// `before`, or when the folder can't be listed again.
+    ///
+    /// A folder that was empty or missing before the backup gives nil too: the cache was cleared (macOS purging
+    /// ~/Library/Caches, or the person clearing it), so restic downloads the parent snapshot's folder listings again
+    /// during the backup, and counting them as stored would flag an ordinary backup. The ID is kept, and the next
+    /// backup, with the cache filled again, is measured.
+    ///
+    /// A folder that gained nothing in a backup whose summary says it wrote folder listings, whether it had packs before
+    /// or none, isn't the one restic writes: the cache of a repository that was at this address before (it kept the old
+    /// ID). Nil, and the ID is forgotten, so it is read again after this backup and the check doesn't go quiet for good.
     func listingsMeasured(
         _ before: ListingsBefore?, outcome: RunOutcome, summary: BackupSummary?, plan: Plan
     ) async -> ListingsMeasurement? {
@@ -106,7 +117,15 @@ extension PlanRunner {
                     + "repository may have been replaced, so its ID is read again at the next backup")
             return nil
         }
+        guard !before.packs.sizes.isEmpty else {
+            deps.agentInfo("restic’s cache for plan \(plan.id.uuidString) was empty before its backup (cleared?), so this "
+                + "backup’s folder listings aren’t measured")
+            return nil
+        }
         guard let history = try? await deps.state.runInputs(plan.id).history else { return nil }
+        // Measuring starts only after a backup that saved data (the ID is read then), so a measured backup is never the
+        // plan's first as things stand. Kept as a guard: the rule must never flag, or take into its baseline, the backup
+        // that stored the whole tree, whatever changes in when the ID is read.
         let isFirstBackup = history.lastSnapshotAt == nil
         let growth = ListingsGrowth.of(
             bytes: stored, isFirstBackup: isFirstBackup, baseline: ListingsGrowth.baseline(history.recent),

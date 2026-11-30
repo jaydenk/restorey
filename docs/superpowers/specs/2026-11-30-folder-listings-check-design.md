@@ -72,7 +72,12 @@ watches the effect, not this cause.
   speed test. A folder that is empty or missing before the backup gives no figure (nil): the cache was cleared
   (macOS purging ~/Library/Caches, or the person clearing it), so restic downloads the parent snapshot's tree packs
   again during the backup, and counting them would flag an ordinary backup. The ID is kept, and the next backup is
-  measured.
+  measured. An empty or missing folder is still listed after the backup: if it is still empty and the summary says the
+  backup added folder listings, the ID is forgotten as for a replaced repository (the figure stays nil). Creating the
+  repository (`restic init`) forgets any ID kept for the plan too.
+- **A repository shared with a client that prunes.** When another restic client prunes the repository, restic drops
+  the cached packs that prune rewrote and downloads the parent snapshot's folder listings again during the next
+  backup, which can give that backup one false flag; it stays out of the baseline, so the usual figure is unaffected.
 - **When.** Backups that made a snapshot only. The figure goes on the run record (`RunRecord.listingsStored: Int64?`);
   nil when it couldn't be measured (no ID, a listing failed), and on records written before this. The run log gets
   one line: "Folder listings stored: 18.4 MB".
@@ -100,14 +105,19 @@ The result is kept on the run record (`RunRecord.listingsGrowth`: this backup's 
 - **History**: the row is amber (`HistoryRow.Kind.warning`), the outcome stays "Backed up", and the note says
   "Folder listings 1.1 GB, about 60 times the usual 18 MB" (or "…, unusually large for this plan" with no median).
   The existing "Show Biggest Additions…" stays.
+- **Menu and Overview** (final review, 30 Nov 2026): while the alert stands, the plan's line reads "Unusually large
+  backups: see History" at warning severity, which also colours the Overview headline ("Needs attention", with that
+  reason) and the menu bar icon, with notifications on or off.
 - **Notification**: a new `AlertCondition.listingsGrowth`, raised while the plan's newest backup with the figure is
   flagged, cleared by the next one that isn't (backups without the figure neither raise nor clear it). It follows the
   existing repeat rule (`shouldNotify`: at once, then 1 h, 6 h, then every 24 h). Title "Unusually large backups —
   <plan>", body naming the size and the usual size, and that History shows the backup. Never a failure: no `/fail`
   ping, `lastSuccessAt` unaffected, retention unaffected.
 - **Diagnostics** (Option-click menu, and Copy Diagnostics): a line "restic cache: 38 GB", the total size of the
-  agent's restic cache folder. The agent measures it after a run ends, at most once an hour (it is a few thousand
-  pack files), and sends it in its status; nil until measured.
+  agent's restic cache folder. The agent measures it once when it starts (after recovery) and at the end of each
+  backup's turn of the repository's queue, after the maintenance, however the turn ends; at most once an hour (it is
+  a few thousand pack files), except after a turn in which a prune ran, which is what shrinks the cache. It is never
+  measured while the status is built, and sent in the status; nil until measured.
 
 ## Tests
 

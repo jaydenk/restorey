@@ -7,7 +7,7 @@ import Foundation
 /// The rule is relative to the plan's own history, so a plan that has always had big listings isn't flagged for them:
 ///
 /// - the first backup is never flagged: it stores everything, so its listings are as large as they will ever be;
-/// - under `minimumBytes` (100 MB) nothing is flagged, however large the multiple;
+/// - a backup not over `minimumBytes` (100 MB) is never flagged, however large the multiple;
 /// - a plan with fewer than `minimumBaseline` (3) earlier backups to compare with has no usual figure yet, so it is
 ///   flagged only above `earlyBytes` (500 MB);
 /// - otherwise a backup is flagged when its listings are at least `ratio` (5) times the median of the last
@@ -67,15 +67,15 @@ public struct ListingsGrowth: Codable, Sendable, Equatable {
     }
 
     /// The growth of a backup that stored `bytes` of folder listings, against `baseline` (the figures from
-    /// `baseline(_:)`); nil when it isn't one: the first backup, under `minimumBytes`, under `earlyBytes` when there are
-    /// too few figures for a usual one, or under `ratio` times the usual one.
+    /// `baseline(_:)`); nil when it isn't one: the first backup, one not over `minimumBytes`, one not over `earlyBytes`
+    /// when there are too few figures for a usual one, or one under `ratio` times the usual one.
     ///
     /// The usual figure is the median; of an even count, the lower of the two middle values, so a figure is only ever
     /// compared with the size of a backup that really happened.
     public static func of(
         bytes: Int64, isFirstBackup: Bool, baseline: [Int64], thresholds: Thresholds = .standard
     ) -> ListingsGrowth? {
-        guard !isFirstBackup, bytes >= thresholds.minimumBytes else { return nil }
+        guard !isFirstBackup, bytes > thresholds.minimumBytes else { return nil }
         guard baseline.count >= minimumBaseline else {
             return bytes > thresholds.earlyBytes ? ListingsGrowth(bytes: bytes, usual: nil) : nil
         }

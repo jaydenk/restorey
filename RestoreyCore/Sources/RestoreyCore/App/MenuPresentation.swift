@@ -577,6 +577,9 @@ public enum MenuPresentation {
             if reason != .agentUpdating { facts.severity = max(facts.severity ?? .warning, .warning) }
         }
         if alerts.contains(.checkInRejected) { flag("The check-in service rejected the last ping", .warning) }
+        // Information, never a failure: the backups saved everything (spec 2026-11-30-folder-listings-check). Here so the
+        // icon and the Overview show it as `NotificationSettings` promises, with notifications off too.
+        if alerts.contains(.listingsGrowth) { flag("Unusually large backups: see History", .warning) }
         if alerts.contains(.checkFailed) { flag("The repository check failed", .error) }
         if alerts.contains(.configurationError) { flag("There’s a problem with this plan’s settings", .error) }
         return facts

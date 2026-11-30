@@ -101,10 +101,13 @@ extension PlanRunner {
     /// backup, and a slow or failing check must neither delay nor change it. Before each step, an agent
     /// winding down stops (Ruling R55): before the backup, it records it `.skipped(.agentUpdating)`. The "Backing up"
     /// and "Backed up" notifications are queued right before restic starts and once its record is committed
-    /// (AgentState+Events.swift), never for a backup skipped before it starts.
+    /// (AgentState+Events.swift), never for a backup skipped before it starts. However the turn ends, restic's cache is
+    /// measured for Diagnostics once it has (`measureCacheSize`), after any prune, which is what shrinks it.
     private func backupSlot(
         session: RunSession, trigger: RunTrigger, handle: RunHandle, fda: FDAProbeResult, startedAt: Date
     ) async -> StepResult {
+        var pruned = false
+        defer { measureCacheSize(afterPrune: pruned) }
         let plan = session.plan
         /// A backup that never started because the agent is winding down: stopped by the system when
         /// that is why (Ruling R67), otherwise skipped for the update.
@@ -168,7 +171,6 @@ extension PlanRunner {
         await commit(backup.record, plan: plan, fda: fda, stoppedReason: backup.stoppedReason)
         queueEndPing(backup, redactor: session.redactor)
         await deps.state.noteBackupEnded(plan, record: backup.record)
-        measureCacheSize()
 
         guard handle.intent == nil, let history = try? await deps.state.runInputs(plan.id).history else {
             return backup
@@ -211,6 +213,7 @@ extension PlanRunner {
             guard handle.intent == nil, !(await isWindingDown()) else { break }
             let step = await runStep(op, trigger: trigger, session: session, handle: handle)
             await commit(step.record, plan: plan)
+            if op == .prune { pruned = true }
             // A tidy-up stopped by a snapshot restic can't load (restic 0.20.0): the prune waits, and the check runs now,
             // due or not, so its report names the damaged file and the "check failed" alert holds the tidy-ups until a
             // check passes (`maintenance`). Said plainly, as the owner chose; nothing is removed for the user.

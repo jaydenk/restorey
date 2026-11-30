@@ -54,6 +54,21 @@ struct CacheSizeMeterTests {
         #expect(await meter.bytes == 150)
     }
 
+    /// After a prune, which is what shrinks the cache, the hour doesn't hold the measurement back.
+    @Test func aForcedCallMeasuresWithinTheHour() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Self.write(folder, "a", bytes: 100)
+        let clock = ManualClock()
+        let meter = Self.meter(folder, clock)
+        await meter.measureIfDue()
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("a"))
+        try Self.write(folder, "b", bytes: 40)
+        clock.advance(by: .seconds(5 * 60))
+        await meter.measureIfDue(force: true)
+        #expect(await meter.bytes == 40)
+    }
+
     @Test func aMissingFolderMeasuresAsEmpty() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-no-such-\(UUID().uuidString)")
         let meter = Self.meter(folder, ManualClock())
