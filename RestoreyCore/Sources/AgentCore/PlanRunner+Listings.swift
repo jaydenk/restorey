@@ -24,14 +24,13 @@ extension PlanRunner {
 
     private static let listingsLogLocale = Locale(identifier: "en_AU")
 
-    /// The ID of the plan's repository (`PlanRunHistory.repositoryID`), which names its folder in restic's cache. Read
-    /// with `restic cat config` (no lock, nothing recorded) the first time a backup needs it, inside that backup's turn
-    /// of the repository's queue, and kept. Nil when it can't be read (logged to `agent.log`): the backup goes on
-    /// without a figure, and the next one tries again.
-    func repositoryIDForListings(session: RunSession, handle: RunHandle, trigger: RunTrigger) async -> String? {
+    /// Reads the ID of the plan's repository with `restic cat config` (no lock, nothing recorded) and keeps it as
+    /// `PlanRunHistory.repositoryID`, which names the repository's folder in restic's cache. The caller runs it after a
+    /// backup that opened the repository, in that backup's turn of the repository's queue, when no ID is kept: never
+    /// before a backup, where this networked command would refuse another plan's speed test (`runSpeedTest`), so the
+    /// measuring starts from the next backup. A failure is logged to `agent.log`, and the next backup tries again.
+    func readRepositoryIDForListings(session: RunSession, handle: RunHandle, trigger: RunTrigger) async {
         let plan = session.plan
-        guard let history = try? await deps.state.runInputs(plan.id).history else { return nil }
-        if let id = history.repositoryID { return id }
         // `cat config` prints the configuration as indented JSON on stdout, none of whose lines is a restic message, so
         // the collector gets each line as it came; anything else mixed in fails the parse, which gives nil.
         let collector = LineCollector(matching: { _ in true })
@@ -41,26 +40,32 @@ extension PlanRunner {
         if case .success = step.record.outcome {
             if let id = RepositoryConfig.id(fromCatConfig: collector.all.joined(separator: "\n")) {
                 await write(plan.id) { $0.repositoryID = id }
-                return id
+                return
             }
             problem = "restic’s reply to cat config couldn’t be read"
         } else {
             problem = Self.explain(step.record.outcome, stoppedReason: step.stoppedReason)
         }
         deps.agentLog(
-            "Couldn’t read the repository ID of plan \(plan.id.uuidString), so this backup’s folder listings aren’t "
+            "Couldn’t read the repository ID of plan \(plan.id.uuidString), so the next backup’s folder listings aren’t "
                 + "measured: \(problem)")
-        return nil
     }
 
-    /// The repository's cache folder now, right before restic starts. Nil without an ID, or when the folder can't be
-    /// read (a folder that doesn't exist yet is empty, not a failure).
+    /// The repository's cache folder now, right before restic starts. Nil without an ID, when the folder can't be read,
+    /// and when it is empty or missing: the cache was cleared (macOS purging ~/Library/Caches, or the person clearing
+    /// it), so restic downloads the parent snapshot's folder listings again during the backup, and counting them as
+    /// stored would flag an ordinary backup. The ID is kept; the next backup, with the cache filled again, is measured.
     func listingsBefore(repositoryID: String?, plan: Plan) -> ListingsBefore? {
         guard let repositoryID else { return nil }
         let folder = CachePacks.dataFolder(cacheDirectory: deps.cacheDirectory, repositoryID: repositoryID)
         guard let packs = CachePacks.list(folder) else {
             deps.agentInfo("Couldn’t list restic’s cache for plan \(plan.id.uuidString) before its backup, so its folder "
                 + "listings aren’t measured")
+            return nil
+        }
+        guard !packs.sizes.isEmpty else {
+            deps.agentInfo("restic’s cache for plan \(plan.id.uuidString) is empty before its backup (cleared?), so this "
+                + "backup’s folder listings aren’t measured")
             return nil
         }
         return ListingsBefore(repositoryID: repositoryID, dataFolder: folder, packs: packs)
@@ -70,7 +75,7 @@ extension PlanRunner {
     /// history read here is still the one from before it. Nil (never 0) for a backup that made no snapshot, one with no
     /// `before`, or when the folder can't be listed again. A folder that gained nothing in a backup whose summary says
     /// it wrote folder listings is the cache of a repository that was at this address before (it kept the old ID): nil
-    /// too, and the ID is forgotten so the next backup reads it again.
+    /// too, and the ID is forgotten so it is read again after this backup.
     func listingsMeasured(
         _ before: ListingsBefore?, outcome: RunOutcome, summary: BackupSummary?, plan: Plan
     ) async -> ListingsMeasurement? {

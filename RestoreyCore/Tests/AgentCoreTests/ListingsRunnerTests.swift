@@ -41,25 +41,36 @@ struct ListingsRunnerTests {
         await f.history().recent.first { $0.id == record.id }
     }
 
+    /// The cache folder for the repository the fixture's plan backs up to.
+    static func cacheFolder(_ f: RunnerFixture) async throws -> URL {
+        f.cache.appendingPathComponent(try #require(await f.history().repositoryID), isDirectory: true)
+    }
+
     @Test func aBackupRecordsTheListingsItStored() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
-        try Self.addFolders(f, "tree")
+        try Self.addFolders(f, "one")
 
-        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        guard case .success = record.outcome else {
-            Issue.record("expected success, got \(record.outcome)")
+        // The ID is read after the first backup, so that one has no figure; the measuring starts from the next.
+        let first = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = first.outcome else {
+            Issue.record("expected success, got \(first.outcome)")
             return
         }
-        let bytes = try #require(record.listingsStored)
-        #expect(bytes > 0)
-        #expect(record.isFirstBackup)
-        #expect(record.listingsGrowth == nil)
-        let kept = try #require(await Self.stored(f, record))
-        #expect(kept.listingsStored == bytes)
-        #expect(kept.isFirstBackup)
+        #expect(first.listingsStored == nil)
+        #expect(first.listingsGrowth == nil)
+        #expect(!(try Self.runLogLines(f, first).contains { $0.hasPrefix("Folder listings stored: ") }))
         #expect(await f.history().repositoryID == (try await Self.catConfigID(f)))
-        let line = try #require(try Self.runLogLines(f, record).first { $0.hasPrefix("Folder listings stored: ") })
+
+        try Self.addFolders(f, "two")
+        let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let bytes = try #require(second.listingsStored)
+        #expect(bytes > 0)
+        #expect(!second.isFirstBackup)
+        #expect(second.listingsGrowth == nil)
+        let kept = try #require(await Self.stored(f, second))
+        #expect(kept.listingsStored == bytes)
+        let line = try #require(try Self.runLogLines(f, second).first { $0.hasPrefix("Folder listings stored: ") })
         #expect(line == "Folder listings stored: \(DisplayFormat.size(bytes, locale: Locale(identifier: "en_AU")))")
     }
 
@@ -77,22 +88,26 @@ struct ListingsRunnerTests {
 
             """.write(to: wrapper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        func catConfigs() -> Int {
-            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == "cat config" }.count
+        func subcommands() -> [String] {
+            ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         }
         let f = try await RunnerFixture.make(executable: wrapper)
         defer { f.remove() }
         try Self.addFolders(f, "one")
-        let setUp = catConfigs()
+        let setUp = subcommands().count
 
-        let first = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(first.listingsStored != nil)
-        #expect(catConfigs() == setUp + 1)
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let first = Array(subcommands().dropFirst(setUp))
+        // After the backup, never before it: a networked `cat config` before a backup would refuse another plan's
+        // speed test.
+        #expect(first.prefix(2) == ["backup --json", "cat config"])
+        #expect(first.filter { $0 == "cat config" }.count == 1)
         #expect(await f.history().repositoryID != nil)
 
         try Self.addFolders(f, "two")
+        let afterFirst = subcommands().count
         let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(catConfigs() == setUp + 1, "the ID is kept, so it isn’t read again")
+        #expect(!subcommands().dropFirst(afterFirst).contains("cat config"), "the ID is kept, so it isn’t read again")
         #expect(!second.isFirstBackup)
         #expect(try #require(second.listingsStored) > 0)
     }
@@ -104,8 +119,14 @@ struct ListingsRunnerTests {
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         let id = try #require(await f.history().repositoryID)
 
-        // The ID of a repository that was at this address before: its cache folder gains nothing.
-        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = String(repeating: "ab", count: 32) }
+        // The ID of a repository that was at this address before: its cache folder (made non-empty here, as it would
+        // be) gains nothing.
+        let stale = String(repeating: "ab", count: 32)
+        let staleData = CachePacks.dataFolder(cacheDirectory: f.cache, repositoryID: stale)
+            .appendingPathComponent("00", isDirectory: true)
+        try FileManager.default.createDirectory(at: staleData, withIntermediateDirectories: true)
+        try "old".write(to: staleData.appendingPathComponent("00aa"), atomically: true, encoding: .utf8)
+        _ = try await f.state.updateHistory(f.planID) { $0.repositoryID = stale }
         try Self.addFolders(f, "two")
         let replaced = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         guard case .success = replaced.outcome else {
@@ -115,13 +136,39 @@ struct ListingsRunnerTests {
         #expect(try #require(replaced.summary).treeBlobs > 0)
         #expect(replaced.listingsStored == nil, "nil, never a 0 that would look normal")
         #expect(replaced.listingsGrowth == nil)
-        #expect(await f.history().repositoryID == nil, "forgotten, so the next backup reads it again")
         #expect(!(try Self.runLogLines(f, replaced).contains { $0.hasPrefix("Folder listings stored: ") }))
+        #expect(await f.history().repositoryID == id, "forgotten, and read again after the backup")
 
         try Self.addFolders(f, "three")
         let next = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         #expect(try #require(next.listingsStored) > 0)
-        #expect(await f.history().repositoryID == id)
+    }
+
+    @Test func aClearedCacheGivesNoFigure() async throws {
+        let f = try await RunnerFixture.make(listingsThresholds: .init(minimumBytes: 1, earlyBytes: 1, ratio: 1))
+        defer { f.remove() }
+        try Self.addFolders(f, "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        try Self.addFolders(f, "two")
+        let measured = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(measured.listingsStored != nil)
+        let id = try #require(await f.history().repositoryID)
+
+        // macOS purging ~/Library/Caches, or the person clearing it: restic fetches the parent's listings again.
+        try FileManager.default.removeItem(at: try await Self.cacheFolder(f))
+        try Self.addFolders(f, "three")
+        let cleared = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = cleared.outcome else {
+            Issue.record("expected success, got \(cleared.outcome)")
+            return
+        }
+        #expect(cleared.listingsStored == nil)
+        #expect(cleared.listingsGrowth == nil, "not flagged, even with every threshold at 1")
+        #expect(await f.history().repositoryID == id, "the ID is kept")
+
+        try Self.addFolders(f, "four")
+        let next = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(try #require(next.listingsStored) > 0)
     }
 
     @Test func noFigureForAFailedBackup() async throws {
@@ -129,7 +176,7 @@ struct ListingsRunnerTests {
         defer { f.remove() }
         try Self.addFolders(f, "one")
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(await f.history().repositoryID != nil)
+        let id = try #require(await f.history().repositoryID)
 
         try FileManager.default.removeItem(at: f.repository)
         try Self.addFolders(f, "two")
@@ -137,7 +184,18 @@ struct ListingsRunnerTests {
         #expect(failed.outcome == .repositoryMissing)
         #expect(failed.listingsStored == nil)
         #expect(failed.listingsGrowth == nil)
-        #expect(!failed.isFirstBackup)
+        #expect(await f.history().repositoryID == id)
+    }
+
+    @Test func aFailedFirstBackupReadsNoID() async throws {
+        let f = try await RunnerFixture.make()
+        defer { f.remove() }
+        try FileManager.default.removeItem(at: f.repository)
+        try Self.addFolders(f, "one")
+        let failed = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(failed.outcome == .repositoryMissing)
+        #expect(await f.history().repositoryID == nil)
+        #expect(!f.agentLog.value.contains { $0.contains("repository ID") }, "no `cat config` after it to fail")
     }
 
     @Test func aFlaggedBackupIsStillASuccess() async throws {
@@ -145,7 +203,7 @@ struct ListingsRunnerTests {
         defer { f.remove() }
         try Self.addFolders(f, "one")
         let first = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(first.listingsGrowth == nil, "the first backup is never flagged")
+        #expect(first.listingsGrowth == nil)
         let forgetsBefore = await f.operations().filter { $0 == .forget(dryRun: false) }.count
 
         try Self.addFolders(f, "two")

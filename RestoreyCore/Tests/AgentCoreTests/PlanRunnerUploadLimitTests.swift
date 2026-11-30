@@ -43,11 +43,6 @@ extension PlanRunnerTests {
         // A second test would measure something else.
         f.speedTest.answer(with: [.success(320_000_000), .success(80_000_000)])
         let two = try await f.addPlan("Two", repository: "rest:http://127.0.0.1:9/two")
-        // Repositories whose IDs are known, as after a plan's first backup: an ID still to read is a `cat config`, a
-        // networked command of its own, and one running for one plan would refuse the other's test.
-        for plan in [f.planID, two] {
-            _ = try await f.state.updateHistory(plan) { $0.repositoryID = String(repeating: "ab", count: 32) }
-        }
         let gate = f.speedTest.holdCalls()
 
         let first = Task { try await f.runner.runBackup(planID: f.planID, trigger: .scheduled) }

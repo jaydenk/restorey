@@ -57,16 +57,22 @@ watches the effect, not this cause.
 
 - **Which cache folder.** restic names a repository's cache folder after the repository's ID
   (`<cache dir>/<id>/data/<2 hex>/<pack id>`). The agent learns the ID with `restic cat config` (its JSON `id`; no
-  lock) the first time a backup of the plan needs it, and keeps it in the plan's run state
+  lock) after a backup of the plan that opened the repository (a snapshot, or unchanged), in the same turn of the
+  repository's queue as the maintenance and never once winding down, and keeps it in the plan's run state
   (`PlanRunHistory.repositoryID`); a plan's repository address never changes (a different repository is a new plan,
   `PlanEdit`). A repository replaced
   at the same address keeps the old ID, and its folder then gains nothing in a backup whose summary says it added
   folder listings (`tree_blobs` > 0): that backup's figure is nil (not 0, which would look normal), and the ID is
-  forgotten so the next backup reads it again.
+  forgotten and read again after that backup.
 - **What is counted.** Before restic starts, the agent lists the file names under `<id>/data`; after restic exits,
   it lists them again and adds up the sizes of the files that are new. Files restic removed meanwhile (it drops
-  cached packs that are no longer in the index) don't count either way. A folder that doesn't exist yet counts as
-  empty.
+  cached packs that are no longer in the index) don't count either way. Measuring starts from the backup after the
+  one that read the ID, so the plan's first backup has no figure. It is read after a backup, never before one, because
+  `cat config` is a networked command, and one running before a backup would refuse another plan's pre-backup upload
+  speed test. A folder that is empty or missing before the backup gives no figure (nil): the cache was cleared
+  (macOS purging ~/Library/Caches, or the person clearing it), so restic downloads the parent snapshot's tree packs
+  again during the backup, and counting them would flag an ordinary backup. The ID is kept, and the next backup is
+  measured.
 - **When.** Backups that made a snapshot only. The figure goes on the run record (`RunRecord.listingsStored: Int64?`);
   nil when it couldn't be measured (no ID, a listing failed), and on records written before this. The run log gets
   one line: "Folder listings stored: 18.4 MB".

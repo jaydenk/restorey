@@ -122,11 +122,6 @@ extension PlanRunner {
             await commit(unlock.record, plan: plan)
         }
 
-        // The repository's ID names its folder in restic's cache, for the folder listings this backup stores. Read (once
-        // per plan) before the check for winding down below, which then still comes right before the backup, so a stop
-        // asked for meanwhile is never held up by it; and not started at all while winding down.
-        let repositoryID = await isWindingDown()
-            ? nil : await repositoryIDForListings(session: session, handle: handle, trigger: trigger)
         // Written first, so the check for winding down still comes right before restic starts.
         let marked = markedItemFiles(plan: plan)
         if await isWindingDown() {
@@ -145,7 +140,9 @@ extension PlanRunner {
         }
         // Queued, not awaited: the notification centre never holds restic up.
         await deps.state.noteBackupStarted(plan, at: deps.now())
-        // Listed as late as can be before restic starts: what the folder gains from here is what the backup stored.
+        // Listed as late as can be before restic starts: what the folder gains from here is what the backup stored. The
+        // repository's ID names the folder; without one (it is read after a backup) nothing is measured.
+        let repositoryID = try? await deps.state.runInputs(plan.id).history.repositoryID
         let listings = listingsBefore(repositoryID: repositoryID, plan: plan)
         var backup = await runStep(
             .backup, trigger: trigger, session: backupSession, handle: handle, progress: true, listings: listings)
@@ -174,6 +171,11 @@ extension PlanRunner {
 
         guard handle.intent == nil, let history = try? await deps.state.runInputs(plan.id).history else {
             return backup
+        }
+        // The repository's ID, for measuring the folder listings of the backups after this one: read once a backup has
+        // shown the repository opens (a snapshot, or unchanged), after its record and ping, and not once winding down.
+        if history.repositoryID == nil, Self.savedData(backup.record.outcome), !(await isWindingDown()) {
+            await readRepositoryIDForListings(session: session, handle: handle, trigger: trigger)
         }
         // Setup's confirmed removal of the snapshots from before adoption waits for a backup that succeeded (Task 14b):
         // `.success` or `.unchanged`, not a `.warning` that left files out, which would take the newest retention
