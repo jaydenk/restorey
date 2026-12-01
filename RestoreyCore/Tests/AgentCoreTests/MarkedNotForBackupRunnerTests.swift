@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
@@ -7,7 +8,7 @@ import RestoreyCore
 /// them as it walks, told by `RESTIC_BACKUP_SKIP_MARKED=1`, keeps the plan's "Back up anyway" entries from a file the
 /// agent writes, and reports each item it skipped to a second file the agent reads back for the record's count. Both
 /// files go however the step ends. The source's items are marked with the real attribute, and real restic runs.
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.runsRestic)
 struct MarkedNotForBackupRunnerTests {
     /// Time Machine's mark, `com.apple.backupd` as a binary property list, as `tmutil addexclusion` writes it.
     private static func mark(_ path: String) throws {

@@ -1,12 +1,12 @@
 import Foundation
 import Synchronization
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// The plan runner end to end, against real restic and a local repository. The Full Disk Access
 /// probe, the machine's conditions and the check-in sender are fakes.
-@Suite(.timeLimit(.minutes(3)))
 struct PlanRunnerTests {
     private static func isFail(_ ping: CheckInPing, heading: String) -> Bool {
         if case .fail(let body) = ping { body.hasPrefix(heading + "\n") } else { false }
@@ -14,7 +14,7 @@ struct PlanRunnerTests {
 
     // MARK: One run
 
-    @Test func successfulRunRecordsSnapshotAndSendsOnlyTheSuccessPing() async throws {
+    @Test(.runsRestic) func successfulRunRecordsSnapshotAndSendsOnlyTheSuccessPing() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "hello")
@@ -56,7 +56,7 @@ struct PlanRunnerTests {
 
     /// Final review I1: the runner resolves a linked local repository off its actor and restic gets both spellings
     /// as exclusions, so the backups are never backed up whichever way the folders reach them.
-    @Test func aRepositoryReachedThroughALinkIsExcludedByWhereItLeads() async throws {
+    @Test(.runsRestic) func aRepositoryReachedThroughALinkIsExcludedByWhereItLeads() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "hello")
@@ -77,7 +77,7 @@ struct PlanRunnerTests {
     /// Fix, 23 Nov 2026: other file systems mounted inside the plan's folders are found before the backup, off the
     /// runner's actor, and restic gets each as an exclusion, so it never reads a mount point from the mounted file
     /// system (CoreDevice's DeviceFS failed that read on every run). With one file system off, none are looked for.
-    @Test func otherFileSystemsInsideTheFoldersAreExcluded() async throws {
+    @Test(.runsRestic) func otherFileSystemsInsideTheFoldersAreExcluded() async throws {
         let asked = Locked<[[String]]>([])
         let f = try await RunnerFixture.make(otherFileSystems: { sources in
             asked.mutate { $0.append(sources) }
@@ -103,7 +103,7 @@ struct PlanRunnerTests {
 
     /// Round 2: following the repository's link has a deadline (the subject: tiny, the check held past it). When the
     /// file system doesn't answer, the backup still runs and leaves out the folder as given, and the agent log says so.
-    @Test func aRepositoryLinkThatCantBeFollowedInTimeLeavesOutThePathAsGiven() async throws {
+    @Test(.runsRestic) func aRepositoryLinkThatCantBeFollowedInTimeLeavesOutThePathAsGiven() async throws {
         let release = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         let gate = OneOutstandingGate()
@@ -140,7 +140,7 @@ struct PlanRunnerTests {
     }
 
     /// Spec §8: idle sleep is held off while restic runs, and only then.
-    @Test func resticStepsHoldTheSleepAssertionAndASkipTakesNone() async throws {
+    @Test(.runsRestic) func resticStepsHoldTheSleepAssertionAndASkipTakesNone() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "hello")
@@ -171,7 +171,7 @@ struct PlanRunnerTests {
     /// /Users/Shared, which almost nothing touches, one test at a time.
     @Suite(.serialized) struct Unchanged {
         /// Files are still skipped when no snapshot is made, so an unchanged backup is counted too (Task 15b).
-        @Test func anUnchangedBackupIsCounted() async throws {
+        @Test(.runsRestic) func anUnchangedBackupIsCounted() async throws {
             let f = try await RunnerFixture.make(stableAncestors: true, cloudOnlySkipped: { _, _ in
                 .counted(CloudOnlyCount(skipped: 3, includesOtherProviders: false))
             })
@@ -184,7 +184,7 @@ struct PlanRunnerTests {
             #expect(second.cloudOnlySkipped?.skipped == 3)
         }
 
-        @Test func unchangedSecondRunIsUnchangedAndPingsSuccess() async throws {
+        @Test(.runsRestic) func unchangedSecondRunIsUnchangedAndPingsSuccess() async throws {
             let f = try await RunnerFixture.make(stableAncestors: true)
             defer { f.remove() }
             try f.write("a.txt", "hello")
@@ -203,7 +203,7 @@ struct PlanRunnerTests {
             #expect(await f.history().lastSuccessAt == second.endedAt)
         }
 
-        @Test func adoptedPlanForgetsAtMostDaily() async throws {
+        @Test(.runsRestic) func adoptedPlanForgetsAtMostDaily() async throws {
             let f = try await RunnerFixture.make(origin: .adopted, stableAncestors: true)
             defer { f.remove() }
             #expect(await f.plan().forgetCadence == .daily)
@@ -231,7 +231,7 @@ struct PlanRunnerTests {
 
     /// Ruling R9: forget must touch only this plan's group. Each foreign group has two snapshots older
     /// than the plan's newest, so an unscoped forget would remove one from each.
-    @Test func forgetRunsAfterSnapshotForCreatedPlan() async throws {
+    @Test(.runsRestic) func forgetRunsAfterSnapshotForCreatedPlan() async throws {
         // restic 0.19 keeps a group's oldest snapshot while it has fewer buckets than the policy asks
         // for, so the default policy removes nothing from a young repository. One hourly does.
         let f = try await RunnerFixture.make { $0.retention = Retention(hourly: 1, daily: 0, weekly: 0, monthly: 0) }
@@ -285,7 +285,7 @@ struct PlanRunnerTests {
         #expect(snapshots.count == 7)
     }
 
-    @Test func checkRunsWeekly() async throws {
+    @Test(.runsRestic) func checkRunsWeekly() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -321,7 +321,7 @@ struct PlanRunnerTests {
     /// restic 0.20.0 stops the tidy-up at any snapshot file it can't load. Said plainly (owner, 25 Nov 2026): the forget's
     /// record says which snapshot and that old backups aren't being tidied away; the prune after it doesn't run, and the
     /// check runs at once, due or not, so its report names the damaged file.
-    @Test func aTidyUpThatCantReadASnapshotSkipsThePruneAndChecksAtOnce() async throws {
+    @Test(.runsRestic) func aTidyUpThatCantReadASnapshotSkipsThePruneAndChecksAtOnce() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-unreadable-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -367,7 +367,7 @@ struct PlanRunnerTests {
 
     /// Ruling P2-9: `stats` follows a successful prune (about weekly) and an adopt, and its total becomes
     /// the plan's repository size, dated when it was measured.
-    @Test func statsRunsAfterPruneAndAdopt() async throws {
+    @Test(.runsRestic) func statsRunsAfterPruneAndAdopt() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -401,7 +401,7 @@ struct PlanRunnerTests {
 
     /// A stats failure fails neither the prune nor the adopt and raises no alert: the size measured before
     /// stays, and the reason goes to agent.log.
-    @Test func statsFailureKeepsTheSizeAndRaisesNothing() async throws {
+    @Test(.runsRestic) func statsFailureKeepsTheSizeAndRaisesNothing() async throws {
         let restic = try ResticBinary.require()
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-wrapper-\(UUID().uuidString).sh")
@@ -445,7 +445,7 @@ struct PlanRunnerTests {
 
     /// A forget log holds one summary line per group, never restic's JSON reply (about 2.35 KB per kept
     /// snapshot, kept 400 days).
-    @Test func forgetLogHoldsASummaryPerGroupAndNoJSON() async throws {
+    @Test(.runsRestic) func forgetLogHoldsASummaryPerGroupAndNoJSON() async throws {
         let f = try await RunnerFixture.make { $0.retention = Retention(hourly: 1, daily: 1, weekly: 1, monthly: 1) }
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -468,7 +468,7 @@ struct PlanRunnerTests {
     }
 
     /// Two groups (the plan's sources changed, so its snapshots group by two path sets): two summary lines.
-    @Test func forgetLogHasALinePerGroup() async throws {
+    @Test(.runsRestic) func forgetLogHasALinePerGroup() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -492,7 +492,7 @@ struct PlanRunnerTests {
     }
 
     /// A failing maintenance step is its own record and raises its own alert; the backup stays a success.
-    @Test func failedCheckRaisesCheckFailedButLeavesBackupSuccessful() async throws {
+    @Test(.runsRestic) func failedCheckRaisesCheckFailedButLeavesBackupSuccessful() async throws {
         let wrapperBody = { (restic: URL) in
             "if [ \"$1\" = check ]; then echo '{\"message_type\":\"exit_error\",\"code\":1,\"message\":\"Fatal: repository contains errors\"}' >&2; exit 1; fi\nexec '\(restic.path)' \"$@\"\n"
         }
@@ -531,7 +531,7 @@ struct PlanRunnerTests {
 
     /// A plan's first backup lets restic count what there is (its scanner); every backup after a complete one leaves
     /// the scanner out, since the totals are known from last time (`ResticContext.backupEstimate`).
-    @Test func onlyTheFirstBackupRunsResticsScanner() async throws {
+    @Test(.runsRestic) func onlyTheFirstBackupRunsResticsScanner() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         func backupLog(_ record: RunRecord) throws -> String {
@@ -555,7 +555,7 @@ struct PlanRunnerTests {
     /// Spec §6.1: about once a month the weekly check also reads back one group in 12 of the stored data
     /// (`CheckSubset`), the next group each time. restic is given the flag and accepts it; the checks between are of
     /// the structure alone.
-    @Test func aCheckReadsBackATwelfthOfTheDataAboutOnceAMonth() async throws {
+    @Test(.runsRestic) func aCheckReadsBackATwelfthOfTheDataAboutOnceAMonth() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         func backUpAndReadTheCheck(_ text: String) async throws -> (record: RunRecord, log: String) {
@@ -597,7 +597,7 @@ struct PlanRunnerTests {
     /// Ruling R37: the end ping reports the backup alone, so it goes out before maintenance starts and a
     /// slow maintenance step can't hold it up. Here `forget` waits for a file the test only writes after
     /// the success ping has arrived.
-    @Test func endPingIsSentBeforeMaintenance() async throws {
+    @Test(.runsRestic) func endPingIsSentBeforeMaintenance() async throws {
         let restic = try ResticBinary.require()
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-slowforget-\(UUID().uuidString)", isDirectory: true)
@@ -643,7 +643,7 @@ struct PlanRunnerTests {
 
     // MARK: Refusals before restic
 
-    @Test func fdaMissingSkipsResticAndRaisesCondition() async throws {
+    @Test(.runsRestic) func fdaMissingSkipsResticAndRaisesCondition() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -671,7 +671,7 @@ struct PlanRunnerTests {
 
     // MARK: Backup started and finished notifications
 
-    @Test func startedAndFinishedArePostedOnlyWhenOn() async throws {
+    @Test(.runsRestic) func startedAndFinishedArePostedOnlyWhenOn() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let notifier = FakeNotifier(authorised: true)
@@ -697,7 +697,7 @@ struct PlanRunnerTests {
     }
 
     /// A failed backup takes its "Backing up" notification away, and posts no "Backed up".
-    @Test func aFailedBackupRemovesItsStartedNotification() async throws {
+    @Test(.runsRestic) func aFailedBackupRemovesItsStartedNotification() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let notifier = FakeNotifier(authorised: true)
@@ -715,7 +715,7 @@ struct PlanRunnerTests {
     }
 
     /// A cancelled backup posts no "Backed up", so its "Backing up" goes.
-    @Test func aCancelledBackupRemovesItsStartedNotification() async throws {
+    @Test(.runsRestic) func aCancelledBackupRemovesItsStartedNotification() async throws {
         let stepped = try steppedBackupStub([.out(Self.cancelStatus), .out(Self.cancelSummary)])
         defer { stepped.finish() }
         let f = try await RunnerFixture.make(executable: stepped.stub)
@@ -737,7 +737,7 @@ struct PlanRunnerTests {
 
     /// A backup the agent died during is marked interrupted on the next start, and the "Backing up" the dead agent
     /// posted goes.
-    @Test func recoveryRemovesTheInterruptedBackupsStartedNotification() async throws {
+    @Test(.runsRestic) func recoveryRemovesTheInterruptedBackupsStartedNotification() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try await f.state.updateHistory(f.planID) {
@@ -754,7 +754,7 @@ struct PlanRunnerTests {
     }
 
     /// Skipped before restic starts: nothing says it started.
-    @Test func aSkippedBackupPostsNoStarted() async throws {
+    @Test(.runsRestic) func aSkippedBackupPostsNoStarted() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let notifier = FakeNotifier(authorised: true)
@@ -772,7 +772,7 @@ struct PlanRunnerTests {
         #expect(await notifier.events.isEmpty)
     }
 
-    @Test func wrongPasswordStopsPlan() async throws {
+    @Test(.runsRestic) func wrongPasswordStopsPlan() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -793,7 +793,7 @@ struct PlanRunnerTests {
         #expect(await f.operations() == [.catConfig, .initRepository, .backup])
     }
 
-    @Test func missingEnvironmentValueStopsThePlanWithTheKeychainReason() async throws {
+    @Test(.runsRestic) func missingEnvironmentValueStopsThePlanWithTheKeychainReason() async throws {
         // A raw plan whose environment value is missing from the Keychain can't build restic's
         // environment: the plan stops with the Keychain reason and sends /fail, without running restic.
         let f = try await RunnerFixture.make(createRepository: false) { plan in
@@ -817,7 +817,7 @@ struct PlanRunnerTests {
 
     /// The helper couldn't read the password (Task 13 notes why), so restic failed some other way:
     /// that is the credentials stop with the helper's reason, not a failure retried every hour.
-    @Test func failedBackupWithAHelperFailureIsTheCredentialsStop() async throws {
+    @Test(.runsRestic) func failedBackupWithAHelperFailureIsTheCredentialsStop() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -834,7 +834,7 @@ struct PlanRunnerTests {
     }
 
     /// restic's own "no credentials found" (S3's credential_process failed) plus the helper's reason.
-    @Test func credentialsUnavailableCarriesTheHelperReason() async throws {
+    @Test(.runsRestic) func credentialsUnavailableCarriesTheHelperReason() async throws {
         let restic = try ResticBinary.require()
         let stub = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-nocreds-\(UUID().uuidString).sh")
@@ -869,7 +869,7 @@ struct PlanRunnerTests {
 
     /// Task 16b: a backup that ends as a warning keeps the distinct unreadable items, with restic's short reason, on its
     /// record; a backup that doesn't end as one keeps none.
-    @Test func aWarningBackupKeepsTheItemsItCouldntRead() async throws {
+    @Test(.runsRestic) func aWarningBackupKeepsTheItemsItCouldntRead() async throws {
         let stub = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-unreadable-\(UUID().uuidString).sh")
         let error = { (path: String, text: String, during: String) in
             #"{"message_type":"error","error":{"message":"\#(text)"},"during":"\#(during)","item":"\#(path)"}"#
@@ -898,7 +898,7 @@ struct PlanRunnerTests {
         ])
     }
 
-    @Test func onlyAWarningBackupKeepsUnreadableItems() {
+    @Test(.timeLimit(.minutes(3))) func onlyAWarningBackupKeepsUnreadableItems() {
         let messages = [ResticItemError(message: "open /a: permission denied", during: "archival", item: "/a")]
         let termination = ResticTermination(exitCode: 3, messages: messages, pid: 1)
         #expect(PlanRunner.unreadableItems(.backup, .warning(unreadable: 1), termination)?.count == 1)
@@ -908,7 +908,7 @@ struct PlanRunnerTests {
     }
 
     /// Ruling P2-6: the constrained-network rule is the Mac-wide one in `config.json`, not the plan's.
-    @Test func theConstrainedNetworkRuleComesFromTheConfigsNetworkSettings() async throws {
+    @Test(.runsRestic) func theConstrainedNetworkRuleComesFromTheConfigsNetworkSettings() async throws {
         // Fails at once instead of trying the unreachable repository.
         let stub = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-exit1-\(UUID().uuidString).sh")
         try "#!/bin/sh\nexit 1\n".write(to: stub, atomically: true, encoding: .utf8)
@@ -940,7 +940,7 @@ struct PlanRunnerTests {
     /// Ruling P2-7: the Mac-wide limit is shared by the backups to networked repositories uploading when
     /// one starts, counting itself; a backup to a folder doesn't count. Each restic keeps the limit it
     /// started with. The stub records each backup's arguments and holds it until released.
-    @Test func networkedBackupsShareTheMacWideUploadLimit() async throws {
+    @Test(.runsRestic) func networkedBackupsShareTheMacWideUploadLimit() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-share-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1025,7 +1025,7 @@ struct PlanRunnerTests {
         #expect(try limits()[three] == "1000")
     }
 
-    @Test func preflightSkipSendsNoPing() async throws {
+    @Test(.runsRestic) func preflightSkipSendsNoPing() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1048,7 +1048,7 @@ struct PlanRunnerTests {
 
     /// Ruling R33: a source missing for any reason but an unmounted volume is a failure found before
     /// the backup starts, so /fail goes out with the reason.
-    @Test func missingSourceSendsFailWithTheReason() async throws {
+    @Test(.runsRestic) func missingSourceSendsFailWithTheReason() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try FileManager.default.removeItem(at: f.source)
@@ -1059,7 +1059,7 @@ struct PlanRunnerTests {
         #expect(try await f.snapshots().isEmpty)
     }
 
-    @Test func noRecoveryKitNoRun() async throws {
+    @Test(.runsRestic) func noRecoveryKitNoRun() async throws {
         let f = try await RunnerFixture.make(confirmKit: false)
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1077,7 +1077,7 @@ struct PlanRunnerTests {
 
     /// Carry list: a plan that finished setup and needs its kit again (a changed password) is told to save a
     /// new kit, not to confirm one "before its first backup".
-    @Test func aChangedPasswordAsksForANewKitInWordsForAnExistingPlan() async throws {
+    @Test(.runsRestic) func aChangedPasswordAsksForANewKitInWordsForAnExistingPlan() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1095,7 +1095,7 @@ struct PlanRunnerTests {
         #expect(try await f.snapshots().isEmpty)
     }
 
-    @Test func invalidPlanIsRefusedWithoutRestic() async throws {
+    @Test(.runsRestic) func invalidPlanIsRefusedWithoutRestic() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         // Saving refuses an invalid plan, so put one in config.json the way an old file could.
@@ -1116,7 +1116,7 @@ struct PlanRunnerTests {
 
     /// Ruling R59: Resume on a paused plan clears the pause and starts one fresh backup at once, as
     /// Back Up Now does (trigger `.manual`), instead of waiting for the interval.
-    @Test func resumeWhilePausedStartsOneManualBackup() async throws {
+    @Test(.runsRestic) func resumeWhilePausedStartsOneManualBackup() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1139,7 +1139,7 @@ struct PlanRunnerTests {
     /// Ruling R62: Resume pressed while the paused run is still stopping isn't refused as "already backing
     /// up". restic ignores SIGINT here, so the run is certainly still stopping when Resume arrives; the
     /// fresh backup (trigger `.manual`) starts once the paused run has ended and been recorded.
-    @Test func resumeWhileThePausedRunIsStillStoppingStartsAfterIt() async throws {
+    @Test(.runsRestic) func resumeWhileThePausedRunIsStillStoppingStartsAfterIt() async throws {
         let restic = try ResticBinary.require()
         let markerDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-stubborn-\(UUID().uuidString)", isDirectory: true)
@@ -1190,7 +1190,7 @@ struct PlanRunnerTests {
     /// Back Up Now on a run that is stopping for a pause is refused as before ("already backing up"), not
     /// reported as already running: that run won't carry on. Unlike Resume (Ruling R62), Back Up Now doesn't
     /// queue a backup behind it.
-    @Test func backUpNowWhileTheRunIsStoppingForAPauseIsRefused() async throws {
+    @Test(.runsRestic) func backUpNowWhileTheRunIsStoppingForAPauseIsRefused() async throws {
         let restic = try ResticBinary.require()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-stubborn-\(UUID().uuidString)", isDirectory: true)
@@ -1232,7 +1232,7 @@ struct PlanRunnerTests {
 
     /// Once the backup step has finished, the run's maintenance (forget here) isn't "the backup asked for":
     /// Back Up Now then gets the old refusal, not a silent "already running" that starts nothing.
-    @Test func backUpNowDuringTheRunsMaintenanceIsRefusedNotReportedAsRunning() async throws {
+    @Test(.runsRestic) func backUpNowDuringTheRunsMaintenanceIsRefusedNotReportedAsRunning() async throws {
         let restic = try ResticBinary.require()
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-maintenance-\(UUID().uuidString)", isDirectory: true)
@@ -1276,7 +1276,7 @@ struct PlanRunnerTests {
     }
 
     /// A Resume on a plan that isn't paused only answers with the status.
-    @Test func resumeWhileNotPausedStartsNothing() async throws {
+    @Test(.runsRestic) func resumeWhileNotPausedStartsNothing() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1293,7 +1293,7 @@ struct PlanRunnerTests {
     }
 
     /// A stopped plan waits for its repository or secrets to be fixed: Resume clears the pause only.
-    @Test func resumeWhilePausedButStoppedClearsThePauseOnly() async throws {
+    @Test(.runsRestic) func resumeWhilePausedButStoppedClearsThePauseOnly() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1308,7 +1308,7 @@ struct PlanRunnerTests {
         #expect(history.recent.allSatisfy { $0.operation != .backup })
     }
 
-    @Test func pauseThenAutoResume() async throws {
+    @Test(.runsRestic) func pauseThenAutoResume() async throws {
         let f = try await RunnerFixture.make { $0.uploadLimitKiB = 20_000 } // keeps the backup running
         defer { f.remove() }
         try await f.writeRandomFiles(count: 6, megabytes: 30)
@@ -1344,7 +1344,7 @@ struct PlanRunnerTests {
 
     /// Final review M2: the scheduler's tick cuts a pause the clock stretched back to a day from now and
     /// saves it, so it runs out a day later instead of sliding along with the clock.
-    @Test func theTickCutsBackAPauseTheClockStretched() async throws {
+    @Test(.runsRestic) func theTickCutsBackAPauseTheClockStretched() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
         defer { f.remove() }
         try await f.state.updateHistory(f.planID) { [now = f.clock.now] in $0.pausedUntil = now.addingTimeInterval(5 * 86400) }
@@ -1363,7 +1363,7 @@ struct PlanRunnerTests {
 
     /// restic ignores SIGINT here, so our SIGKILL ends it: still a pause, but its lock is left behind,
     /// so the next run unlocks first.
-    @Test func killedPauseUnlocksBeforeNextRun() async throws {
+    @Test(.runsRestic) func killedPauseUnlocksBeforeNextRun() async throws {
         let restic = try ResticBinary.require()
         let markerDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-stubborn-\(UUID().uuidString)", isDirectory: true)
@@ -1423,7 +1423,7 @@ struct PlanRunnerTests {
 
     /// restic reports a lock older than its own stale timeout: nothing alive holds it, whichever machine made it, so
     /// the next run there removes stale locks first. This and a restic of our own dying are the only unlocks.
-    @Test func aLockResticReportsAsStaleIsRemovedBeforeTheNextRun() async throws {
+    @Test(.runsRestic) func aLockResticReportsAsStaleIsRemovedBeforeTheNextRun() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-stale-lock-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1444,7 +1444,7 @@ struct PlanRunnerTests {
 
     /// A lock that may be live (younger than restic's stale timeout) is never removed: the step is tried again at
     /// the next backup.
-    @Test func aLockThatMayBeLiveIsLeftAlone() async throws {
+    @Test(.runsRestic) func aLockThatMayBeLiveIsLeftAlone() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-live-lock-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1462,7 +1462,7 @@ struct PlanRunnerTests {
     /// The pre-run checks ask the file system about each source, and a volume that has stopped answering can hold
     /// such a call for good. They run off the runner's actor against a deadline: the backup fails with the reason,
     /// the runner stays free for everything else, and a second attempt doesn't leave a second blocked thread behind.
-    @Test(.timeLimit(.minutes(1))) func aDiskThatDoesntAnswerFailsTheBackupWithoutHoldingTheRunner() async throws {
+    @Test(.runsRestic(timeLimit: .seconds(60))) func aDiskThatDoesntAnswerFailsTheBackupWithoutHoldingTheRunner() async throws {
         let release = DispatchSemaphore(value: 0)
         let asked = Locked(0)
         let f = try await RunnerFixture.make(
@@ -1495,7 +1495,7 @@ struct PlanRunnerTests {
 
     // MARK: Recovery (Review Focus 3)
 
-    @Test func interruptedRunRecoveredAfterStart() async throws {
+    @Test(.runsRestic) func interruptedRunRecoveredAfterStart() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try await f.writeRandomFiles(count: 4, megabytes: 20)
@@ -1551,7 +1551,7 @@ struct PlanRunnerTests {
         #expect(check.exitCode == 0, "check: \(check.stderrTail)")
     }
 
-    @Test func recoveryOfAnOldStateEntryWithOnlyTheRecordID() async throws {
+    @Test(.runsRestic) func recoveryOfAnOldStateEntryWithOnlyTheRecordID() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let id = UUID()
@@ -1571,7 +1571,7 @@ struct PlanRunnerTests {
 
     /// A run asked for while recovery is unlocking waits for it: the stale lock is gone before the
     /// backup starts, and the new run's in-progress marker is never cleared by recovery's record.
-    @Test func runsStartedDuringRecoveryWaitForIt() async throws {
+    @Test(.runsRestic) func runsStartedDuringRecoveryWaitForIt() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1622,7 +1622,7 @@ struct PlanRunnerTests {
     }
 
     /// Recovery's `.interrupted` record for an old run leaves a newer run's in-progress marker alone.
-    @Test func interruptedRecordNeverClearsAnotherRunsMarker() async throws {
+    @Test(.runsRestic) func interruptedRecordNeverClearsAnotherRunsMarker() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let plan = await f.plan()
@@ -1646,7 +1646,7 @@ struct PlanRunnerTests {
 
     /// Recovery unlocks only where a run was interrupted: an `unlock` can't tell a dead restic on this Mac from a live
     /// one on another Mac with the same hostname, so a repository nothing was running against is left alone.
-    @Test func recoveryLeavesARepositoryNothingWasRunningAgainstAlone() async throws {
+    @Test(.runsRestic) func recoveryLeavesARepositoryNothingWasRunningAgainstAlone() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let before = await f.operations()
@@ -1659,7 +1659,7 @@ struct PlanRunnerTests {
 
     /// Recovery's `unlock` after a start isn't a run of the plan (L168): the status never shows the plan running, so
     /// the menu bar icon doesn't say "backing up" for the seconds a remote unlock takes after a restart.
-    @Test func recoveryUnlockDoesNotShowThePlanRunning() async throws {
+    @Test(.runsRestic) func recoveryUnlockDoesNotShowThePlanRunning() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try await f.markBackupInProgress()
@@ -1679,7 +1679,7 @@ struct PlanRunnerTests {
     /// A delete that arrives while start-up recovery is unlocking (the app's listener is up before the runner is
     /// attached, as in `main.swift`) is refused at once as "still starting up", like Back Up Now, rather than waiting
     /// for an unlock nothing can stop yet.
-    @Test func aDeleteDuringRecoveryIsRefusedAtOnce() async throws {
+    @Test(.runsRestic) func aDeleteDuringRecoveryIsRefusedAtOnce() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-held-unlock-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1722,7 +1722,7 @@ struct PlanRunnerTests {
         #expect(try await state.runInputs(f.planID).history.recent.first?.operation == .unlock)
     }
 
-    @Test func recoveryLogsAnUnlockItHasToSkip() async throws {
+    @Test(.runsRestic) func recoveryLogsAnUnlockItHasToSkip() async throws {
         let f = try await RunnerFixture.make(createRepository: false) { plan in
             if case .raw(let repository, _) = plan.repository {
                 plan.repository = .raw(repository: repository, environmentNames: ["RESTIC_COMPRESSION"])
@@ -1740,7 +1740,7 @@ struct PlanRunnerTests {
 
     // MARK: Draining (Ruling R35)
 
-    @Test func drainWaitsForQueuedPings() async throws {
+    @Test(.runsRestic) func drainWaitsForQueuedPings() async throws {
         let f = try await RunnerFixture.make(pingDelay: .seconds(4))
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1751,7 +1751,7 @@ struct PlanRunnerTests {
         #expect(await f.checkIn.pings == [.success])
     }
 
-    @Test func drainGivesUpOnPingsAfterItsBudget() async throws {
+    @Test(.runsRestic) func drainGivesUpOnPingsAfterItsBudget() async throws {
         let f = try await RunnerFixture.make(pingDelay: .seconds(60))
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -1765,7 +1765,7 @@ struct PlanRunnerTests {
     }
 
     /// The agent's own restart drain says how long it really waited (final review M7).
-    @Test func aSelfRestartLogsTheRealPingBudget() async throws {
+    @Test(.runsRestic) func aSelfRestartLogsTheRealPingBudget() async throws {
         let f = try await RunnerFixture.make(pingDelay: .seconds(20))
         defer { f.remove() }
         let lines = Locked<[String]>([])
@@ -1830,7 +1830,7 @@ struct PlanRunnerTests {
     }
 
     /// An early exit leaves no stub running: with its folder removed and no `go-N` ever created, the stub ends.
-    @Test func aSteppedStubEndsWhenItsFolderIsGone() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSteppedStubEndsWhenItsFolderIsGone() async throws {
         let stepped = try steppedBackupStub([.out("a"), .out("b")])
         let output = Pipe()
         let (printed, printedContinuation) = AsyncStream<Void>.makeStream()
@@ -1856,7 +1856,7 @@ struct PlanRunnerTests {
         #expect(process.terminationStatus == 1)
     }
 
-    @Test func retryingLineIsShownUntilTheNextStatus() async throws {
+    @Test(.runsRestic) func retryingLineIsShownUntilTheNextStatus() async throws {
         let status = { (percent: Double) in
             #"{"message_type":"status","percent_done":\#(percent),"total_files":2,"files_done":1,"total_bytes":10,"bytes_done":5}"#
         }
@@ -1896,7 +1896,7 @@ struct PlanRunnerTests {
 
     /// A backup held mid-run by a stepped stub: Cancel ends it `.cancelled`, with no ping, no alert and no
     /// maintenance after it, and never touches the pause.
-    @Test func cancelStopsTheRunAsCancelled() async throws {
+    @Test(.runsRestic) func cancelStopsTheRunAsCancelled() async throws {
         let stepped = try steppedBackupStub([.out(Self.cancelStatus), .out(Self.cancelSummary)])
         defer { stepped.finish() }
         let f = try await RunnerFixture.make(executable: stepped.stub)
@@ -1923,7 +1923,7 @@ struct PlanRunnerTests {
     }
 
     /// Cancel isn't a failure and isn't a short retry: the plan runs again at its normal time.
-    @Test func aCancelledBackupRunsAgainAtItsNormalTime() async throws {
+    @Test(.runsRestic) func aCancelledBackupRunsAgainAtItsNormalTime() async throws {
         let stepped = try steppedBackupStub([.out(Self.cancelStatus), .out(Self.cancelSummary)])
         defer { stepped.finish() }
         let f = try await RunnerFixture.make(executable: stepped.stub)
@@ -1945,7 +1945,7 @@ struct PlanRunnerTests {
     /// Owner, 20 Nov 2026: cancelling never moves the schedule. A Back Up Now half an hour after the last backup (the
     /// plan runs hourly), cancelled, leaves the next backup at the last backup plus the interval, not the cancelled
     /// run's start plus the interval.
-    @Test func cancellingABackUpNowLeavesTheScheduleWhereItWas() async throws {
+    @Test(.runsRestic) func cancellingABackUpNowLeavesTheScheduleWhereItWas() async throws {
         let stepped = try steppedBackupStub([.out(Self.cancelStatus), .out(Self.cancelSummary)])
         defer { stepped.finish() }
         let f = try await RunnerFixture.make(executable: stepped.stub)
@@ -1968,7 +1968,7 @@ struct PlanRunnerTests {
     }
 
     /// Review focus 4: a Cancel that arrives after the run ended changes nothing and records nothing.
-    @Test func cancelAfterTheRunEndedDoesNothing() async throws {
+    @Test(.runsRestic) func cancelAfterTheRunEndedDoesNothing() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2028,7 +2028,7 @@ struct PlanRunnerTests {
 
     /// Review focus 4: a pause already stopping the run wins; Cancel keeps its outcome and its `pausedUntil`, and
     /// sends no second SIGINT. The stub holds the run stopping until released after Cancel returns.
-    @Test func cancelWhileAPauseIsStoppingTheRunKeepsThePause() async throws {
+    @Test(.runsRestic) func cancelWhileAPauseIsStoppingTheRunKeepsThePause() async throws {
         let held = try heldStopStub()
         defer { held.finish() }
         let f = try await RunnerFixture.make(executable: held.stub, gracePeriod: .seconds(60))
@@ -2052,7 +2052,7 @@ struct PlanRunnerTests {
     }
 
     /// The first stop wins at the handle itself: a Cancel after a pause is refused and the intent stays `.pause`.
-    @Test func aRunHandleKeepsItsFirstStop() {
+    @Test(.timeLimit(.minutes(3))) func aRunHandleKeepsItsFirstStop() {
         let handle = RunHandle(isBackup: true)
         #expect(handle.request(.pause) == nil, "no process attached, so nothing to interrupt, but the intent is recorded")
         #expect(handle.intent == .pause)
@@ -2062,7 +2062,7 @@ struct PlanRunnerTests {
 
     /// Cancel then Pause while the run is stopping, then Resume: Resume queues its backup behind the stopping run
     /// (any pending stop, not only a pause) instead of failing as "already backing up", and the pause is cleared.
-    @Test func resumeAfterCancelThenPauseQueuesTheBackup() async throws {
+    @Test(.runsRestic) func resumeAfterCancelThenPauseQueuesTheBackup() async throws {
         let held = try heldStopStub()
         defer { held.finish() }
         let f = try await RunnerFixture.make(executable: held.stub, gracePeriod: .seconds(60))
@@ -2083,7 +2083,7 @@ struct PlanRunnerTests {
 
     /// Pause, Resume (a backup queued behind the stopping run), then Cancel: the Cancel drops the queued backup, so
     /// the user who pressed it gets no new backup when the paused run ends.
-    @Test func cancelDropsTheBackupResumeQueued() async throws {
+    @Test(.runsRestic) func cancelDropsTheBackupResumeQueued() async throws {
         let held = try heldStopStub()
         defer { held.finish() }
         let f = try await RunnerFixture.make(executable: held.stub, gracePeriod: .seconds(60))
@@ -2103,7 +2103,7 @@ struct PlanRunnerTests {
 
     /// Task 16e: the progress carries whether restic has finished counting. A status before the `scan_finished` line
     /// says no; the line itself says yes at once, and so does every status after it.
-    @Test func theScanFinishingReachesTheProgress() async throws {
+    @Test(.runsRestic) func theScanFinishingReachesTheProgress() async throws {
         let status = { (percent: Double) in
             #"{"message_type":"status","percent_done":\#(percent),"total_files":2,"files_done":1,"total_bytes":10,"bytes_done":5}"#
         }
@@ -2131,7 +2131,7 @@ struct PlanRunnerTests {
 
     // MARK: Actions from the app
 
-    @Test func backUpNowRunsInTheBackgroundAndIgnoresTheSchedule() async throws {
+    @Test(.runsRestic) func backUpNowRunsInTheBackgroundAndIgnoresTheSchedule() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2159,7 +2159,7 @@ struct PlanRunnerTests {
     /// Task 9 (final review rows 233, 246): setup's Start confirms the kit it showed and starts the first backup in one
     /// call. The confirmation and the run appear in the same status, so no status (and no scheduler read) ever has the
     /// plan confirmed but not running: it is never "due", and the backup that runs is this manual one.
-    @Test func confirmingTheShownKitStartsTheFirstBackupInTheSameTurn() async throws {
+    @Test(.runsRestic) func confirmingTheShownKitStartsTheFirstBackupInTheSameTurn() async throws {
         let f = try await RunnerFixture.make(confirmKit: false)
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2187,7 +2187,7 @@ struct PlanRunnerTests {
 
     /// A kit shown before its keys changed confirms nothing and starts nothing; the plan stays free to start once the
     /// new kit is confirmed.
-    @Test func aStaleKitNeitherConfirmsNorStartsTheFirstBackup() async throws {
+    @Test(.runsRestic) func aStaleKitNeitherConfirmsNorStartsTheFirstBackup() async throws {
         let f = try await RunnerFixture.make(confirmKit: false)
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2210,7 +2210,7 @@ struct PlanRunnerTests {
         }
     }
 
-    @Test func backUpNowStillHonoursPreflight() async throws {
+    @Test(.runsRestic) func backUpNowStillHonoursPreflight() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         f.power.set(PowerState(onBattery: true, percent: 1))
@@ -2222,7 +2222,7 @@ struct PlanRunnerTests {
     }
 
     /// Final review M5: a refused Back Up Now leaves a line in agent.log, written by the state itself.
-    @Test func refusedBackUpNowIsWrittenToTheAgentLog() async throws {
+    @Test(.runsRestic) func refusedBackUpNowIsWrittenToTheAgentLog() async throws {
         let f = try await RunnerFixture.make(confirmKit: false)
         defer { f.remove() }
         let lines = Locked<[String]>([])
@@ -2245,7 +2245,7 @@ struct PlanRunnerTests {
 
     /// Final review M6: Back Up Now for every plan still succeeds when one plan can't start, and says
     /// why in agent.log. Here the plan is being deleted while the call runs.
-    @Test func backUpNowForEveryPlanLogsAPlanThatCouldNotStart() async throws {
+    @Test(.runsRestic) func backUpNowForEveryPlanLogsAPlanThatCouldNotStart() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let store = AgentStateTests.ControlledStore(AgentState.configStore(in: f.support))
@@ -2268,7 +2268,7 @@ struct PlanRunnerTests {
         _ = try await delete.value
     }
 
-    @Test func createRepositoryRefusesAnExistingRepository() async throws {
+    @Test(.runsRestic) func createRepositoryRefusesAnExistingRepository() async throws {
         let f = try await RunnerFixture.make() // has already created it once
         defer { f.remove() }
         #expect(await f.operations() == [.catConfig, .initRepository])
@@ -2285,7 +2285,7 @@ struct PlanRunnerTests {
         #expect(try Data(contentsOf: config) == before)
     }
 
-    @Test func createRepositoryProbesThenInitialisesAnEmptyLocation() async throws {
+    @Test(.runsRestic) func createRepositoryProbesThenInitialisesAnEmptyLocation() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
         defer { f.remove() }
         _ = try await f.state.createRepository(f.planID)
@@ -2296,7 +2296,7 @@ struct PlanRunnerTests {
         #expect(FileManager.default.fileExists(atPath: f.repository.appendingPathComponent("config").path))
     }
 
-    @Test func createRepositoryReportsAProbeThatFails() async throws {
+    @Test(.runsRestic) func createRepositoryReportsAProbeThatFails() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try "wrong".write(to: f.passwordFile, atomically: true, encoding: .utf8)
@@ -2311,7 +2311,7 @@ struct PlanRunnerTests {
     /// Real stderr from restic 0.19.1 is not available for a missing AWS bucket here (see the round-2
     /// report: B2 answers a missing bucket with NoSuchKey, exit 10). The text is minio-go's message for
     /// S3's `NoSuchBucket`.
-    @Test func probeFailureNamesAMissingBucketForS3Only() throws {
+    @Test(.timeLimit(.minutes(3))) func probeFailureNamesAMissingBucketForS3Only() throws {
         let s3 = Repository.s3(S3Location(
             provider: .s3, endpoint: try #require(URL(string: "https://s3.eu-west-2.amazonaws.com")),
             bucket: "my-backups", prefix: "mac"))
@@ -2340,7 +2340,7 @@ struct PlanRunnerTests {
 
     /// The create probe against a real B2 bucket: an empty prefix is "nothing there" (exit 10), so the
     /// action would go on to init. Read-only: it never runs init.
-    @Test(.enabled(if: b2Configured,
+    @Test(.runsRestic, .enabled(if: b2Configured,
                    "set RESTOREY_B2_TEST_ENDPOINT, RESTOREY_B2_TEST_BUCKET, RESTOREY_B2_TEST_KEY_ID and RESTOREY_B2_TEST_APP_KEY"))
     func b2ProbeOfAnEmptyPrefixIsRepositoryMissing() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
@@ -2373,7 +2373,7 @@ struct PlanRunnerTests {
         #expect(termination.exitErrorMessage?.contains("The specified key does not exist") == true)
     }
 
-    @Test func noRunEverInitialisesTheRepository() async throws {
+    @Test(.runsRestic) func noRunEverInitialisesTheRepository() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2384,7 +2384,7 @@ struct PlanRunnerTests {
         #expect(await f.operations() == [.backup])
     }
 
-    @Test func adoptReportsEveryHostAndNeverForgets() async throws {
+    @Test(.runsRestic) func adoptReportsEveryHostAndNeverForgets() async throws {
         let f = try await RunnerFixture.make(origin: .adopted)
         defer { f.remove() }
         try f.write("a.txt", "one")
@@ -2439,7 +2439,7 @@ struct PlanRunnerTests {
 
     /// The adopt replies when the listing is done; `stats` follows as its own job in the queue, with the
     /// plan idle meanwhile, and sets the size once it finishes.
-    @Test func adoptRepliesBeforeItsMeasurement() async throws {
+    @Test(.runsRestic) func adoptRepliesBeforeItsMeasurement() async throws {
         let control = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-hold-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: control) }
         let f = try await RunnerFixture.make(origin: .adopted, executable: try Self.holdingRestic(control: control))
@@ -2465,7 +2465,7 @@ struct PlanRunnerTests {
     }
 
     /// Pausing or deleting the plan while its measurement runs stops it: no size, and a delete isn't refused.
-    @Test func pauseOrDeleteStopsARunningMeasurement() async throws {
+    @Test(.runsRestic) func pauseOrDeleteStopsARunningMeasurement() async throws {
         for deleting in [false, true] {
             let control = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-hold-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: control) }
@@ -2496,7 +2496,7 @@ struct PlanRunnerTests {
 
     /// A measurement still waiting in the queue doesn't start once the plan is paused or deleted, and says
     /// so in agent.log.
-    @Test func aQueuedMeasurementDoesNotStartOncePausedOrDeleted() async throws {
+    @Test(.runsRestic) func aQueuedMeasurementDoesNotStartOncePausedOrDeleted() async throws {
         for deleting in [false, true] {
             let control = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-hold-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: control) }
@@ -2535,7 +2535,7 @@ struct PlanRunnerTests {
         }
     }
 
-    @Test func adoptReportsAWrongPassword() async throws {
+    @Test(.runsRestic) func adoptReportsAWrongPassword() async throws {
         let f = try await RunnerFixture.make(origin: .adopted)
         defer { f.remove() }
         try "wrong".write(to: f.passwordFile, atomically: true, encoding: .utf8)
@@ -2549,7 +2549,7 @@ struct PlanRunnerTests {
 
     /// A rest-server with nothing at the plan's path: `cat config` exits 10, so the probe says empty and
     /// nothing is created.
-    @Test func probeEmptyRepository() async throws {
+    @Test(.runsRestic) func probeEmptyRepository() async throws {
         let served = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-probe-rest-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: served) }
@@ -2570,7 +2570,7 @@ struct PlanRunnerTests {
     }
 
     /// A repository with two snapshots from another Mac: the probe lists them as adopt does.
-    @Test func probeExistingRepository() async throws {
+    @Test(.runsRestic) func probeExistingRepository() async throws {
         let f = try await RunnerFixture.make(origin: .adopted, confirmKit: false)
         defer { f.remove() }
         var other = await f.plan()
@@ -2588,7 +2588,7 @@ struct PlanRunnerTests {
         #expect(try await f.snapshots().count == 2)
     }
 
-    @Test func probeWithTheWrongPasswordFindsARepositoryItCantOpen() async throws {
+    @Test(.runsRestic) func probeWithTheWrongPasswordFindsARepositoryItCantOpen() async throws {
         let f = try await RunnerFixture.make(confirmKit: false)
         defer { f.remove() }
         try "wrong".write(to: f.passwordFile, atomically: true, encoding: .utf8)
@@ -2605,7 +2605,7 @@ struct PlanRunnerTests {
 
     /// restic's exit_error for an unreadable repository is two lines (its message, then the repository's path):
     /// the sentence the app shows is the first, on one line, without the path repeated after it.
-    @Test func aProbeFailureIsOneSentenceWithoutRestricsExtraLines() async throws {
+    @Test(.runsRestic) func aProbeFailureIsOneSentenceWithoutRestricsExtraLines() async throws {
         let f = try await RunnerFixture.make()
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.repository.path)
@@ -2627,7 +2627,7 @@ struct PlanRunnerTests {
     /// `HelperResponderTests`'): if the runner didn't set the candidate during its turn, the wrong one couldn't be
     /// rejected. A check is not a run: it leaves no history record and no in-progress marker, and the keychain is
     /// as it was.
-    @Test func aCredentialCheckTriesTheCandidateAndLeavesNoTrace() async throws {
+    @Test(.runsRestic) func aCredentialCheckTriesTheCandidateAndLeavesNoTrace() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let id = f.planID
@@ -2655,7 +2655,7 @@ struct PlanRunnerTests {
 
     /// A check is a short repository action, like the size measurement after an adopt: the plan isn't shown backing
     /// up, and Back Up Now isn't refused; the backup waits its turn in the repository's queue.
-    @Test func backUpNowDuringACredentialCheckIsNotRefused() async throws {
+    @Test(.runsRestic) func backUpNowDuringACredentialCheckIsNotRefused() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let id = f.planID
@@ -2677,7 +2677,7 @@ struct PlanRunnerTests {
     }
 
     /// Only the plan's own credentials can be checked, and the check-in URL isn't one.
-    @Test func aCheckRefusesSecretsThatArentThePlansCredentials() async throws {
+    @Test(.runsRestic) func aCheckRefusesSecretsThatArentThePlansCredentials() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         await #expect(throws: AgentError.foreignSecret) {
@@ -2694,7 +2694,7 @@ struct PlanRunnerTests {
     /// Fix round 3, N2: a check waiting in the repository's queue (behind another plan's backup, say) isn't yet
     /// registered, so deleting the plan doesn't wait for whatever is ahead of it; the check then finds the plan
     /// gone and runs nothing.
-    @Test func deletingAPlanDoesntWaitForACheckStillQueued() async throws {
+    @Test(.runsRestic) func deletingAPlanDoesntWaitForACheckStillQueued() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let id = f.planID
@@ -2717,7 +2717,7 @@ struct PlanRunnerTests {
         #expect(f.state.candidates.values(for: id) == nil)
     }
 
-    @Test func probeIsRefusedWhileDraining() async throws {
+    @Test(.runsRestic) func probeIsRefusedWhileDraining() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         await f.state.prepareForRestart()
@@ -2728,7 +2728,7 @@ struct PlanRunnerTests {
     // MARK: Full Disk Access (Ruling P2-11)
 
     /// The setup step polls this: every call runs the agent's own probe and pushes, changed or not.
-    @Test func probeFullDiskAccessRerunsTheProbeAndPushes() async throws {
+    @Test(.runsRestic) func probeFullDiskAccessRerunsTheProbeAndPushes() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
         defer { f.remove() }
         let pushed = Locked<[Bool?]>([])
@@ -2745,7 +2745,7 @@ struct PlanRunnerTests {
 
     /// A probe that finds access granted clears the plan's alert in its own reply and push. No notifier is
     /// attached, so no delivery round runs to clear `activeAlerts`: the status alone must not show it.
-    @Test func probeFindingAccessGrantedDropsThePlansAlertAtOnce() async throws {
+    @Test(.runsRestic) func probeFindingAccessGrantedDropsThePlansAlertAtOnce() async throws {
         let f = try await RunnerFixture.make(createRepository: false)
         defer { f.remove() }
         f.fda.set(.missing)
@@ -2765,7 +2765,7 @@ struct PlanRunnerTests {
         #expect(await f.history().activeAlerts[.fullDiskAccessMissing] != nil)
     }
 
-    @Test func actionsAreRefusedWhileDraining() async throws {
+    @Test(.runsRestic) func actionsAreRefusedWhileDraining() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         await f.state.prepareForRestart()
@@ -2782,7 +2782,7 @@ struct PlanRunnerTests {
 
     // MARK: Maintenance schedule (pure)
 
-    @Test func maintenanceSchedule() throws {
+    @Test(.timeLimit(.minutes(3))) func maintenanceSchedule() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var plan = Plan.newHotPlan(
             name: "P", repository: .raw(repository: "/r", environmentNames: []), origin: .created,
@@ -2827,7 +2827,7 @@ struct PlanRunnerTests {
     }
 
     /// A check that never really ran is tried again at the next backup rather than a week later.
-    @Test func onlyACheckWithAVerdictMovesLastCheckAt() {
+    @Test(.timeLimit(.minutes(3))) func onlyACheckWithAVerdictMovesLastCheckAt() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func lastCheck(after outcome: RunOutcome) -> Date? {
             var history = PlanRunHistory()

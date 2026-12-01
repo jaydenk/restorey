@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 @testable import RestoreyCore
 
@@ -63,7 +64,7 @@ struct BiggestAdditionsRunnerTests {
         try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
     }
 
-    @Test func aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine() async throws {
+    @Test(.runsRestic) func aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine() async throws {
         let s = try await fixture { source in
             [
                 Self.verbose("unchanged", "\(source)/old", 0),
@@ -103,7 +104,7 @@ struct BiggestAdditionsRunnerTests {
 
     /// Task 16f: folders' listings count towards the folder and a total of their own; a shortfall against restic's
     /// `data_added_packed` of more than 10% gets a line of its own in the run log, and nothing else.
-    @Test func folderListingsAreRecordedAndAShortfallIsLogged() async throws {
+    @Test(.runsRestic) func folderListingsAreRecordedAndAShortfallIsLogged() async throws {
         let s = try await fixture { source in
             [
                 Self.verbose("new", "\(source)/Pictures/big.jpg", 2_000),
@@ -136,7 +137,7 @@ struct BiggestAdditionsRunnerTests {
             + "than the 3 kB restic says the backup added to the repository (data_added_packed)\n"))
     }
 
-    @Test func aWarningBackupRecordsThemToo() async throws {
+    @Test(.runsRestic) func aWarningBackupRecordsThemToo() async throws {
         let s = try await fixture(exit: 3) { source in [Self.verbose("new", "\(source)/a", 10), Self.summary] }
         defer { s.remove() }
         let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
@@ -144,7 +145,7 @@ struct BiggestAdditionsRunnerTests {
         #expect(record.biggestAdditions?.files.map(\.bytesAdded) == [10])
     }
 
-    @Test func aBackupWithoutASnapshotRecordsNone() async throws {
+    @Test(.runsRestic) func aBackupWithoutASnapshotRecordsNone() async throws {
         let unchanged = #"{"message_type":"summary","files_new":0,"files_unmodified":3}"#
         let cases: [(exit: Int, lines: (String) -> [String])] = [
             (0, { [Self.verbose("modified", "\($0)/", 0), unchanged] }),
@@ -160,7 +161,7 @@ struct BiggestAdditionsRunnerTests {
         }
     }
 
-    @Test func aResticThatPrintsNoVerboseLinesRecordsNoneAndSaysSo() async throws {
+    @Test(.runsRestic) func aResticThatPrintsNoVerboseLinesRecordsNoneAndSaysSo() async throws {
         let s = try await fixture { _ in [Self.summary] }
         defer { s.remove() }
         let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
@@ -200,7 +201,7 @@ struct BiggestAdditionsRunnerTests {
         #expect(BiggestAdditionsText.shortfallLogLine(additions, dataAddedPacked: Int(packed)) == nil)
     }
 
-    @Test(.timeLimit(.minutes(3))) func resticReportsTheFileThatWasAdded() async throws {
+    @Test(.runsRestic) func resticReportsTheFileThatWasAdded() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("small.txt", "hello")

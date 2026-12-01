@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
@@ -12,7 +13,7 @@ import RestoreyCore
 /// instead: what was logged when a bounded wait gave up, and contrasts with deadlines far apart (a stub
 /// restic that would run for 2 min, a pause grace of 1 min). The budget itself is checked live with a
 /// mid-run SIGTERM on a development build (the alpha: the agent exited 95 ms after SIGTERM).
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.runsRestic)
 struct SystemStopTests {
     /// The restart exit and the agent log lines, as `main.swift` attaches them.
     struct ExitRecorder {

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Synchronization
 import Testing
+import TestSupport
 @testable import RestoreyCore
 
 /// What restic cost the Mac, for the run log (owner, 25 Nov 2026: is a backup's walk of 1.66 million files spent on the
@@ -79,7 +80,7 @@ struct ProcessUsageTests {
     }
 
     /// Under the vendored restic: a small backup reports what it used, read by its summary.
-    @Test(.timeLimit(.minutes(3))) func realResticsBackupReportsWhatItUsed() async throws {
+    @Test(.runsRestic) func realResticsBackupReportsWhatItUsed() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try "hello".write(to: repo.source.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)

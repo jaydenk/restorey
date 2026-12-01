@@ -197,6 +197,19 @@ against its published SHA-256).
    LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --package-path RestoreyCore
    ```
 
+   Every restic command spends about half a second of CPU deriving the repository's key (2.5 s for `init`), so a
+   test that runs the vendored restic takes the `.runsRestic` trait: at most one fewer such test than there are
+   cores runs at once (`ResticSlots`, in `Tests/TestSupport`), and the rest wait. Unlimited, 118 restic processes
+   started together and starved every other test on a 3-core runner. The trait also holds the test's time limit,
+   counted from when it gets its turn (`.runsRestic(timeLimit:)`, 3 minutes by default), because `.timeLimit` would
+   count the wait; the two together are refused. The helpers that hand out restic (`ResticBinary.require()`,
+   `TestBinaries.requireRestic()`) fail a test without the trait. To see how the suite behaves on a smaller machine,
+   set the number of turns:
+
+   ```sh
+   RESTOREY_RESTIC_TEST_SLOTS=2 swift test --package-path RestoreyCore
+   ```
+
    The deadline tests under GCD starvation (`GlobalQueueStarvationTests`) park every thread GCD will give the
    test process's global queues, which would stall any test running beside them, so a plain `swift test` skips
    them and `scripts/ci.sh` runs them on their own afterwards:

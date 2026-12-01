@@ -8,7 +8,7 @@ import RestoreyCore
 /// bundle, a restic started by the old agent runs the new helper, which the old agent refuses (its
 /// signature seals an Info.plist that is no longer on disk), so every new step would fail at the
 /// password. The step in flight finishes; nothing after it starts.
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.runsRestic)
 struct AgentReplacementTests {
     /// restic behind a wrapper that logs every call and holds the first `backup` until released.
     struct HeldBackup {

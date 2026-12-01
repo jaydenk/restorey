@@ -1,11 +1,11 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// v0.1.2 (TODO L95): a backup that couldn't read many more files than the last one that saved data doesn't tidy,
 /// because a source that has gone missing or unreadable would otherwise make retention thin out the good snapshots.
-@Suite(.timeLimit(.minutes(3)))
 struct ForgetHeldBackRunnerTests {
     /// A stand-in restic whose backup reports as many unreadable files as the `count` file beside it says (none for
     /// "0", which is a success with a snapshot), and which writes every subcommand it is given to `calls`.
@@ -55,7 +55,7 @@ struct ForgetHeldBackRunnerTests {
         history.recent.filter { $0.operation == .forget(dryRun: false) }
     }
 
-    @Test func forgetIsSkippedWhenUnreadableJumps() async throws {
+    @Test(.runsRestic) func forgetIsSkippedWhenUnreadableJumps() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -93,7 +93,7 @@ struct ForgetHeldBackRunnerTests {
     /// (so the count says "1 file"), but its summary shows the backup at a fraction of the last complete one. That
     /// backup is incomplete, not a success: no success for the alert's clock, a `/fail` ping, and retention held back,
     /// on every run until a backup reads everything again.
-    @Test func aFolderThatCantBeReadMakesTheBackupIncompleteUntilItIsReadAgain() async throws {
+    @Test(.runsRestic) func aFolderThatCantBeReadMakesTheBackupIncompleteUntilItIsReadAgain() async throws {
         let f = try await RunnerFixture.make()
         let folder = f.source.appendingPathComponent("Documents", isDirectory: true)
         defer {
@@ -163,7 +163,7 @@ struct ForgetHeldBackRunnerTests {
         #expect(await f.pings().last == .success)
     }
 
-    @Test func forgetRunsWhenTheJumpIsSmall() async throws {
+    @Test(.runsRestic) func forgetRunsWhenTheJumpIsSmall() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -183,7 +183,7 @@ struct ForgetHeldBackRunnerTests {
         #expect(status.tidyHeldBack == nil)
     }
 
-    @Test func forgetRunsOnTheFirstBackup() async throws {
+    @Test(.runsRestic) func forgetRunsOnTheFirstBackup() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -197,7 +197,7 @@ struct ForgetHeldBackRunnerTests {
     }
 
     /// A later tidy that runs takes the note away: the next backup compares with the one that was held back.
-    @Test func theNoteGoesWhenALaterForgetRuns() async throws {
+    @Test(.runsRestic) func theNoteGoesWhenALaterForgetRuns() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -215,7 +215,7 @@ struct ForgetHeldBackRunnerTests {
 
     /// The rule, as a function of the two counts (`n >= 2m && n >= m + 100`; the previous backup that wasn't a warning
     /// had none).
-    @Test func theRuleOnItsBoundaries() {
+    @Test(.timeLimit(.minutes(3))) func theRuleOnItsBoundaries() {
         func held(_ now: Int, previous: Int?) -> Bool {
             let record = previous.map { count in
                 RunRecord(
@@ -238,7 +238,7 @@ struct ForgetHeldBackRunnerTests {
     }
 
     /// The skip is kept in `state.json`: it survives encoding, in a shape an older build drops rather than chokes on.
-    @Test func theSkipSurvivesTheStateFile() throws {
+    @Test(.timeLimit(.minutes(3))) func theSkipSurvivesTheStateFile() throws {
         let reason = SkipReason.forgetHeldBack(unreadable: 412, previous: 3)
         let data = try JSONEncoder().encode(RunOutcome.skipped(reason))
         #expect(try JSONDecoder().decode(RunOutcome.self, from: data) == .skipped(reason))

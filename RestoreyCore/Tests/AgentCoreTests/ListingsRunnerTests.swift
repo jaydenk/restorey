@@ -1,12 +1,13 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// The folder-listings check in the runner (spec 2026-11-30-folder-listings-check): each backup that made a snapshot
 /// records the bytes of folder listings it stored, measured from what restic's cache for the repository gained, and
 /// whether they were unusually large for the plan. Real restic runs against a local repository with a temporary cache.
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.runsRestic)
 struct ListingsRunnerTests {
     /// A tree of `count` folders, each holding one small file, under `name` in the source.
     static func addFolders(_ f: RunnerFixture, _ name: String, count: Int = 20) throws {
@@ -311,7 +312,7 @@ extension ListingsRunnerTests {
 /// whose fixtures live in /Users/Shared (see `PlanRunnerTests.Unchanged`): one created alongside its tests in parallel
 /// would change their ancestors' metadata and give them a snapshot.
 extension PlanRunnerTests.Unchanged {
-    @Test func anUnchangedBackupHasNoListingsFigure() async throws {
+    @Test(.runsRestic) func anUnchangedBackupHasNoListingsFigure() async throws {
         let f = try await RunnerFixture.make(
             stableAncestors: true, listingsThresholds: .init(minimumBytes: 1, earlyBytes: 1, ratio: 1))
         defer { f.remove() }

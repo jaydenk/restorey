@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import RestoreyCore
 
 /// Task 16e: restic counts the files and bytes to back up while it is already backing them up, so its totals grow for
@@ -94,7 +95,7 @@ struct ScanFinishedTests {
 
     /// Under the vendored restic: a small backup of a temporary tree into a temporary repository reports the scan as
     /// finished, before its summary, and the line is the one the reader expects.
-    @Test(.timeLimit(.minutes(3))) func realResticReportsTheScanFinishingBeforeTheSummary() async throws {
+    @Test(.runsRestic) func realResticReportsTheScanFinishingBeforeTheSummary() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         for name in ["a.txt", "b.txt", "c.txt"] {

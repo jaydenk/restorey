@@ -1,11 +1,12 @@
 import Foundation
 import Synchronization
 import Testing
+import TestSupport
 @testable import RestoreyCore
 
 /// Runs the builder's real output against the vendored restic 0.19.1, so a renamed or invented
 /// flag fails here rather than on a user's machine.
-struct ResticInvocationAcceptanceTests {
+@Suite(.runsRestic) struct ResticInvocationAcceptanceTests {
     private struct Result { let status: Int32; let stdout: String; let stderr: String }
 
     /// Runs restic and waits for it without blocking a thread: `waitUntilExit()` would hold one of the
@@ -164,7 +165,7 @@ struct ResticInvocationAcceptanceTests {
     /// reads, and a file there it can't parse leaves it with none ("no credentials found", which Restorey reports as the
     /// keychain failing). Restorey's own credentials file must be all restic reads: with a broken `~/.aws/config` in the
     /// home folder, a run against an S3 address nothing listens on gets as far as trying to connect (and is then stopped).
-    @Test(.timeLimit(.minutes(3))) func theUsersAWSConfigIsNotRead() async throws {
+    @Test func theUsersAWSConfigIsNotRead() async throws {
         let port = try freeLocalPort()
         let location = S3Location(
             provider: .s3, endpoint: URL(string: "http://127.0.0.1:\(port)")!, bucket: "bucket", prefix: "mac")

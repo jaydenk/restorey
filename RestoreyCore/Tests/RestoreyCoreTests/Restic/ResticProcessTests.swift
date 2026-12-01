@@ -1,9 +1,10 @@
 import Foundation
 import Synchronization
 import Testing
+import TestSupport
 @testable import RestoreyCore
 
-struct ResticProcessTests {
+@Suite(.runsRestic) struct ResticProcessTests {
     private struct Snapshot: Decodable {
         let id: String
         let hostname: String
@@ -19,6 +20,15 @@ struct ResticProcessTests {
     }
 
     /// Writes an executable script into `repo`'s scratch directory.
+    /// A stand-in that exits 130 on SIGINT, as restic does. The handler is installed unsafe (run in the signal handler
+    /// itself): Perl's usual deferred handler runs only between operations, so a SIGINT landing after `print` and
+    /// before `sleep` enters the system call would wait out the whole sleep, and the test would see the grace
+    /// period's SIGKILL instead. The test sends SIGINT the moment it reads "ready", right into that window.
+    private static let honoursInterrupt = """
+        use POSIX (); my $a = POSIX::SigAction->new(sub { POSIX::_exit(130) }); $a->safe(0); \
+        POSIX::sigaction(POSIX::SIGINT, $a) or die; $| = 1; print "ready\\n"; sleep 1000;
+        """
+
     private func script(
         _ body: String, in repo: TempRepository, name: String = "fake-restic", interpreter: String = "/bin/sh"
     ) throws -> URL {
@@ -28,7 +38,7 @@ struct ResticProcessTests {
         return url
     }
 
-    @Test(.timeLimit(.minutes(3))) func initBackupSnapshotsRoundTrip() async throws {
+    @Test func initBackupSnapshotsRoundTrip() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try await repo.writeRandomFiles(count: 5, megabytes: 1)
@@ -49,7 +59,7 @@ struct ResticProcessTests {
         #expect(listed.first?.tags == [repo.snapshotTag])
     }
 
-    @Test(.timeLimit(.minutes(3))) func progressMessagesStream() async throws {
+    @Test func progressMessagesStream() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         // Throttled, so the backup lasts long enough for restic to report progress before it finishes.
@@ -66,7 +76,7 @@ struct ResticProcessTests {
         #expect(status < summary)
     }
 
-    @Test(.timeLimit(.minutes(3))) func environmentIsNotInherited() async throws {
+    @Test func environmentIsNotInherited() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         setenv("RESTOREY_LEAK", "1", 1)
@@ -91,7 +101,7 @@ struct ResticProcessTests {
         #expect(Set(seen.keys).subtracting(allowed).isEmpty, "unexpected: \(Set(seen.keys).subtracting(allowed))")
     }
 
-    @Test(.timeLimit(.minutes(3))) func interruptSendsSIGINTThenSIGKILL() async throws {
+    @Test func interruptSendsSIGINTThenSIGKILL() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         // Ignores SIGINT, so only SIGKILL stops it. perl sets the disposition itself, so this holds
@@ -132,11 +142,11 @@ struct ResticProcessTests {
         #expect(outcome == .paused)
     }
 
-    @Test(.timeLimit(.minutes(3))) func interruptHonouredBeforeTheGracePeriodIsNotKilled() async throws {
+    @Test func interruptHonouredBeforeTheGracePeriodIsNotKilled() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let polite = try script(
-            "$| = 1; $SIG{INT} = sub { exit 130 }; print \"ready\\n\"; sleep 1000;", in: repo, interpreter: "/usr/bin/perl")
+            Self.honoursInterrupt, in: repo, interpreter: "/usr/bin/perl")
         let process = repo.process(try repo.invocation(.backup), executable: polite)
 
         let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
@@ -154,7 +164,7 @@ struct ResticProcessTests {
         #expect(termination.interruptIntent == .cancel)
     }
 
-    @Test(.timeLimit(.minutes(3))) func pidIsSupervisedOnlyWhileRunning() async throws {
+    @Test func pidIsSupervisedOnlyWhileRunning() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let sleeper = try script("echo ready\nexec /bin/sleep 1000", in: repo)
@@ -189,7 +199,7 @@ struct ResticProcessTests {
     /// exits and its grandchild holds stdout until `release`, so the pid is certainly supervised when
     /// the test reads it, and the drains certainly can't have finished when the removal is checked, however
     /// slowly a loaded machine schedules either side. The deadline only bounds a real failure.
-    @Test(.timeLimit(.minutes(3))) func pidIsDroppedAtExitEvenWhileAChildHoldsStdoutOpen() async throws {
+    @Test func pidIsDroppedAtExitEvenWhileAChildHoldsStdoutOpen() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let exitFile = repo.root.appendingPathComponent("exit")
@@ -228,7 +238,7 @@ struct ResticProcessTests {
         #expect(termination.exitCode == 0)
     }
 
-    @Test(.timeLimit(.minutes(3))) func aProcessRunsOnlyOnce() async throws {
+    @Test func aProcessRunsOnlyOnce() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let quick = try script("exit 0", in: repo)
@@ -237,7 +247,7 @@ struct ResticProcessTests {
         await #expect(throws: ResticProcessError.alreadyStarted) { try await process.run { _ in } }
     }
 
-    @Test(.timeLimit(.minutes(3))) func trailingOutputIsNotLostWhenTheProcessExits() async throws {
+    @Test func trailingOutputIsNotLostWhenTheProcessExits() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         // Writes a lot to both streams and exits at once; every line must still arrive.
@@ -258,7 +268,7 @@ struct ResticProcessTests {
     /// Task 16d: an unchanged item's verbose line never reaches `onMessage`; every other verbose line does, read, and a
     /// malformed or cut one (the last line here has no newline and stops mid-field) is a verbose line with nothing in it,
     /// so it neither fails the run nor reaches the run log as text.
-    @Test(.timeLimit(.minutes(3))) func unchangedVerboseLinesAreDroppedAndBrokenOnesTolerated() async throws {
+    @Test func unchangedVerboseLinesAreDroppedAndBrokenOnesTolerated() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let unchanged = #"{"message_type":"verbose_status","action":"unchanged","item":"/s/old","duration":0,"data_size":0,"data_size_in_repo":0,"metadata_size":0,"metadata_size_in_repo":0,"total_files":0}"#
@@ -285,7 +295,7 @@ struct ResticProcessTests {
 
     /// restic 0.20.0 prints a line for every item a backup leaves out (`excluded_item`, `internal/ui/backup/json.go`,
     /// at verbosity 2): they say nothing the app keeps, and are dropped before decoding like unchanged items.
-    @Test(.timeLimit(.minutes(3))) func excludedItemLinesAreDropped() async throws {
+    @Test func excludedItemLinesAreDropped() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let fake = try script("""
@@ -298,7 +308,7 @@ struct ResticProcessTests {
     }
 
     /// Under the vendored restic: an excluded file's line is in the layout the drop expects, so none gets through.
-    @Test(.timeLimit(.minutes(3))) func realResticsExcludedItemLinesAreDropped() async throws {
+    @Test func realResticsExcludedItemLinesAreDropped() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         for name in ["keep.txt", "drop.tmp"] {
@@ -316,7 +326,7 @@ struct ResticProcessTests {
 
     /// A whole-volume failure can raise an error per file, millions of them: the stored list stops at
     /// `storedErrorLimit`, the rest are counted, and the unreadable count stays exact.
-    @Test(.timeLimit(.minutes(3))) func aFloodOfItemErrorsIsCappedButCounted() async throws {
+    @Test func aFloodOfItemErrorsIsCappedButCounted() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let fake = try script("""
@@ -334,7 +344,7 @@ struct ResticProcessTests {
         #expect(run.outcome == .warning(unreadable: 50_000))
     }
 
-    @Test(.timeLimit(.minutes(3))) func aRunBelowTheLimitStoresEveryError() async throws {
+    @Test func aRunBelowTheLimitStoresEveryError() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let fake = try script("""
@@ -350,11 +360,11 @@ struct ResticProcessTests {
         #expect(run.outcome == .warning(unreadable: 3))
     }
 
-    @Test(.timeLimit(.minutes(3))) func cancellingTheAwaitingTaskInterruptsAndWaitsForExit() async throws {
+    @Test func cancellingTheAwaitingTaskInterruptsAndWaitsForExit() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let slow = try script(
-            "$| = 1; $SIG{INT} = sub { exit 130 }; print \"ready\\n\"; sleep 1000;", in: repo, interpreter: "/usr/bin/perl")
+            Self.honoursInterrupt, in: repo, interpreter: "/usr/bin/perl")
         let process = repo.process(try repo.invocation(.backup), executable: slow)
 
         let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
@@ -377,7 +387,7 @@ struct ResticProcessTests {
         #expect(outcome == .cancelled)
     }
 
-    @Test(.timeLimit(.minutes(3))) func anInterruptBeforeRunMeansResticNeverStarts() async throws {
+    @Test func anInterruptBeforeRunMeansResticNeverStarts() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         let process = repo.process(try repo.invocation(.backup))

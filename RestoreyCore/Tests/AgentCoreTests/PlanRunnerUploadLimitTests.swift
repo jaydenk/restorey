@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
@@ -34,7 +35,7 @@ extension PlanRunnerTests {
 
     /// Review Focus 2: two backups starting together on a network with no measurement share one test, and both
     /// resolve against its result (then share the limit as Ruling P2-7 says: the second to start counts the first).
-    @Test func twoBackupsOnAnUnmeasuredNetworkShareOneTest() async throws {
+    @Test(.runsRestic) func twoBackupsOnAnUnmeasuredNetworkShareOneTest() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: Self.halfOfTheUpload)
@@ -62,7 +63,7 @@ extension PlanRunnerTests {
 
     /// The test before the first backup fails: that backup runs with no Mac-wide limit and the failure is kept, with
     /// another network's measurement left as it was.
-    @Test func aFailedPreBackupTestGivesNoMacWideLimit() async throws {
+    @Test(.runsRestic) func aFailedPreBackupTestGivesNoMacWideLimit() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -85,7 +86,7 @@ extension PlanRunnerTests {
 
     /// At most one test per network per calendar day: after the test before a backup fails, a later backup that day
     /// on the same network runs without one, and with no Mac-wide limit.
-    @Test func aFailedPreBackupTestIsNotRepeatedTheSameDay() async throws {
+    @Test(.runsRestic) func aFailedPreBackupTestIsNotRepeatedTheSameDay() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -106,7 +107,7 @@ extension PlanRunnerTests {
     }
 
     /// Outside the window there's no limit anyway, so the test before the first backup is left to the daily one.
-    @Test func outsideTheWindowNoPreBackupTestRuns() async throws {
+    @Test(.runsRestic) func outsideTheWindowNoPreBackupTestRuns() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -124,7 +125,7 @@ extension PlanRunnerTests {
     }
 
     /// Review Focus 4: the limit comes from the measurement of the network the backup starts on.
-    @Test func aBackupResolvesAgainstTheNetworkItStartsOn() async throws {
+    @Test(.runsRestic) func aBackupResolvesAgainstTheNetworkItStartsOn() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -152,7 +153,7 @@ extension PlanRunnerTests {
 
     /// A networked command that wants to start during a test waits for it to end: restic isn't launched until the
     /// test has answered.
-    @Test func aNetworkedCommandWaitsForATestInFlight() async throws {
+    @Test(.runsRestic) func aNetworkedCommandWaitsForATestInFlight() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -185,7 +186,7 @@ extension PlanRunnerTests {
 
     /// The Wi-Fi name is read only on Wi-Fi and only when it matters: a percentage needs it for the network's key, and
     /// the preflight for the skip list. A rate, a wired network, or no list read nothing (and so never prompt).
-    @Test func theWiFiNameIsReadOnlyWhenItMatters() async throws {
+    @Test(.runsRestic) func theWiFiNameIsReadOnlyWhenItMatters() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         stub.release()
@@ -220,7 +221,7 @@ extension PlanRunnerTests {
 
     static func refusal(_ error: any Error) -> String? { (error as? AgentError)?.message }
 
-    @Test func runUploadSpeedTestIsRefusedOnAConstrainedNetwork() async throws {
+    @Test(.runsRestic) func runUploadSpeedTestIsRefusedOnAConstrainedNetwork() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: Self.halfOfTheUpload)
@@ -240,7 +241,7 @@ extension PlanRunnerTests {
         #expect(f.speedTest.calls.value == 0)
     }
 
-    @Test func runUploadSpeedTestIsRefusedOnASkippedWiFiNetwork() async throws {
+    @Test(.runsRestic) func runUploadSpeedTestIsRefusedOnASkippedWiFiNetwork() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let skipping = NetworkSettings(uploadLimit: .none, skipOnConstrainedNetwork: true, skippedWiFiNames: ["Cafe"])
@@ -255,7 +256,7 @@ extension PlanRunnerTests {
         #expect(f.speedTest.calls.value == 0)
     }
 
-    @Test func runUploadSpeedTestIsRefusedWhileANetworkedResticCommandRuns() async throws {
+    @Test(.runsRestic) func runUploadSpeedTestIsRefusedWhileANetworkedResticCommandRuns() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: Self.halfOfTheUpload)
@@ -273,7 +274,7 @@ extension PlanRunnerTests {
         _ = try await backup.value
     }
 
-    @Test func runUploadSpeedTestReturnsTheStatusWithTheFailure() async throws {
+    @Test(.runsRestic) func runUploadSpeedTestReturnsTheStatusWithTheFailure() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: Self.halfOfTheUpload)
@@ -288,7 +289,7 @@ extension PlanRunnerTests {
         #expect(f.speedTest.calls.value == 1)
     }
 
-    @Test func runUploadSpeedTestReturnsTheMeasurementAndPushesAtStartAndEnd() async throws {
+    @Test(.runsRestic) func runUploadSpeedTestReturnsTheMeasurementAndPushesAtStartAndEnd() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: .defaults)
@@ -311,7 +312,7 @@ extension PlanRunnerTests {
     }
 
     /// A test the scheduler's tick starts also shows as testing, and the status goes out at its start and its end.
-    @Test func theDailyTestShowsAsTesting() async throws {
+    @Test(.runsRestic) func theDailyTestShowsAsTesting() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: Self.halfOfTheUpload)
@@ -336,7 +337,7 @@ extension PlanRunnerTests {
     /// The status and Test now key the network by its name whenever the agent can read it, whatever the limit is (the
     /// spec: "the network's name when the agent can read it"). CoreWLAN answers nil without Location permission and
     /// never prompts; the agent asks Location for nothing here.
-    @Test func theStatusAndTestNowNameTheNetworkWheneverTheNameCanBeRead() async throws {
+    @Test(.runsRestic) func theStatusAndTestNowNameTheNetworkWheneverTheNameCanBeRead() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await Self.networkedFixture(stub, settings: .defaults)
@@ -378,7 +379,7 @@ extension PlanRunnerTests {
 
     /// A measurement too fast to be real (a file edited, an old bug) neither traps the agent at a backup's start nor
     /// is used: it reads as not measured.
-    @Test func theLogLineSurvivesAHugeMeasurement() {
+    @Test(.timeLimit(.minutes(3))) func theLogLineSurvivesAHugeMeasurement() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let huge = UploadSpeedMeasurement(bitsPerSecond: 1e30, measuredAt: now)
         let resolved = resolveMacWideLimit(Self.halfOfTheUpload, measurement: huge, at: now, calendar: .current)
@@ -387,7 +388,7 @@ extension PlanRunnerTests {
     }
 
     /// The Now line and the agent's log word the same limit the same way.
-    @Test func theLogLineAndTheNowLineWordALimitAlike() {
+    @Test(.timeLimit(.minutes(3))) func theLogLineAndTheNowLineWordALimitAlike() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         for (limit, expected) in [
             (MacUploadLimit.rate(kiB: 5120, unit: .kilobytes), "5120 KB/s"),

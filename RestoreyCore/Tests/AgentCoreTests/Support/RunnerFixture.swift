@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 @testable import AgentCore
 import RestoreyCore
+import TestSupport
 
 /// The vendored restic. A missing binary is a failure, never a skip: a skipped test would hide a broken fetch.
 enum ResticBinary {
@@ -11,7 +12,9 @@ enum ResticBinary {
         var description: String { "restic not found at \(path). Run scripts/fetch-binaries.sh or set RESTIC_BINARY." }
     }
 
+    /// Also throws unless the test holds a restic slot (`.runsRestic`), so no test runs restic outside the limit.
     static func require() throws -> URL {
+        try ResticSlots.requireHeld()
         let url: URL
         if let path = ProcessInfo.processInfo.environment["RESTIC_BINARY"], !path.isEmpty {
             url = URL(fileURLWithPath: path)
