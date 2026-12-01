@@ -116,8 +116,9 @@ extension PlanRunner {
     /// The Mac-wide limit for a backup to a networked repository starting now, and the run log's line saying how it was
     /// resolved. With a percentage set, on a network with no measurement and not tested yet today, inside the window
     /// (or with none), and on a network that may be tested, the test runs first; if it fails, or can't run because another networked command
-    /// is running, there is no Mac-wide limit. Called before the backup registers in `networkedCommands`.
-    func resolveMacWideLimitKiB() async -> (kiB: Int?, logLine: String) {
+    /// is running, there is no Mac-wide limit. Called before the backup registers in `networkedCommands`. `testing` false
+    /// (Copy as restic Command) never runs a test: the limit is what the measurement held already gives.
+    func resolveMacWideLimitKiB(testing: Bool = true) async -> (kiB: Int?, logLine: String) {
         let settings = await deps.state.networkSettings
         var key: NetworkKey?
         var measurement: UploadSpeedMeasurement?
@@ -128,7 +129,7 @@ extension PlanRunner {
             if let key {
                 measurement = await tester.record(for: key)?.latest
                 let insideWindow = settings.limitWindow?.contains(deps.now(), calendar: .current) ?? true
-                if measurement == nil, insideWindow,
+                if testing, measurement == nil, insideWindow,
                     // At most once per network per day: a test that failed earlier today isn't run again.
                     !(await tester.testedToday(key, calendar: .current)),
                     SpeedTestRefusal.check(

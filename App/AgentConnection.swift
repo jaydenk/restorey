@@ -212,6 +212,12 @@ final class AgentConnection {
         await call(RecoveryKitSecrets.self, timeout: .seconds(30)) { $0.recoveryKit(planID.uuidString, withReply: $1) }
     }
 
+    /// The plan's backup as shell text for Terminal, every secret a placeholder (Copy as restic Command). 30 seconds: a
+    /// folder on a disk that doesn't answer holds it up to the link look-up's deadline.
+    func resticCommand(_ planID: UUID) async -> Result<ResticCommandReply, AgentCallError> {
+        await call(ResticCommandReply.self, timeout: .seconds(30)) { $0.resticCommand(planID.uuidString, withReply: $1) }
+    }
+
     func probeFullDiskAccess() async -> Result<AgentStatus, AgentCallError> {
         await statusCall(timeout: .seconds(10)) { $0.probeFullDiskAccess(withReply: $1) }
     }

@@ -47,12 +47,18 @@ extension PlanRunner {
                 return .failed(.failed(exitCode: Self.startFailureExitCode, reason: reason), reason: reason, redactor: redactor)
             }
         }
-        let context = ResticContext(
-            cacheDirectory: deps.cacheDirectory, helperExecutable: deps.helperExecutable,
-            credentialsFile: credentialsFile, rawEnvironment: environment, homeDirectory: deps.homeDirectory,
-            maintenanceRetryLock: deps.maintenanceRetryLock)
         return .ready(RunSession(
-            plan: plan, context: context, redactor: redactor, key: RepositoryQueues.key(for: plan.repository)))
+            plan: plan, context: context(credentialsFile: credentialsFile, rawEnvironment: environment),
+            redactor: redactor, key: RepositoryQueues.key(for: plan.repository)))
+    }
+
+    /// The context every run starts from, with the credentials `prepare` read and wrote. Copy as restic Command builds
+    /// on it with neither (PlanRunner+CommandText.swift).
+    func context(credentialsFile: URL?, rawEnvironment: [String: String]) -> ResticContext {
+        ResticContext(
+            cacheDirectory: deps.cacheDirectory, helperExecutable: deps.helperExecutable,
+            credentialsFile: credentialsFile, rawEnvironment: rawEnvironment, homeDirectory: deps.homeDirectory,
+            maintenanceRetryLock: deps.maintenanceRetryLock)
     }
 
     private func redactorAndEnvironment(

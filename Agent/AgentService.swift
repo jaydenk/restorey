@@ -258,6 +258,15 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func resticCommand(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "resticCommand") { [state, log] in
+            let command = try await state.resticCommand(try Self.planID(planID))
+            // The plan only: the text holds no secret, but the plan's folders are the person's own.
+            log.info("Built the restic command for plan \(planID) for the app to copy")
+            return command
+        }
+    }
+
     func probeFullDiskAccess(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         // Not logged: setup polls it every 2 s. A change shows in the status.
         respond(reply, "probeFullDiskAccess") { [state] in try await state.probeFullDiskAccess() }

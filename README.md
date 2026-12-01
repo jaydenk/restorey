@@ -87,7 +87,8 @@ The main window:
   A plan's context menu has Back Up Now, Resume while it's paused, Pause (a submenu of For 1 Hour, For 4 Hours and
   Until Tomorrow) and Cancel Backup while it runs, Restore Files…, Show in History and Delete Plan….
   **Overview** (its state; Back Up Now, with Pause (a pull-down menu of the three lengths) and Cancel Backup beside it
-  while a backup runs, or Resume while paused; Restore Files…; the last and next backup; and
+  while a backup runs, or Resume while paused; Restore Files… and Copy as restic Command (below); the last and next
+  backup; and
   any iCloud files skipped); **Folders** (the name, folders, drives and exclusions; drag folders and drives from
   Finder into the Folders list or the exclusions list, and press Delete to remove the selected ones). The Folders list
   keeps three rules (`FolderDrop`, paths compared by whole components and by where a link leads): a folder inside one
@@ -135,6 +136,18 @@ When files exist only in iCloud, not on this Mac, a backup skips them. The plan'
 files skipped" under the last backup, and its info button explains how many and how to include them. Restorey counts
 these itself in the iCloud Drive and CloudStorage folders your plan covers, giving up quietly after 10 seconds, so the
 number is an approximation.
+
+**Copy as restic Command**, in a plan's Overview, puts the plan's backup on the clipboard as a command for Terminal,
+as the background process would run it now: `export` lines, then restic's `backup` with the plan's folders,
+exclusions, host label, tag and upload limit. The command is Restorey's own restic by its full path inside the app (a
+stock restic would ignore the attributes Restorey leaves out, "What a backup leaves out"), it uses restic's own cache
+rather than Restorey's (so its first run downloads the repository's index once), and it prints restic's plain
+output. No secret is copied, so no Touch ID is asked: the password is
+`export RESTIC_PASSWORD='<repository password>'`, an S3 or B2 plan's keys are `'<access key ID>'` and
+`'<secret access key>'`, a plan's own environment values are `'<value of NAME>'`, and a user name and password in the
+repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
+apps mark as not for backup, a comment says the copied command doesn't (that needs files Restorey makes for each
+backup). Only the backup is copied, not `forget`, `prune` or `check`.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
 

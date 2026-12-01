@@ -9,9 +9,9 @@ import Foundation
 /// Mutating calls (`savePlan`, `deletePlan`, `pause`, `cancel`, `resume`, `confirmRecoveryKit`, `backUpNow`,
 /// `createRepository`, `saveNetworkSettings`, `runUploadSpeedTest`, `dismissOffMacNote`,
 /// `removeEarlierSnapshotsAfterNextBackup`) reply with
-/// the new `AgentStatus`. While a config error is reported, all of them are refused, and so are `history`, `recoveryKit`
-/// and the earlier-snapshots calls. While draining, all of them, `adopt`, `probeRepository` and the earlier-snapshots
-/// calls are refused, except `pause` and `cancel`: the user can still stop a long first backup,
+/// the new `AgentStatus`. While a config error is reported, all of them are refused, and so are `history`, `recoveryKit`,
+/// `resticCommand` and the earlier-snapshots calls. While draining, all of them, `adopt`, `probeRepository` and the
+/// earlier-snapshots calls are refused, except `pause` and `cancel`: the user can still stop a long first backup,
 /// the run then ends paused, the drain completes and the next agent honours `pausedUntil`.
 ///
 /// Only `recoveryKit` replies with secrets, and only to this connection, which the listener accepts from
@@ -75,6 +75,10 @@ import Foundation
     /// → `RecoveryKitSecrets`: the plan and every secret stored for it, for the recovery kit. The only call
     /// that returns secrets.
     func recoveryKit(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// → `ResticCommandReply`: the plan's backup as shell text for Terminal, built from the invocation a backup starting
+    /// now would get, with every secret a placeholder (`ResticCommandText`). Read-only: reads no secret, starts nothing
+    /// and records nothing. Answered while draining; refused under a config error.
+    func resticCommand(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// → `AgentStatus`, after running the agent's Full Disk Access probe; the status is also pushed.
     func probeFullDiskAccess(withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// → `AgentStatus`. Hides the plan's "No off-Mac monitoring" note for good (`offMacNoteDismissed`).

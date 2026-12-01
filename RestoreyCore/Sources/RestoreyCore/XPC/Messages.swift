@@ -593,6 +593,16 @@ public struct RecoveryKitSecrets: Codable, Sendable, Equatable, CustomStringConv
     }
 }
 
+/// `resticCommand`'s reply: the plan's backup as shell text for Terminal, every secret a placeholder
+/// (`ResticCommandText`).
+public struct ResticCommandReply: Codable, Sendable, Equatable {
+    public var text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+}
+
 /// `prepareForRestart`'s reply, `{"drained":true}`, sent only once no run is in flight.
 public struct DrainReply: Codable, Sendable, Equatable {
     public var drained: Bool

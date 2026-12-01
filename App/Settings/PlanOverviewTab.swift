@@ -1,8 +1,10 @@
+import AppKit
 import RestoreyCore
 import SwiftUI
 
 /// Plans → Overview (Task 14c, owner 15 Nov 2026; layout ruling R1; Task 17c): the plan's state with the
-/// menu's reason and the menu's Back Up Now, Pause, Resume and Restore Files… for it, then its last and next backup. The words and which
+/// menu's reason and the menu's Back Up Now, Pause, Resume and Restore Files… for it, and Copy as restic Command (release
+/// design), then its last and next backup. The words and which
 /// buttons are enabled are `MenuPresentation.overview`'s, from the same inputs as the menu, so it follows the agent
 /// live, progress included.
 struct PlanOverviewTab: View {
@@ -12,6 +14,12 @@ struct PlanOverviewTab: View {
     let model: PlanEditModel
     @State private var showingUnreadable = false
     @State private var showingAdditions = false
+    /// Copy as restic Command: the agent is building the text, the caption reads "Copied" (each copy bumps the count, so
+    /// only the latest puts the caption back), and the agent's sentence when it refused.
+    @State private var copyingCommand = false
+    @State private var copiedCommand = 0
+    @State private var showsCopied = false
+    @State private var copyProblem: String?
 
     private var supervisor: AgentSupervisor { context.supervisor }
 
@@ -102,14 +110,44 @@ struct PlanOverviewTab: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Restore Files… and Copy as restic Command, tasks of their own, at the leading end; the agent's sentence below when
+    /// the copy was refused.
     private func actions(_ overview: PlanOverview) -> some View {
         let restore = overview.buttons.first { $0.kind == .restoreFiles }
         let backup = overview.buttons.filter { $0.kind != .restoreFiles }
-        return HStack {
-            if let restore { button(restore) }
-            Spacer()
-            // Pause or Resume, then Back Up Now at the trailing end, where the most likely action goes.
-            ForEach(backup.reversed(), id: \.kind) { button($0) }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if let restore { button(restore) }
+                Button(showsCopied ? "Copied" : "Copy as restic Command") { Task { await copyCommand() } }
+                    .disabled(copyingCommand)
+                    .help("Copies this plan’s backup as a command for Terminal, with placeholders in place of its secrets")
+                Spacer()
+                // Pause or Resume, then Back Up Now at the trailing end, where the most likely action goes.
+                ForEach(backup.reversed(), id: \.kind) { button($0) }
+            }
+            if let copyProblem { SeverityText(copyProblem) }
+        }
+    }
+
+    /// The agent builds the text (the same invocation a backup gets); it goes on the pasteboard and the caption reads
+    /// "Copied" for 2 seconds.
+    private func copyCommand() async {
+        copyingCommand = true
+        let result = await supervisor.connection.resticCommand(planID)
+        copyingCommand = false
+        switch result {
+        case .success(let reply):
+            copyProblem = nil
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(reply.text, forType: .string)
+            copiedCommand += 1
+            let copy = copiedCommand
+            showsCopied = true
+            try? await Task.sleep(for: .seconds(2))
+            if copiedCommand == copy { showsCopied = false }
+        case .failure(let error):
+            showsCopied = false
+            copyProblem = FormValidation.sentence(error.description)
         }
     }
 

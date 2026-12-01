@@ -73,6 +73,9 @@ public struct RunnerDependencies: Sendable {
     /// Lets at most one look-up of backed-up files' sizes be stuck at a time (`FilesReadGate`): `shared` in the agent;
     /// each test fixture has its own, so one test's backup never holds up another's look-ups.
     public var filesReadGate: FilesReadGate
+    /// Restorey's version, for the first line of Copy as restic Command (`ResticCommandText`): the bundle's
+    /// `CFBundleShortVersionString` in the agent, the same one its `hello` reports.
+    public var appVersion: String
 
     public init(
         state: AgentState, secrets: any SecretStore, queues: RepositoryQueues, supervisor: SupervisedProcesses,
@@ -95,7 +98,8 @@ public struct RunnerDependencies: Sendable {
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = OtherFileSystems.current,
         speedTester: SpeedTester? = nil,
         listingsThresholds: ListingsGrowth.Thresholds = .standard,
-        filesReadGate: FilesReadGate = .shared
+        filesReadGate: FilesReadGate = .shared,
+        appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
     ) {
         self.state = state
         self.secrets = secrets
@@ -128,5 +132,6 @@ public struct RunnerDependencies: Sendable {
         self.speedTester = speedTester
         self.listingsThresholds = listingsThresholds
         self.filesReadGate = filesReadGate
+        self.appVersion = appVersion
     }
 }

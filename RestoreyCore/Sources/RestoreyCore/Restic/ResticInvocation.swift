@@ -323,6 +323,10 @@ let markedKeepFileVariable = "RESTIC_BACKUP_MARKED_KEEP_FILE"
 let markedReportFileVariable = "RESTIC_BACKUP_MARKED_REPORT_FILE"
 private let markedItemsVariables = [skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable]
 
+/// The version of the restic Restorey bundles, as `restic version` prints it: upstream 0.20.0 with Restorey's patch
+/// (`scripts/fetch-binaries.sh` pins it; `ResticInvocationAcceptanceTests` checks it against the vendored binary).
+public let bundledResticVersion = "0.20.0-restorey.2"
+
 /// The variable Restorey's build of restic reads the attribute names from: exact names, separated by commas.
 let excludedAttributesVariable = "RESTIC_BACKUP_EXCLUDE_XATTR"
 
@@ -400,9 +404,9 @@ private let visibleEnvironment: Set<String> = [
     skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable,
 ]
 
-/// A shell-pasteable rendering of an invocation for "Copy as restic command". Every environment
-/// value is replaced with `<…>` except the progress rate and file paths, because values may be
-/// credentials, or repository URLs containing them.
+/// A shell-pasteable rendering of an invocation for run logs (Copy as restic Command has its own renderer,
+/// `ResticCommandText`). Every environment value is replaced with `<…>` except the progress rate and file paths,
+/// because values may be credentials, or repository URLs containing them.
 public func displayCommand(_ inv: ResticInvocation) -> String {
     let env = inv.environment.keys.sorted().map { key -> String in
         let value = visibleEnvironment.contains(key) ? displayQuoted(inv.environment[key] ?? "") : "<…>"
