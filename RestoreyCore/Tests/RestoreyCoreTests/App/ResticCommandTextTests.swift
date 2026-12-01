@@ -138,8 +138,31 @@ import TestSupport
         let token = Self.render(Self.rawPlan(repository: "rest:https://t0ken@host:8000/repo"))
         #expect(Self.lines(token).contains("export RESTIC_REPOSITORY='rest:https://<user>@host:8000/repo'"))
         #expect(!token.contains("t0ken"))
-        let plain = Self.render(Self.rawPlan(repository: "rest:https://host/repo@2"))
-        #expect(Self.lines(plain).contains("export RESTIC_REPOSITORY=rest:https://host/repo@2"))
+        let plain = Self.render(Self.rawPlan(repository: "rest:https://host:8000/repo"))
+        #expect(Self.lines(plain).contains("export RESTIC_REPOSITORY=rest:https://host:8000/repo"))
+    }
+
+    /// An unencoded `/`, `?` or `#` in the password doesn't end the user-info early: everything up to the last `@` before
+    /// a `?` or `#` is masked, failing closed.
+    @Test func aPasswordWithASlashIsStillMasked() {
+        let text = Self.render(Self.rawPlan(repository: "rest:https://sam:hun/ter@host/repo"))
+        #expect(Self.lines(text).contains("export RESTIC_REPOSITORY='rest:https://<user>:<password>@host/repo'"))
+        #expect(!text.contains("hun"))
+        #expect(!text.contains("ter@"))
+        #expect(!text.contains("/ter"))
+
+        let query = Self.render(Self.rawPlan(repository: "rest:https://sam:a?b#c@host/repo"))
+        #expect(Self.lines(query).contains("export RESTIC_REPOSITORY='rest:https://<user>:<password>@host/repo'"))
+        #expect(!query.contains("a?b#c"))
+    }
+
+    /// An `@` in the path or query with no user-info can't be told from a password holding a `/`, `?` or `#`: it is
+    /// masked too, so the copied address is wrong rather than a secret leaking.
+    @Test func anAtInThePathIsMaskedToo() {
+        let path = Self.render(Self.rawPlan(repository: "s3:https://host/bucket/a@b"))
+        #expect(Self.lines(path).contains("export RESTIC_REPOSITORY='s3:https://<user>:<password>@b'"))
+        let query = Self.render(Self.rawPlan(repository: "rest:https://host/repo?x=a@b"))
+        #expect(Self.lines(query).contains("export RESTIC_REPOSITORY='rest:https://<user>:<password>@b'"))
     }
 
     @Test func perRunFilesAndTheMarkedSkipAreLeftOutWithANote() {

@@ -101,6 +101,24 @@ struct CommandTextRunnerTests {
         #expect(f.agentLog.value.isEmpty)
     }
 
+    /// No Keychain read, for any kind of plan: the text names the secrets, never their values. A raw plan with its own
+    /// variable, whose value a backup would read.
+    @Test func itReadsNoSecret() async throws {
+        let f = try await RunnerFixture.make(createRepository: false) {
+            guard case .raw(let repository, _) = $0.repository else { return }
+            $0.repository = .raw(repository: repository, environmentNames: ["RESTOREY_TEST_VALUE"])
+        }
+        defer { f.remove() }
+        try f.secrets.write("not-to-be-read", for: .environment(f.planID, name: "RESTOREY_TEST_VALUE"))
+        let before = f.secretReads
+
+        let text = try await f.state.resticCommand(f.planID).text
+
+        #expect(f.secretReads == before)
+        #expect(text.contains("export RESTOREY_TEST_VALUE='<value of RESTOREY_TEST_VALUE>'"))
+        #expect(!text.contains("not-to-be-read"))
+    }
+
     /// A networked plan's command has the upload limit a backup starting now would get (half of the measured upload
     /// here), and getting it runs no speed test. Nothing reaches the repository: restic isn't run.
     @Test func aNetworkedPlansCommandHasTheLimitAndRunsNoSpeedTest() async throws {

@@ -23,6 +23,8 @@ public enum ResticCommandText {
         var lines = ["# Restorey \(appVersion) (restic \(resticVersion)): the backup of “\(oneLine(plan.name))”"]
         var environment = invocation.environment
 
+        // Only the environment carries the repository address (`makeInvocation`; pinned by
+        // `userInfoInTheRepositoryAddressIsMasked`), so the arguments aren't masked.
         if let address = environment.removeValue(forKey: "RESTIC_REPOSITORY") {
             lines.append("export RESTIC_REPOSITORY=\(displayQuoted(maskingUserInfo(address)))")
         }
@@ -83,15 +85,16 @@ public enum ResticCommandText {
     }
 
     /// `scheme://user:password@host/…` → `scheme://<user>:<password>@host/…`, and a user alone (a token, say) →
-    /// `<user>@`. The user-info is what comes before the last `@` of the part before the first `/` after `://`, as Go's
-    /// `net/url` reads it (restic parses the address with it). An address without `://` has none.
+    /// `<user>@`. Fails closed: a password may hold an unencoded `/`, `?` or `#`, so everything after `://` up to the
+    /// last `@` is masked, wherever it is. An `@` in a path or query with no user-info is masked too: the copied address
+    /// is then wrong, never a secret shown. `<user>@` only when the masked part has no `:`, `/`, `?` or `#` and so can
+    /// only be a user. An address without `://` has none.
     static func maskingUserInfo(_ address: String) -> String {
         guard let scheme = address.range(of: "://") else { return address }
         let rest = address[scheme.upperBound...]
-        let authority = rest[..<(rest.firstIndex(of: "/") ?? rest.endIndex)]
-        guard let at = authority.lastIndex(of: "@") else { return address }
-        let masked = authority[..<at].contains(":") ? "<user>:<password>" : "<user>"
-        return String(address[..<scheme.upperBound]) + masked + String(rest[at...])
+        guard let at = rest.lastIndex(of: "@") else { return address }
+        let userOnly = !rest[..<at].contains { ":/?#".contains($0) }
+        return String(address[..<scheme.upperBound]) + (userOnly ? "<user>" : "<user>:<password>") + String(rest[at...])
     }
 
     /// The plan's name on one line: a line break would end the comment and make the rest of the name a command.
