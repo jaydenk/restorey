@@ -115,8 +115,9 @@ The main window:
 
 Settings:
 
-- **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, and the logs
-  folder, with Show in Finder and Create Diagnostic Report… (below). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
+- **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, the logs
+  folder, with Show in Finder and Create Diagnostic Report… (below), and restic's cache, with its size and Clear…
+  (below). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
   Restorey's icon and name and "Drag this into the list, then switch it on.", and Open System Settings; once it is on,
   it is one row with a green tick and "Full Disk Access is on".
 - **Notifications**: switches for Backup started, Backup finished and Problems with backups (each applies as it is
@@ -164,6 +165,15 @@ days of run history, from the background process. If it doesn't answer within 5 
 and password in any address are removed; passwords, keys and check-in URLs are absent because the logs are never
 written with them (a test builds a report from logs written with each kind and fails if one is there). A link in the
 logs folder is never followed.
+
+**Clear…**, beside restic's cache in Settings → General, empties the folder where restic keeps each repository's index
+and folder listings (`~/Library/Caches/<id root>/restic`), after asking "Clear restic’s cache? Backups aren’t affected.
+The next backup of each plan downloads its repository’s index and folder listings again, which takes longer and, on
+storage that charges for downloads, costs a little." Only what is inside the folder is removed, one entry at a time: a
+link in it is removed as a link and what it points to is left alone. While a backup or any other restic command is
+running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
+no backup starts while the folder is being emptied. The row then shows the size measured again. The next backup after
+a clear gives no folder-listings figure, so it never raises that alert.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
 

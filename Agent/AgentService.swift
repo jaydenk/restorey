@@ -109,6 +109,12 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func clearResticCache(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        // The runner logs the clear with what it freed ("Cleared restic’s cache: freed …"), so only a refusal is logged
+        // here, by `respond`.
+        respond(reply, "clearResticCache") { [state] in try await state.clearResticCache() }
+    }
+
     /// The Mac-wide upload limit as the log names it: "none", "2048 KiB/s", "50% of the measured upload speed".
     private static func describe(_ limit: MacUploadLimit) -> String {
         switch limit {

@@ -109,6 +109,14 @@ extension AgentState {
         return try await requireRunner().testUploadSpeedNow()
     }
 
+    /// Empties restic's cache folder and returns the status with its new size (`PlanRunner.clearResticCache`). Refused
+    /// with `cacheBusy` while restic runs or waits to run, while draining and in the config-error state.
+    public func clearResticCache() async throws -> AgentStatus {
+        try requireMutable()
+        try await requireRunner().clearResticCache()
+        return status()
+    }
+
     func requireRunner() throws -> PlanRunner {
         guard let runner else { throw AgentError.runnerUnavailable }
         return runner

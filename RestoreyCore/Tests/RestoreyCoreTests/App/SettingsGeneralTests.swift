@@ -66,6 +66,25 @@ struct SettingsGeneralTests {
         #expect(GeneralAction.createDiagnosticReport.buttonTitle == "Create Diagnostic Report…")
     }
 
+    /// The cache row (release design, "Clear restic's cache"): the size as the menu's Diagnostics line gives it.
+    @Test func theCacheRowShowsTheMeasuredSize() {
+        let au = Locale(identifier: "en_AU")
+        #expect(SettingsGeneral.cacheRowLabel == "restic’s cache")
+        #expect(SettingsGeneral.cache(bytes: 1_234_567_890, locale: au) == "1.2 GB")
+        #expect(SettingsGeneral.cache(bytes: 0, locale: au) == DisplayFormat.size(0, locale: au))
+        #expect(SettingsGeneral.cache(bytes: nil, locale: au) == "Not measured yet")
+        #expect(SettingsGeneral.clearCacheButtonTitle == "Clear…")
+    }
+
+    /// A standard question, not the destructive style: no backup is lost.
+    @Test func theClearQuestionSaysWhatItCosts() {
+        #expect(SettingsGeneral.clearCacheQuestion.title == "Clear restic’s cache?")
+        #expect(SettingsGeneral.clearCacheQuestion.body
+            == "Backups aren’t affected. The next backup of each plan downloads its repository’s index and folder listings "
+                + "again, which takes longer and, on storage that charges for downloads, costs a little.")
+        #expect(SettingsGeneral.clearCacheConfirmTitle == "Clear")
+    }
+
     /// `requiresApproval`: the user switched Restorey off in Login Items, and only they can switch it back on.
     @Test func openAtLogin() {
         #expect(SettingsGeneral.openAtLogin(.enabled) == .init(isOn: true, note: nil))

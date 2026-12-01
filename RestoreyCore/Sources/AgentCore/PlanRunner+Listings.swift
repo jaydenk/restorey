@@ -54,17 +54,47 @@ extension PlanRunner {
     /// Measures restic's cache folder for Diagnostics in a task of its own: once when the agent starts, after recovery
     /// (`recover`), and at the end of each backup's turn of the repository's queue, after its maintenance, whichever
     /// way the turn ends (`backupSlot`). Never on the status path, and never holding up a backup's restic or the
-    /// queue. Hourly at most, except after a turn in which a prune ran (`afterPrune`): that is what
-    /// shrinks the cache, so the figure is taken then however recent the last one is. Only the stored number reaches
-    /// the status.
-    func measureCacheSize(afterPrune: Bool = false) {
+    /// queue. Hourly at most, except when `force` says so: after a turn in which a prune ran, which is what shrinks the
+    /// cache, and after a clear (`clearResticCache`), so the figure is taken then however recent the last one is. Only
+    /// the stored number reaches the status.
+    func measureCacheSize(force: Bool = false) {
         let meter = cacheMeter
         let state = deps.state
         let previous = cacheMeasurement
         cacheMeasurement = Task.detached(priority: .utility) {
             await previous?.value
-            await meter.measureIfDue(force: afterPrune)
+            await meter.measureIfDue(force: force)
             if let bytes = await meter.bytes { await state.noteResticCacheBytes(bytes) }
+        }
+    }
+
+    /// Settings' "Clear…" (release design, "Clear restic's cache"): empties restic's cache folder, never the folder
+    /// itself (`CacheClear`), then measures it again and logs what was freed. Throws `cacheBusy` while restic runs or
+    /// waits to run for any repository: the clear happens inside `RepositoryQueues.runExclusively`, which takes it only
+    /// when no repository has a turn queued or running and holds every queue until it ends, in one step, so no backup
+    /// can start in between. Every restic the runner starts runs inside such a turn; inside the hold the clear also refuses
+    /// when `SupervisedProcesses` still has a live restic, for restic started any other way. An upload speed test runs
+    /// `networkQuality`, never restic, so one in flight doesn't refuse it. An entry that can't be removed fails the call
+    /// with its name (`CacheClear.Incomplete`), having removed the rest and measured again.
+    public func clearResticCache() async throws {
+        let directory = deps.cacheDirectory
+        let supervisor = deps.supervisor
+        // Nil: a repository has a turn queued or running; `.some(nil)`: a supervised restic is alive.
+        let outcome = await deps.queues.runExclusively { () async -> Result<Int64, any Error>? in
+            guard await supervisor.all().isEmpty else { return nil }
+            return await OwnThread.run(named: "restorey.cache-clear", qualityOfService: .utility) {
+                Result { try CacheClear.clear(directory) }
+            }
+        }
+        guard case .some(.some(let cleared)) = outcome else { throw AgentError.cacheBusy }
+        measureCacheSize(force: true)
+        await cacheSizeMeasured()
+        switch cleared {
+        case .success(let freed):
+            deps.agentInfo("Cleared restic’s cache: freed \(DisplayFormat.size(freed, locale: Self.listingsLogLocale))")
+        case .failure(let error):
+            // Logged with the refusal by the XPC service (`respond`).
+            throw AgentError.operationFailed("\(error)")
         }
     }
 

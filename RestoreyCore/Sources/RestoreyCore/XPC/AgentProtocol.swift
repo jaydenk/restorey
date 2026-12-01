@@ -8,7 +8,7 @@ import Foundation
 ///
 /// Mutating calls (`savePlan`, `deletePlan`, `pause`, `cancel`, `resume`, `confirmRecoveryKit`, `backUpNow`,
 /// `createRepository`, `saveNetworkSettings`, `runUploadSpeedTest`, `dismissOffMacNote`,
-/// `removeEarlierSnapshotsAfterNextBackup`) reply with
+/// `removeEarlierSnapshotsAfterNextBackup`, `clearResticCache`) reply with
 /// the new `AgentStatus`. While a config error is reported, all of them are refused, and so are `history`, `recoveryKit`,
 /// `resticCommand` and the earlier-snapshots calls. While draining, all of them, `adopt`, `probeRepository` and the
 /// earlier-snapshots calls are refused, except `pause` and `cancel`: the user can still stop a long first backup,
@@ -35,6 +35,10 @@ import Foundation
     /// refuses it, with a sentence (`SpeedTestRefusal.message`), is no network, a constrained or expensive network, a
     /// skipped Wi-Fi network, and restic running a command against a networked repository.
     func runUploadSpeedTest(withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// → `AgentStatus`, with the cache's new size (`resticCacheBytes`). Empties restic's cache folder, never the folder
+    /// itself or anything outside it. Refused ("A backup is running. Try again when it has finished.") while restic runs
+    /// or waits to run for any repository; no backup starts while the folder is being emptied.
+    func clearResticCache(withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// Removes the plan, its secrets, credentials file and history. Never touches the repository.
     func deletePlan(_ id: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// One plan, or every plan when `planID` is nil.

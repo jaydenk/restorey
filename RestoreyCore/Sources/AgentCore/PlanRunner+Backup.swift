@@ -107,7 +107,7 @@ extension PlanRunner {
         session: RunSession, trigger: RunTrigger, handle: RunHandle, fda: FDAProbeResult, startedAt: Date
     ) async -> StepResult {
         var pruned = false
-        defer { measureCacheSize(afterPrune: pruned) }
+        defer { measureCacheSize(force: pruned) }
         let plan = session.plan
         /// A backup that never started because the agent is winding down: stopped by the system when
         /// that is why (Ruling R67), otherwise skipped for the update.

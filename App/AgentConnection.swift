@@ -108,6 +108,12 @@ final class AgentConnection {
         await statusCall(timeout: .seconds(120)) { $0.runUploadSpeedTest(withReply: $1) }
     }
 
+    /// Empties restic's cache folder; the status carries its new size. A refusal (a backup running) is the error.
+    /// Removing many small files can take a while on a large cache.
+    func clearResticCache() async -> Result<AgentStatus, AgentCallError> {
+        await statusCall(timeout: .seconds(300)) { $0.clearResticCache(withReply: $1) }
+    }
+
     func deletePlan(_ planID: UUID) async -> Result<AgentStatus, AgentCallError> {
         await statusCall(timeout: .seconds(60)) { $0.deletePlan(planID.uuidString, withReply: $1) }
     }

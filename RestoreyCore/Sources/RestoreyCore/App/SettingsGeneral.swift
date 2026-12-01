@@ -26,7 +26,8 @@ public enum GeneralAction: Sendable, Equatable {
 }
 
 /// What Settings → General shows (UI design §6.1, mockup `v0.1-settings.html`): notifications and the background
-/// agent (Full Disk Access is `FullDiskAccessGuide`'s), each with its fix, and the open-at-login switch. Pure; the pane reads the agent and
+/// agent (Full Disk Access is `FullDiskAccessGuide`'s), each with its fix, the open-at-login switch, and restic's cache
+/// with its Clear… question. Pure; the pane reads the agent and
 /// `SMAppService` and does the fixes.
 public enum SettingsGeneral {
     public struct Line: Sendable, Equatable {
@@ -91,6 +92,24 @@ public enum SettingsGeneral {
             return Line(sentence, severity: .error)
         }
     }
+
+    // MARK: restic's cache (release design, "Clear restic's cache")
+
+    public static let cacheRowLabel = "restic’s cache"
+    public static let clearCacheButtonTitle = "Clear…"
+    public static let clearCacheConfirmTitle = "Clear"
+
+    /// "1.2 GB": the size the agent last measured (`AgentStatus.resticCacheBytes`), or that it hasn't been yet.
+    public static func cache(bytes: Int64?, locale: Locale = .current) -> String {
+        guard let bytes else { return "Not measured yet" }
+        return DisplayFormat.size(bytes, locale: locale)
+    }
+
+    /// The standard (not destructive) question before clearing: no backup is lost, but the next ones download more.
+    public static let clearCacheQuestion = (
+        title: "Clear restic’s cache?",
+        body: "Backups aren’t affected. The next backup of each plan downloads its repository’s index and folder listings "
+            + "again, which takes longer and, on storage that charges for downloads, costs a little.")
 
     /// Open at login is on only while `SMAppService.mainApp` is enabled (`loginItemIsEnabled`).
     public static func openAtLogin(_ status: AgentServiceStatus) -> LoginSwitch {

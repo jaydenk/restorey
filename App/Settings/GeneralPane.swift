@@ -3,9 +3,9 @@ import RestoreyCore
 import SwiftUI
 
 /// Settings → General (UI design §6.1, mockup `v0.1-settings.html`): open at login and Full Disk Access with their
-/// fixes, the background agent and its version, the logs folder with Create Diagnostic Report…, and the note shown while
-/// the menu bar icon is hidden. The words are `SettingsGeneral`'s. The notifications permission is in Settings →
-/// Notifications.
+/// fixes, the background agent and its version, the logs folder with Create Diagnostic Report…, restic's cache with
+/// Clear…, and the note shown while the menu bar icon is hidden. The words are `SettingsGeneral`'s. The notifications
+/// permission is in Settings → Notifications.
 ///
 /// What the user can change elsewhere (Login Items, Full Disk Access in System Settings) is read again whenever
 /// Restorey comes back to the front.
@@ -14,6 +14,10 @@ struct GeneralPane: View {
     @Bindable var state: ShellState
     @State private var loginStatus: AgentServiceStatus?
     @State private var loginError: String?
+    /// A clear of restic's cache is in flight: its button is disabled.
+    @State private var clearingCache = false
+    /// The agent's sentence when it refused or failed the last clear, shown under the row.
+    @State private var cacheClearError: String?
 
     private var supervisor: AgentSupervisor { context.supervisor }
 
@@ -48,6 +52,7 @@ struct GeneralPane: View {
                         Button(GeneralAction.createDiagnosticReport.buttonTitle) { perform(.createDiagnosticReport) }
                     }
                 }
+                LabeledContent(SettingsGeneral.cacheRowLabel) { resticCache }
             }
         }
         .formStyle(.grouped)
@@ -63,6 +68,44 @@ struct GeneralPane: View {
 
     private var fullDiskAccessBlock: some View {
         FullDiskAccessBlock(state: fullDiskAccess, openSettings: { perform(.openFullDiskAccess) })
+    }
+
+    /// The size the agent last measured, Clear… (disabled while a clear is in flight) and, under them, why the last
+    /// clear didn't happen.
+    private var resticCache: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(SettingsGeneral.cache(bytes: (supervisor.status ?? supervisor.lastKnownStatus)?.resticCacheBytes))
+                if clearingCache { ProgressView().controlSize(.small) }
+                Button(SettingsGeneral.clearCacheButtonTitle, action: clearResticCache)
+                    .disabled(clearingCache)
+            }
+            if let cacheClearError {
+                SeverityText(cacheClearError)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Asks first, in a standard alert (not the destructive style: no backup is lost), then has the agent clear. Its
+    /// reply is a status, which reaches the supervisor, so the row shows the new size.
+    private func clearResticCache() {
+        let question = NSAlert()
+        question.alertStyle = .informational
+        question.messageText = SettingsGeneral.clearCacheQuestion.title
+        question.informativeText = SettingsGeneral.clearCacheQuestion.body
+        question.addButton(withTitle: SettingsGeneral.clearCacheConfirmTitle)
+        question.addButton(withTitle: "Cancel")
+        guard WindowActivation.runModal(question) == .alertFirstButtonReturn else { return }
+        clearingCache = true
+        cacheClearError = nil
+        Task {
+            if case .failure(let error) = await supervisor.connection.clearResticCache() {
+                cacheClearError = error.description
+            }
+            clearingCache = false
+        }
     }
 
     @ViewBuilder private var openAtLogin: some View {
