@@ -44,7 +44,7 @@ struct ResticInvocationTests {
             "backup", "--json", "--cache-dir", Self.cache, "--verbose", "--host=pepper", "--tag=\(tag)",
             "--skip-if-unchanged", "--exclude-cloud-files", "--exclude-caches", "--pack-size", "64",
             "--one-file-system", "--exclude=/Users/x/Library/Caches", "--exclude=**/node_modules",
-        ] + DefaultExclusions.fileTypes.map { "--iexclude=*.\($0)" } + [
+        ] + Plan.fileTypePatterns(DefaultExclusions.fileTypes).map { "--iexclude=\($0)" } + [
             "--", "/Users/x/Documents", "/Users/x/-drafts", "/Users/x/Café Notes",
         ])
     }
@@ -65,21 +65,59 @@ struct ResticInvocationTests {
         }
     }
 
-    /// Task 15c: the list of items apps mark as not for backup goes in a file, only when there is one.
-    @Test func theNotForBackupListIsPassedAsAnExcludeFileOnlyWhenThereIsOne() {
-        let p = plan()
-        #expect(!inv(.backup, p).arguments.contains { $0.hasPrefix("--exclude-file") })
+    /// restic skips items marked not for backup itself, as it walks (`patches/restic-0.20.0-restorey.2.patch`): a backup
+    /// of a plan that skips them carries the three variables, no other operation does, and a raw repository's own
+    /// environment can't set them.
+    @Test func aBackupSkippingMarkedItemsSetsTheThreeVariables() {
+        let keep = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/marked/keep-a.bin")
+        let report = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/marked/report-a.bin")
+        let names = ["RESTIC_BACKUP_SKIP_MARKED", "RESTIC_BACKUP_MARKED_KEEP_FILE", "RESTIC_BACKUP_MARKED_REPORT_FILE"]
         var ctx = Self.context
-        ctx.notForBackupExcludeFile = URL(fileURLWithPath: "/Users/x/Library/Application Support/Restorey/not-for-backup/a.txt")
-        let args = inv(.backup, p, ctx).arguments
-        let flag = "--exclude-file=/Users/x/Library/Application Support/Restorey/not-for-backup/a.txt"
-        #expect(args.filter { $0.hasPrefix("--exclude-file") } == [flag])
-        // Before the sources, with the other exclusions.
-        #expect(args.firstIndex(of: flag)! < args.firstIndex(of: "--")!)
-        // Only the backup reads it.
-        for op in [ResticOperation.forget(dryRun: false), .prune, .check, .snapshots(allHosts: false), .stats] {
-            #expect(!inv(op, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") }, "\(op)")
+        ctx.markedKeepFile = keep
+        ctx.markedReportFile = report
+        var p = plan()
+        p.skipsItemsMarkedNotForBackup = true
+
+        let env = inv(.backup, p, ctx).environment
+        #expect(env["RESTIC_BACKUP_SKIP_MARKED"] == "1")
+        #expect(env["RESTIC_BACKUP_MARKED_KEEP_FILE"] == keep.path)
+        #expect(env["RESTIC_BACKUP_MARKED_REPORT_FILE"] == report.path)
+        // The list no longer rides on an exclude file.
+        #expect(!inv(.backup, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") })
+        // Only the backup walks the sources.
+        for op in [ResticOperation.forget(dryRun: false), .prune, .check, .snapshots(allHosts: false), .stats, .unlock] {
+            let other = inv(op, p, ctx).environment
+            for name in names { #expect(other[name] == nil, "\(op) \(name)") }
         }
+        // Off, or without either file: nothing.
+        var off = p
+        off.skipsItemsMarkedNotForBackup = false
+        var noKeep = ctx, noReport = ctx
+        noKeep.markedKeepFile = nil
+        noReport.markedReportFile = nil
+        for (label, environment) in [
+            ("skip off", inv(.backup, off, ctx).environment), ("no keep file", inv(.backup, p, noKeep).environment),
+            ("no report file", inv(.backup, p, noReport).environment),
+        ] {
+            for name in names { #expect(environment[name] == nil, "\(label) \(name)") }
+        }
+        #expect(!inv(.backup, p, ctx).arguments.contains { $0.hasPrefix("--exclude-file") })
+
+        // A raw repository's environment can set none of them: replaced when the skip is on, dropped when it is off.
+        var raw = p
+        raw.repository = .raw(repository: "sftp:nas:/restic", environmentNames: names)
+        var rawContext = ctx
+        rawContext.rawEnvironment = [
+            "RESTIC_BACKUP_SKIP_MARKED": "0", "RESTIC_BACKUP_MARKED_KEEP_FILE": "/evil", "RESTIC_BACKUP_MARKED_REPORT_FILE": "/evil",
+        ]
+        let rawOn = inv(.backup, raw, rawContext).environment
+        #expect(rawOn["RESTIC_BACKUP_SKIP_MARKED"] == "1")
+        #expect(rawOn["RESTIC_BACKUP_MARKED_KEEP_FILE"] == keep.path)
+        #expect(rawOn["RESTIC_BACKUP_MARKED_REPORT_FILE"] == report.path)
+        raw.skipsItemsMarkedNotForBackup = false
+        for name in names { #expect(inv(.backup, raw, rawContext).environment[name] == nil, Comment(rawValue: name)) }
+        // The paths are not secrets: "Copy as restic command" shows them.
+        #expect(displayCommand(inv(.backup, p, ctx)).contains("RESTIC_BACKUP_MARKED_KEEP_FILE='\(keep.path)'"))
     }
 
     @Test func adoptedBackupOmitsPackSize() {
@@ -311,6 +349,51 @@ struct ResticInvocationTests {
         #expect(inv(.check).arguments == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m"])
     }
 
+    /// A check reads back part of the pack files only when the runner asks for it (`CheckSubset.due`).
+    @Test func checkReadsBackASubsetOnlyWhenAsked() {
+        var context = Self.context
+        #expect(!inv(.check, nil, context).arguments.contains { $0.hasPrefix("--read-data") })
+        context.checkReadDataSubset = "3/12"
+        #expect(inv(.check, nil, context).arguments
+            == ["check", "--json", "--cache-dir", Self.cache, "--cleanup-cache", "--retry-lock", "5m", "--read-data-subset=3/12"])
+        // No other command takes it.
+        for op in [ResticOperation.backup, .prune, .forget(dryRun: false), .stats, .unlock] {
+            #expect(!inv(op, nil, context).arguments.contains { $0.hasPrefix("--read-data") }, "\(op)")
+        }
+    }
+
+    /// Spec §6.1: a read-back about once a month, four weeks after the last that passed (or after the plan was made),
+    /// with the group after the last that passed, so twelve of them read every pack.
+    @Test func aReadBackIsDueFourWeeksAfterTheLastWithTheNextGroup() {
+        let made = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        var p = plan()
+        p.createdAt = made
+        var history = PlanRunHistory()
+        #expect(CheckSubset.due(plan: p, history: history, now: made.addingTimeInterval(27 * day)) == nil)
+        #expect(CheckSubset.due(plan: p, history: history, now: made.addingTimeInterval(28 * day)) == 1)
+
+        var groups: [Int] = []
+        var now = made.addingTimeInterval(28 * day)
+        for _ in 0..<13 {
+            let group = CheckSubset.due(plan: p, history: history, now: now)
+            groups.append(group ?? 0)
+            history.lastReadBackAt = now
+            history.lastReadBackGroup = group
+            #expect(CheckSubset.due(plan: p, history: history, now: now.addingTimeInterval(27 * day)) == nil)
+            now = now.addingTimeInterval(28 * day)
+        }
+        #expect(groups == Array(1...12) + [1])
+        #expect(CheckSubset.argument(3) == "3/12")
+
+        // A clock that went backwards makes it due; a stored group restic wouldn't take still gives one it does.
+        history.lastReadBackAt = made.addingTimeInterval(400 * day)
+        history.lastReadBackGroup = 40
+        #expect(CheckSubset.due(plan: p, history: history, now: made) == 5)
+        history.lastReadBackGroup = -3
+        #expect((1...12).contains(CheckSubset.due(plan: p, history: history, now: made) ?? 0))
+    }
+
     /// Ruling P2-9: the repository's size, repository-wide (no `--host`), waiting for a lock like maintenance.
     @Test func statsArguments() {
         let args = inv(.stats).arguments
@@ -371,7 +454,9 @@ struct ResticInvocationTests {
     @Test func s3EnvironmentHasNoAWSKeys() {
         let env = inv(.backup).environment
         let aws = env.keys.filter { $0.hasPrefix("AWS_") }.sorted()
-        #expect(aws == ["AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE"])
+        #expect(aws == ["AWS_CONFIG_FILE", "AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE"])
+        // restic 0.20.0's minio-go (v7.4.1) also reads AWS_CONFIG_FILE, by default ~/.aws/config: an empty file instead.
+        #expect(env["AWS_CONFIG_FILE"] == "/dev/null")
         #expect(env["AWS_PROFILE"] == "restorey-11111111-2222-3333-4444-555555555555")
         #expect(env["AWS_SHARED_CREDENTIALS_FILE"] == "/Users/x/Library/Application Support/Restorey/credentials")
         #expect(env["RESTIC_REPOSITORY"] == "s3:https://s3.us-west-004.backblazeb2.com/bucket/mac")
@@ -499,6 +584,9 @@ struct ResticInvocationTests {
             "\(h)/Library/Application Support/FileProvider/*/wharf",
             "\(h)/Library/Group Containers/group.com.apple.secure-control-center-preferences",
             "\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches",
+            "\(h)/Library/Application Support/BeeperTexts/worker-log.log*",
+            "\(h)/Library/Application Support/BeeperTexts/logs",
+            "\(h)/Library/Application Support/BeeperTexts/logs-*",
         ])
         // The owner keeps logs and project build folders: none of these become defaults.
         for unwanted in ["*.log", "**/.venv", "**/Pods", "**/target", "**/.build"] {
@@ -540,10 +628,64 @@ struct ResticInvocationTests {
         let types = args.filter { $0.hasPrefix("--iexclude=") }
         #expect(types == ["--iexclude=*.dmg", "--iexclude=*.vmdk"])
         #expect(args.firstIndex(of: "--iexclude=*.vmdk")! < args.firstIndex(of: "--")!)
-        // A new plan carries the default list.
-        #expect(inv(.backup).arguments.filter { $0.hasPrefix("--iexclude=") }.count == DefaultExclusions.fileTypes.count)
+        // A new plan carries the default list, folded into fewer patterns (`Plan.fileTypePatterns`).
+        #expect(inv(.backup).arguments.filter { $0.hasPrefix("--iexclude=") }
+            == Plan.fileTypePatterns(DefaultExclusions.fileTypes).map { "--iexclude=\($0)" })
         p.fileTypeExclusions = []
         #expect(!inv(.backup, p).arguments.contains { $0.hasPrefix("--iexclude") })
+    }
+
+    /// Extensions that differ only in their last character share one pattern with a character class: the same names
+    /// match (pinned against restic by `ResticInvocationAcceptanceTests`), with fewer patterns for restic to try
+    /// against every component of every path.
+    @Test func fileTypesThatDifferInTheirLastCharacterShareAPattern() {
+        #expect(Plan.fileTypePatterns(["pvm", "pvs", "pvi", "pva"]) == ["*.pv[aims]"])
+        #expect(Plan.fileTypePatterns(["dmg", "hdd", "iso", "hds"]) == ["*.dmg", "*.hd[ds]", "*.iso"])
+        // A different length is a different stem: `vhd` and `vhdx` stay apart, as do `vmx` and `vmxf`.
+        #expect(Plan.fileTypePatterns(["vhd", "vhdx", "vmx", "vmxf", "vmc"]) == ["*.vhd", "*.vhdx", "*.vm[cx]", "*.vmxf"])
+        // Normalised first, duplicates once, invalid entries left out.
+        #expect(Plan.fileTypePatterns([" DMG", "dmg", "*.iso", "", "Dmh"]) == ["*.dm[gh]"])
+        #expect(Plan.fileTypePatterns([]) == [])
+        // One character, and endings a class would give another meaning, keep their own pattern.
+        #expect(Plan.fileTypePatterns(["a", "b", "x-", "x^", "tar.gz", "tar.gx"]) == ["*.[ab]", "*.x-", "*.x^", "*.tar.g[xz]"])
+        // A digit is as good as a letter.
+        #expect(Plan.fileTypePatterns(["qcow2", "qcow3"]) == ["*.qcow[23]"])
+    }
+
+    @Test func theDefaultFileTypesFoldToEighteenPatterns() {
+        #expect(Plan.fileTypePatterns(DefaultExclusions.fileTypes) == [
+            "*.dmg", "*.iso", "*.sparseimage", "*.vmdk", "*.vhd", "*.vhdx", "*.vdi", "*.qcow2", "*.hd[ds]", "*.pv[aims]",
+            "*.fdd", "*.vm[cx]", "*.vmxf", "*.vms[dn]", "*.vmem", "*.nvram", "*.mem", "*.vsv",
+        ])
+    }
+
+    /// A backup tells Restorey's build of restic which extended attributes to leave out (`DefaultExclusions`); no other
+    /// command reads attributes, and a raw plan's own environment can't replace the list.
+    @Test func aBackupNamesTheAttributesToLeaveOut() {
+        #expect(inv(.backup).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
+        for op in [ResticOperation.check, .prune, .forget(dryRun: false), .stats, .unlock, .snapshots(allHosts: true)] {
+            #expect(inv(op).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == nil, "\(op)")
+        }
+        var raw = plan()
+        raw.repository = .raw(repository: "sftp:nas:/restic", environmentNames: ["RESTIC_BACKUP_EXCLUDE_XATTR"])
+        var context = Self.context
+        context.rawEnvironment = ["RESTIC_BACKUP_EXCLUDE_XATTR": "com.apple.quarantine"]
+        #expect(inv(.backup, raw, context).environment["RESTIC_BACKUP_EXCLUDE_XATTR"] == "com.apple.data-container-personality")
+        // Not a secret: "Copy as restic command" shows it.
+        #expect(displayCommand(inv(.backup)).contains("RESTIC_BACKUP_EXCLUDE_XATTR=com.apple.data-container-personality"))
+    }
+
+    /// With what the last complete backup held, restic's scanner (a second walk, only for the totals) is left out.
+    @Test func theScannerIsLeftOutOnlyWithAnEstimate() {
+        var context = Self.context
+        #expect(!inv(.backup, nil, context).arguments.contains("--no-scan"))
+        context.backupEstimate = BackupSize(files: 1_300_000, bytes: 280_000_000_000)
+        let args = inv(.backup, nil, context).arguments
+        #expect(args.contains("--no-scan"))
+        #expect(args.firstIndex(of: "--no-scan")! < args.firstIndex(of: "--")!)
+        for op in [ResticOperation.check, .prune, .forget(dryRun: false), .stats] {
+            #expect(!inv(op, nil, context).arguments.contains("--no-scan"), "\(op)")
+        }
     }
 
     @Test func invalidFileTypesFailValidation() {
@@ -554,6 +696,22 @@ struct ResticInvocationTests {
         }
         var p = plan()
         p.fileTypeExclusions = ["DMG", " iso", "tar.gz"]
+        #expect(p.validationErrors().isEmpty)
+    }
+
+    /// The agent checks retention itself, whatever a client sent: restic refuses a negative count and an empty
+    /// policy, so either would fail every `forget` (verified against restic 0.19.1).
+    @Test func retentionIsValidatedByTheAgent() {
+        var p = plan()
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 0)
+        #expect(p.validationErrors() == [.retentionKeepsNothing])
+        p.retention = Retention(hourly: -1, daily: 30, weekly: 52, monthly: 120)
+        #expect(p.validationErrors() == [.retentionOutOfRange])
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 10_000)
+        #expect(p.validationErrors() == [.retentionOutOfRange])
+        p.retention = Retention(hourly: 0, daily: 0, weekly: 0, monthly: 1)
+        #expect(p.validationErrors().isEmpty)
+        p.retention = Retention(hourly: 9999, daily: 9999, weekly: 9999, monthly: 9999)
         #expect(p.validationErrors().isEmpty)
     }
 

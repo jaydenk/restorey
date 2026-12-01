@@ -7,9 +7,15 @@ public enum NudgeReason: Sendable, Equatable {
     case wake
     /// A volume was mounted at this path: plans skipped because it was missing run now.
     case volumeMounted(String)
-    /// The network path went from unsatisfied to satisfied while the Mac was awake: plans skipped for no
-    /// network run now (Ruling R60). Unlike a wake, there is nothing to wait for.
+    /// The network path went from unsatisfied to satisfied while the Mac was awake: plans skipped for the
+    /// network (none, a low data one, a Wi-Fi network in the skip list) run now (Ruling R60): the network it is
+    /// on now may be another one. Unlike a wake, there is nothing to wait for.
     case networkRestored
+    /// The network path changed while it stayed satisfied (it is no longer constrained or expensive, or it moved
+    /// between Wi-Fi and Ethernet): plans skipped for the network run now, as for `networkRestored`.
+    case networkChanged
+    /// The Mac went from battery to mains power: plans skipped for the battery run now.
+    case powerConnected
     /// A plan's settings, recovery kit confirmation or pause changed.
     case configChanged
     case manual
@@ -38,12 +44,15 @@ public protocol SchedulerRunner: Sendable {
 }
 
 /// Decides when each plan backs up (spec §5.5). When the earliest plan falls due (at most a minute
-/// apart, `nextWake`), and on every nudge, it starts each plan that `nextRunDate` says is due. A tick
+/// apart, `nextWake`), and on every nudge, it starts each plan that `nextScheduledRun` says is due (`nextRunDate`,
+/// and a stopped plan once a day). A tick
 /// never waits for a run: each run is its own task. A plan never has two runs from the scheduler at once; different plans run at the same time, and the repository
 /// queue serialises those that share a repository.
 ///
-/// Missed runs, runs after a pause, and runs after waking, the network coming back or a volume mounting
-/// are catch-ups; a run after a lock or an interruption is a retry. When the agent is winding down (a tick
+/// Missed runs, runs after a pause, and runs after waking, the network coming back or changing, mains power
+/// coming back or a volume mounting are catch-ups. A backup skipped for a condition counts as that slot's attempt, so
+/// without those nudges it would wait a whole interval after the condition had gone, and a daily plan that met the
+/// same condition at the same time each day would never run; a run after a lock or an interruption is a retry. When the agent is winding down (a tick
 /// finds it draining or its executable replaced, or the runner refuses because it is draining), the
 /// scheduler stops for good: the agent is about to exit or be re-registered. Any other refusal is logged once per plan per reason.
 public actor SchedulerCore {
@@ -65,7 +74,7 @@ public actor SchedulerCore {
         var catchUpAll = false
         /// These plans run now even if not yet due, as catch-ups, provided their newest record is still
         /// a backup skipped for this reason when the tick reads them: skipped for a volume that has now
-        /// mounted, or for no network before a wake or start-up.
+        /// mounted, or for the network or the battery before a wake, start-up or a change of either.
         var forced: [UUID: SkipReason] = [:]
     }
 
@@ -163,7 +172,7 @@ public actor SchedulerCore {
 
     static func nextWake(after now: Date, entries: [(plan: Plan, history: PlanRunHistory)]) -> Date {
         let latest = now.addingTimeInterval(Double(tickInterval.components.seconds))
-        let due = entries.lazy.map { nextRunDate(plan: $0.plan, history: $0.history, now: now) }.filter { $0 > now }
+        let due = entries.lazy.map { nextScheduledRun(plan: $0.plan, history: $0.history, now: now) }.filter { $0 > now }
         return min(due.min() ?? latest, latest)
     }
 
@@ -173,8 +182,11 @@ public actor SchedulerCore {
     }
 
     /// Looks again now. A wake first waits for the network, for at most `wakeNetworkTimeout`, and then
-    /// also runs plans last skipped for no network. The network coming back runs those plans at once. A
-    /// volume mounting runs the plans last skipped because it wasn't mounted, even if they aren't due.
+    /// also runs plans last skipped for the network or the battery (either may have changed while the Mac slept). The
+    /// network coming back or changing runs the plans skipped for the network at once, and mains power coming back
+    /// those skipped for the battery. A volume mounting runs the plans last skipped because it wasn't mounted. All of
+    /// these run even if they aren't due; each goes through the pre-run checks again, so one whose condition still
+    /// holds is skipped again.
     public func nudge(reason: NudgeReason) async {
         guard !recovering, !isStopped else { return }
         switch reason {
@@ -186,8 +198,10 @@ public actor SchedulerCore {
                 if case .volumeNotMounted(let volume) = reason { "/Volumes/\(volume)" == mounted } else { false }
             })
             await tick(Requests(forced: skipped))
-        case .networkRestored:
-            await tick(Requests(forced: await plans(skippedFor: { $0 == .noNetwork })))
+        case .networkRestored, .networkChanged:
+            await tick(Requests(forced: await plans(skippedFor: \.isForNetwork)))
+        case .powerConnected:
+            await tick(Requests(forced: await plans(skippedFor: \.isForPower)))
         case .configChanged, .manual:
             await tick()
         }
@@ -203,14 +217,14 @@ public actor SchedulerCore {
     }
 
     /// Waits for the network (at most `wakeNetworkTimeout`), holding back other ticks meanwhile, then
-    /// ticks, also running plans last skipped for no network. Holding back matters because a run before
+    /// ticks, also running plans last skipped for the network or the battery. Holding back matters because a run before
     /// the network is back is skipped for no network, which also moves the plan's next run an hour on;
     /// a tick that slipped in before this began (just after waking) may have done exactly that.
     private func afterNetwork(catchUpAll: Bool = false) async {
         wakesWaiting += 1
         await networkOrTimeout()
         wakesWaiting -= 1
-        let skipped = await plans(skippedFor: { $0 == .noNetwork })
+        let skipped = await plans(skippedFor: { $0.isForNetwork || $0.isForPower })
         await tick(Requests(catchUpAll: catchUpAll, forced: skipped))
     }
 
@@ -268,7 +282,7 @@ public actor SchedulerCore {
             isReading = false
             let now = now()
             for (plan, history) in entries where inFlight[plan.id] == nil && !endedDuringRead.contains(plan.id) {
-                let next = nextRunDate(plan: plan, history: history, now: now)
+                let next = nextScheduledRun(plan: plan, history: history, now: now)
                 // A forced plan is checked again against this read: it runs only if its newest record is
                 // still that skip (a run may have finished since the nudge looked), and never while
                 // paused or when it may not run at all.
@@ -321,10 +335,11 @@ public actor SchedulerCore {
     // MARK: Decisions
 
     /// Why a due plan runs: a retry after a lock or an interruption (`isShortRetry`, the rule that also
-    /// times it), a catch-up after a pause ran out or a run missed by more than `catchUpLateness`,
+    /// times it) or of a stopped plan, a catch-up after a pause ran out or a run missed by more than `catchUpLateness`,
     /// otherwise scheduled.
     static func trigger(plan: Plan, history: PlanRunHistory, now: Date) -> RunTrigger {
-        if isShortRetry(history) { return .retry }
+        // A stopped plan tried again after `stoppedRetryInterval` (`nextScheduledRun`).
+        if isShortRetry(history) || history.stoppedReason != nil { return .retry }
         if let until = history.pausedUntil, until <= now { return .catchUp }
         guard let last = history.lastAttemptAt else { return .scheduled }
         let interval: TimeInterval

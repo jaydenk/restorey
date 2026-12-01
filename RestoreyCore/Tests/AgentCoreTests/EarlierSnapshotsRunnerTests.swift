@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
@@ -7,7 +8,7 @@ import RestoreyCore
 /// actions remove exactly the snapshots the user confirmed that are still in the action's scope, and nothing else:
 /// not another host's, another plan's, another tool's under other folders, a superset of the plan's folders, or the
 /// plan's own current group. A preview changes nothing and records nothing; a lock held elsewhere removes nothing.
-@Suite(.serialized)
+@Suite(.runsRestic, .serialized)
 struct EarlierSnapshotsRunnerTests {
     /// The plan keeps one snapshot a day, and every seeded snapshot is from the same day, so each group keeps its
     /// newest and the rest are removable.
@@ -85,7 +86,7 @@ struct EarlierSnapshotsRunnerTests {
 
     // MARK: Preview
 
-    @Test(.timeLimit(.minutes(3))) func aPreviewFindsOnlyTheTwoActionsAndChangesNothing() async throws {
+    @Test func aPreviewFindsOnlyTheTwoActionsAndChangesNothing() async throws {
         let f = try await fixture()
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -110,7 +111,7 @@ struct EarlierSnapshotsRunnerTests {
     }
 
     /// A repository Restorey created has nothing from before Restorey, whatever is untagged in it.
-    @Test(.timeLimit(.minutes(3))) func aCreatedRepositoryOffersOnlyPreviousFolderLists() async throws {
+    @Test func aCreatedRepositoryOffersOnlyPreviousFolderLists() async throws {
         let f = try await fixture(origin: .created)
         defer { f.remove() }
         _ = try await seed(f)
@@ -126,7 +127,7 @@ struct EarlierSnapshotsRunnerTests {
 
     // MARK: Removal
 
-    @Test(.timeLimit(.minutes(3))) func theAdoptionOptInRemovesOnlyTheConfirmedSnapshots() async throws {
+    @Test func theAdoptionOptInRemovesOnlyTheConfirmedSnapshots() async throws {
         let f = try await fixture()
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -153,7 +154,7 @@ struct EarlierSnapshotsRunnerTests {
         #expect(f.lockFiles().isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(3))) func thePreviousFolderListRemovesOnlyItsOwnSnapshots() async throws {
+    @Test func thePreviousFolderListRemovesOnlyItsOwnSnapshots() async throws {
         let f = try await fixture(origin: .created)
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -170,7 +171,7 @@ struct EarlierSnapshotsRunnerTests {
 
     /// What is confirmed is the most that goes: a snapshot added after the confirmation (one retention would now
     /// remove) stays, and one removed elsewhere meanwhile is left out of restic's command and counted as left.
-    @Test(.timeLimit(.minutes(3))) func aStaleConfirmationRemovesOnlyWhatIsStillConfirmedAndInScope() async throws {
+    @Test func aStaleConfirmationRemovesOnlyWhatIsStillConfirmedAndInScope() async throws {
         let f = try await fixture()
         defer { f.remove() }
         _ = try await seed(f)
@@ -196,7 +197,7 @@ struct EarlierSnapshotsRunnerTests {
     }
 
     /// Nothing confirmed is still there: no restic forget runs, and the row says nothing needed removing.
-    @Test(.timeLimit(.minutes(3))) func aConfirmationWithNothingLeftRunsNoForget() async throws {
+    @Test func aConfirmationWithNothingLeftRunsNoForget() async throws {
         let f = try await fixture()
         defer { f.remove() }
         _ = try await seed(f)
@@ -210,18 +211,94 @@ struct EarlierSnapshotsRunnerTests {
         #expect(record.logFile == "")
     }
 
-    /// restic's own words for an ID it can't find, as 0.19.1 prints them (verified on a real repository).
-    @Test func restictsIgnoredLineGivesTheID() {
-        let id = String(repeating: "8", count: 64)
-        #expect(PlanRunner.ignoredID(#"Ignoring "\#(id)": failed to load snapshot 88888888: open /r/snapshots/\#(id): no such file or directory"#) == id)
-        #expect(PlanRunner.ignoredID("Ignoring nothing") == nil)
+    /// restic 0.20.0 fails the whole `forget <ids>` when one of the IDs is gone, and removes nothing
+    /// (`cmd_forget.go` `FindAll` callback; 0.19.1 skipped it with "Ignoring"). A snapshot another client removes between
+    /// the fresh preview and the removal: a second preview leaves it out, and the rest go, in one History row.
+    @Test func aSnapshotRemovedElsewhereDuringTheRemovalIsLeftOutAndTheRestGo() async throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-vanish-\(UUID().uuidString)")
+        let f = try await fixture(executable: try forgets(vanishingFirstID: marker))
+        defer { f.remove(); try? FileManager.default.removeItem(at: marker) }
+        _ = try await seed(f)
+        let group = try #require(try await f.state.previewEarlierSnapshots(f.planID).group(.beforeAdoption))
+        let confirmation = EarlierSnapshotsConfirmation(group)
+        let before = Set(try await f.snapshotIDs())
+
+        let removal = try await f.state.removeEarlierSnapshots(EarlierSnapshotsRequest(planID: f.planID, confirmation: confirmation))
+
+        let vanished = try String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(confirmation.snapshotIDs.contains(vanished))
+        #expect(removal == EarlierSnapshotsRemoval(removed: confirmation.snapshotIDs.count - 1, leftAlone: 1))
+        #expect(Set(try await f.snapshotIDs()) == before.subtracting(confirmation.snapshotIDs))
+        let record = try #require(await f.history().recent.first)
+        #expect(record.outcome == .success(snapshotID: nil), "\(record.outcome)")
+        guard case .forgetSnapshots(let removedIDs) = record.operation else {
+            Issue.record("not a removal: \(record.operation)")
+            return
+        }
+        #expect(Set(removedIDs) == Set(confirmation.snapshotIDs).subtracting([vanished]))
+        #expect(await f.history().recent.filter { if case .forgetSnapshots = $0.operation { true } else { false } }.count == 1)
+    }
+
+    /// A removal that fails with every confirmed snapshot still there is a real failure: it isn't tried again.
+    @Test func aRemovalThatFailsWithNothingGoneIsNotTriedAgain() async throws {
+        let count = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-forgets-\(UUID().uuidString)")
+        let f = try await fixture(executable: try forgets(failingAndCountingIn: count))
+        defer { f.remove(); try? FileManager.default.removeItem(at: count) }
+        _ = try await seed(f)
+        let group = try #require(try await f.state.previewEarlierSnapshots(f.planID).group(.beforeAdoption))
+        let before = try await f.snapshotIDs()
+        await #expect(throws: AgentError.self) {
+            try await f.state.removeEarlierSnapshots(
+                EarlierSnapshotsRequest(planID: f.planID, confirmation: EarlierSnapshotsConfirmation(group)))
+        }
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 1)
+        #expect(try await f.snapshotIDs() == before)
+        let record = try #require(await f.history().recent.first)
+        #expect({ if case .failed(_, let reason) = record.outcome { reason.contains("the removal broke") } else { false } }(),
+                "\(record.outcome)")
+    }
+
+    /// The removal by ID is the only `forget` with `--` and neither `--dry-run` nor `--no-lock`.
+    private static let removalByID = #"case " $* " in *" forget "*) case " $* " in *" --dry-run "*|*" --no-lock "*) ;; *" -- "*)"#
+
+    /// restic, except that the first removal by ID first deletes the file of its first ID, as another client's `forget`
+    /// does, and writes that ID to `marker`.
+    private func forgets(vanishingFirstID marker: URL) throws -> URL {
+        try wrapper("""
+            \(Self.removalByID)
+              if [ ! -e '\(marker.path)' ]; then
+                seen=; for a in "$@"; do if [ -n "$seen" ]; then id=$a; break; fi; [ "$a" = "--" ] && seen=1; done
+                rm "${RESTIC_REPOSITORY#local:}/snapshots/$id" && echo "$id" > '\(marker.path)'
+              fi;;
+            esac;; esac
+            """)
+    }
+
+    /// restic, except that every removal by ID fails, each counted in `file`.
+    private func forgets(failingAndCountingIn file: URL) throws -> URL {
+        try wrapper("""
+            \(Self.removalByID)
+              echo x >> '\(file.path)'
+              echo '{"message_type":"exit_error","code":1,"message":"Fatal: the removal broke"}' >&2; exit 1;;
+            esac;; esac
+            """)
+    }
+
+    private func wrapper(_ body: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-forget-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let script = dir.appendingPathComponent("restic")
+        try "#!/bin/sh\n\(body)\nexec '\(try ResticBinary.require().path)' \"$@\"\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script
     }
 
     // MARK: Locks
 
     /// Another client's live lock: the preview still counts (it takes no lock), the removal waits `--retry-lock`, then
     /// ends with the sentence, removes nothing and breaks nothing.
-    @Test(.timeLimit(.minutes(3))) func aLockHeldElsewhereRemovesNothing() async throws {
+    @Test func aLockHeldElsewhereRemovesNothing() async throws {
         let f = try await fixture(retryLock: "2s")
         defer { f.remove() }
         _ = try await seed(f)
@@ -249,7 +326,7 @@ struct EarlierSnapshotsRunnerTests {
 
     // MARK: Setup's opt-in, after the first backup
 
-    @Test(.timeLimit(.minutes(3))) func setupsChoiceRunsOnlyAfterABackupThatSucceeded() async throws {
+    @Test func setupsChoiceRunsOnlyAfterABackupThatSucceeded() async throws {
         let f = try await fixture()
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -283,7 +360,7 @@ struct EarlierSnapshotsRunnerTests {
 
     /// Fix round 1 (I2): an untagged snapshot of the same folders taken after the adoption (another tool still writing)
     /// is not from before it: it is never offered, and it survives the removal.
-    @Test(.timeLimit(.minutes(3))) func aSnapshotTakenAfterTheAdoptionIsNotOffered() async throws {
+    @Test func aSnapshotTakenAfterTheAdoptionIsNotOffered() async throws {
         let f = try await fixture()
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -300,7 +377,7 @@ struct EarlierSnapshotsRunnerTests {
     }
 
     /// Fix round 1 (I1): a backup that left files out (`.warning`) isn't the success setup's choice waits for.
-    @Test(.timeLimit(.minutes(3))) func setupsChoiceWaitsForABackupWithEveryFile() async throws {
+    @Test func setupsChoiceWaitsForABackupWithEveryFile() async throws {
         let f = try await fixture()
         defer { f.remove() }
         let seeded = try await seed(f)
@@ -345,7 +422,7 @@ struct EarlierSnapshotsRunnerTests {
     }
 
     /// A removal confirmed in Settings whose fresh preview fails is a failed History row, and removes nothing.
-    @Test(.timeLimit(.minutes(3))) func aFailedPreviewDuringAConfirmedRemovalIsAFailedRow() async throws {
+    @Test func aFailedPreviewDuringAConfirmedRemovalIsAFailedRow() async throws {
         let flag = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-flag-\(UUID().uuidString)")
         let f = try await fixture(executable: try failingPreviews(flag: flag))
         defer { f.remove(); try? FileManager.default.removeItem(at: flag) }
@@ -366,7 +443,7 @@ struct EarlierSnapshotsRunnerTests {
 
     /// Setup's choice isn't finished by a failed preview: no row, one agent.log line, and it runs at the next backup,
     /// whose row is the one it ends with.
-    @Test(.timeLimit(.minutes(3))) func aFailedPreviewKeepsSetupsChoiceForTheNextBackup() async throws {
+    @Test func aFailedPreviewKeepsSetupsChoiceForTheNextBackup() async throws {
         let flag = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-flag-\(UUID().uuidString)")
         let f = try await fixture(executable: try failingPreviews(flag: flag))
         defer { f.remove(); try? FileManager.default.removeItem(at: flag) }
@@ -399,7 +476,7 @@ struct EarlierSnapshotsRunnerTests {
 
     /// Final review I2: a failure that lasts is said once it has happened three backups in a row, and a later success
     /// clears it.
-    @Test(.timeLimit(.minutes(3))) func aLastingFailureIsSaidFromTheThirdBackupAndClearedByASuccess() async throws {
+    @Test func aLastingFailureIsSaidFromTheThirdBackupAndClearedByASuccess() async throws {
         let flag = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-flag-\(UUID().uuidString)")
         let f = try await fixture(executable: try failingPreviews(flag: flag))
         defer { f.remove(); try? FileManager.default.removeItem(at: flag) }
@@ -426,7 +503,7 @@ struct EarlierSnapshotsRunnerTests {
     }
 
     /// A lock held elsewhere when the first backup's turn comes: the choice waits for the next backup.
-    @Test(.timeLimit(.minutes(3))) func setupsChoiceWaitsOutALock() async throws {
+    @Test func setupsChoiceWaitsOutALock() async throws {
         let f = try await fixture(retryLock: "2s")
         defer { f.remove() }
         _ = try await seed(f)

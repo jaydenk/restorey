@@ -10,6 +10,9 @@ public enum AlertCondition: String, Codable, Sendable, Hashable, CaseIterable {
     case checkInRejected
     case configurationError
     case fullDiskAccessMissing
+    /// The plan's newest backup with a folder-listings figure stored unusually large listings (`ListingsGrowth`).
+    /// Never a failure. Cleared by the next backup with a figure that isn't flagged.
+    case listingsGrowth
     case noRecentSuccess
     case notificationsOff
 }
@@ -68,6 +71,11 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     public var lastForgetAt: Date?
     public var lastPruneAt: Date?
     public var lastCheckAt: Date?
+    /// When a check last read back part of the stored data and passed, and which group of `CheckSubset.groups` it
+    /// read: the next read-back is due four weeks later, with the next group. Nil until one has passed, and in state
+    /// written before they existed.
+    public var lastReadBackAt: Date?
+    public var lastReadBackGroup: Int?
     /// A record that was started but not finished; recovered as `.interrupted` on launch.
     public var runningRecordID: UUID?
     /// The record `runningRecordID` names, as it should read if the agent dies before the step ends:
@@ -95,13 +103,24 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     /// (`PendingRemovalFailures.noticeThreshold`). A lock another client holds during the preview counts too: it is a preview
     /// that failed. Reset when a removal reaches a verdict or the choice is replaced. Nil in state written before it existed.
     public var pendingEarlierRemovalFailures: PendingRemovalFailures?
+    /// What the newest complete backup held: one that saved the data and wasn't flagged as shrunk (`BackupShrink`),
+    /// which the next warning backup is measured against. Set by `record(_:)`. State written before it existed takes
+    /// it from `lastBackupRecord`.
+    public var completeBackup: BackupSize?
+    /// The ID of the repository the history belongs to (`RepositoryConfig`), so a plan pointed at a different
+    /// repository isn't measured against the old one's backups. Nil until known, and in state written before it
+    /// existed. Omitted from JSON when nil.
+    public var repositoryID: String?
 
     public static let recentLimit = 50
 
     /// Puts `record` at the front of `recent` and drops the oldest beyond `recentLimit`. A backup that saved
     /// the data also becomes `lastBackupRecord`.
     public mutating func record(_ record: RunRecord) {
-        if Self.savedData(record) { lastBackupRecord = record }
+        if Self.savedData(record) {
+            lastBackupRecord = record
+            if record.shrink == nil, let size = BackupSize(record) { completeBackup = size }
+        }
         recent.insert(record, at: 0)
         if recent.count > Self.recentLimit { recent.removeLast(recent.count - Self.recentLimit) }
     }
@@ -124,7 +143,8 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
-        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures
+        case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
+        case lastReadBackAt, lastReadBackGroup, repositoryID
     }
 
     public init(from decoder: any Decoder) throws {
@@ -136,6 +156,8 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         lastForgetAt = try c.decodeIfPresent(Date.self, forKey: .lastForgetAt)
         lastPruneAt = try c.decodeIfPresent(Date.self, forKey: .lastPruneAt)
         lastCheckAt = try c.decodeIfPresent(Date.self, forKey: .lastCheckAt)
+        lastReadBackAt = try c.decodeIfPresent(Date.self, forKey: .lastReadBackAt)
+        lastReadBackGroup = try c.decodeIfPresent(Int.self, forKey: .lastReadBackGroup)
         runningRecordID = try c.decodeIfPresent(UUID.self, forKey: .runningRecordID)
         // A record whose outcome, skip reason or operation is a case only a newer build knows is dropped,
         // not fatal, so a downgrade keeps the rest of the history loadable (as for alert keys below). Real
@@ -171,6 +193,9 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
             pendingEarlierRemoval = nil
         }
         pendingEarlierRemovalFailures = try c.decodeIfPresent(PendingRemovalFailures.self, forKey: .pendingEarlierRemovalFailures)
+        completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
+            ?? lastBackupRecord.flatMap { $0.shrink == nil ? BackupSize($0) : nil }
+        repositoryID = try c.decodeIfPresent(String.self, forKey: .repositoryID)
     }
 }
 

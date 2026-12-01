@@ -142,7 +142,8 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
             health: supervisor.health, agentVersion: supervisor.lastHello?.agentVersion,
             agentBuild: supervisor.lastHello?.agentBuild,
             lastLog: MenuDiagnostics.lastLog(supervisor.status ?? supervisor.lastKnownStatus),
-            system: "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+            system: "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            cacheBytes: (supervisor.status ?? supervisor.lastKnownStatus)?.resticCacheBytes)
     }
 
     private func setIcon(_ state: StatusIconState) {

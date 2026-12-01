@@ -7,10 +7,17 @@ extension PlanRunner {
     /// The maintenance due after a backup that ended `outcome` (spec §5.6, §6.1). Nothing follows a
     /// backup that didn't finish. `forget` follows one that made a snapshot (`.afterEachBackup`) or any
     /// successful one a day after the last forget (`.daily`); `prune` (if enabled) a week after the last
-    /// prune, or the plan's creation; a plain `unlock` then `check` a week after the last check. A clock
+    /// prune, or the plan's creation; `check` a week after the last check. No `unlock` goes before the check: a
+    /// routine one could remove another Mac's live lock (`RepositoryLock`), and a check that meets a stale lock ends
+    /// `.locked`, which marks the repository for an unlock before its next run (`runStep`). A clock
     /// that went backwards makes a step due rather than leaving it waiting. A backup that couldn't read many more files
     /// than the last (`forgetHeld`, from `forgetHeldBack`) is followed by neither `forget` nor the `prune` that follows
     /// it: `check` stays on its own schedule.
+    ///
+    /// While the plan's last check failed (`checkFailed` is raised) neither `forget` nor `prune` runs either: the
+    /// repository is known to be damaged, an older snapshot may be the only one whose data is whole, and restic's own
+    /// advice for a damaged repository is to repair it before removing anything. The weekly check goes on, and the
+    /// first that passes clears the alert and lets them run again.
     static func maintenance(
         plan: Plan, history: PlanRunHistory, after outcome: RunOutcome, now: Date, forgetHeld: Bool = false
     ) -> [ResticOperation] {
@@ -26,14 +33,14 @@ extension PlanRunner {
             return now < last || now.timeIntervalSince(last) >= interval
         }
         var steps: [ResticOperation] = []
-        if !forgetHeld {
+        if !forgetHeld, history.activeAlerts[.checkFailed] == nil {
             switch plan.forgetCadence {
             case .afterEachBackup: if madeSnapshot { steps.append(.forget(dryRun: false)) }
             case .daily: if due(since: history.lastForgetAt, every: day) { steps.append(.forget(dryRun: false)) }
             }
             if plan.pruneEnabled, due(since: history.lastPruneAt ?? plan.createdAt, every: week) { steps.append(.prune) }
         }
-        if due(since: history.lastCheckAt, every: week) { steps += [.unlock, .check] }
+        if due(since: history.lastCheckAt, every: week) { steps.append(.check) }
         return steps
     }
 
@@ -43,7 +50,13 @@ extension PlanRunner {
     /// source that has gone missing or unreadable would otherwise make retention thin out the good snapshots in favour
     /// of an incomplete one. No previous backup, nothing to compare with: never held. The reason is what the skipped
     /// `forget`'s record carries.
-    static func forgetHeldBack(after outcome: RunOutcome, previousBackup: RunRecord?) -> SkipReason? {
+    ///
+    /// It is also held back, whatever the counts, after a backup flagged as much smaller than the last complete one
+    /// (`shrink`, `BackupShrink`): a folder restic can't open is one unreadable item however much is inside it.
+    static func forgetHeldBack(
+        after outcome: RunOutcome, previousBackup: RunRecord?, shrink: BackupShrink? = nil
+    ) -> SkipReason? {
+        if let shrink { return .forgetHeldBackShrunk(files: shrink.files, previous: shrink.previousFiles) }
         guard case .warning(let unreadable) = outcome, let previousBackup else { return nil }
         let previous: Int
         if case .warning(let count) = previousBackup.outcome { previous = count } else { previous = 0 }
@@ -67,7 +80,8 @@ extension PlanRunner {
                 history.lastSuccessAt = ended
                 history.stoppedReason = nil
             case .warning:
-                history.lastSuccessAt = ended
+                // Much smaller than the last complete backup (`BackupShrink`): a snapshot, but not a success.
+                if record.shrink == nil { history.lastSuccessAt = ended }
                 history.lastSnapshotAt = ended
                 history.stoppedReason = nil
             case .wrongPassword, .repositoryMissing, .credentialsUnavailable:
@@ -86,6 +100,11 @@ extension PlanRunner {
             case .paused, .cancelled, .locked, .skipped, .interrupted, .stoppedBySystem: break
             case .failed(let exitCode, _) where exitCode == startFailureExitCode: break
             default: history.lastCheckAt = ended
+            }
+            // A read-back that passed moves the rotation on; one that didn't is read again by the next check.
+            if case .success = record.outcome, let group = record.readBackGroup {
+                history.lastReadBackAt = ended
+                history.lastReadBackGroup = group
             }
         default:
             break
@@ -115,7 +134,7 @@ extension PlanRunner {
     /// ones (`fullDiskAccessMissing`, `notificationsOff`) are left alone.
     static func refreshAlerts(_ history: inout PlanRunHistory, plan: Plan, now: Date) {
         let raised = activeConditions(history: history, plan: plan, now: now)
-        for condition in [AlertCondition.backupFailed, .checkFailed, .configurationError, .noRecentSuccess] {
+        for condition in [AlertCondition.backupFailed, .checkFailed, .configurationError, .listingsGrowth, .noRecentSuccess] {
             if raised.contains(condition) {
                 if history.activeAlerts[condition] == nil {
                     history.activeAlerts[condition] = AlertNotificationState(raisedAt: now, lastNotifiedAt: nil, count: 0)

@@ -92,6 +92,7 @@ do {
             if let configError = await state.status().configError {
                 log.error("Not running any plan until the settings are fixed: \(configError)")
             }
+            if let setAside = await state.stateSetAside { log.error(setAside) }
             // After a restart drain, the app's or the agent's own when it finds its executable replaced.
             await state.attach(
                 restartExit: {
@@ -150,8 +151,6 @@ do {
                 agentInfo: { log.info($0) },
                 binaryReplaced: { executableReplaced() },
                 cloudOnlySkipped: CloudOnlySkipped.counter(home: FileManager.default.homeDirectoryForCurrentUser),
-                // Items apps mark as not for backup (Task 15c); each run's list goes in <Application Support>/not-for-backup.
-                markedItems: SpotlightMarkedItems(),
                 // The upload speed per network, for a Mac-wide limit given as a percentage: macOS's networkQuality,
                 // results in <Application Support>/upload-speeds.json. The Wi-Fi name comes through
                 // `preflightEnvironment` (CoreWLAN, never a Location prompt).
@@ -190,7 +189,9 @@ do {
                 onWake: { scheduler.nudge(.wake) },
                 onMount: { scheduler.nudge(.volumeMounted($0)) })
             keptAlive.append(workspace)
-            observers.onNetworkRestored { scheduler.nudge(.networkRestored) }
+            // A backup skipped for the network or the battery runs when that changes, not a whole interval later.
+            observers.onNetworkChange { scheduler.nudge($0 == .restored ? .networkRestored : .networkChanged) }
+            observers.onPowerConnected { scheduler.nudge(.powerConnected) }
         }
     } else {
         // Exiting would make launchd's KeepAlive respawn the agent in a loop. Stay up, unreachable,

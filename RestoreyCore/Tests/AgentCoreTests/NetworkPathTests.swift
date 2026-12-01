@@ -97,4 +97,31 @@ struct NetworkPathTests {
         await task.value
         #expect(path.waiterCount == 0)
     }
+
+    /// `record` also reports a satisfied path that became another one, for the plans skipped for a low data network
+    /// or a Wi-Fi network in the skip list.
+    @Test func recordReportsTheNetworkComingBackAndChanging() {
+        let path = NetworkPath()
+        let wiFi = NetworkState.satisfied(constrained: false, expensive: false, interface: .wiFi)
+        #expect(path.record(wiFi) == nil) // the first path
+        #expect(path.record(wiFi) == nil) // the same again
+        #expect(path.record(.satisfied(constrained: true, expensive: false, interface: .wiFi)) == .changed)
+        #expect(path.record(.satisfied(constrained: false, expensive: false, interface: .wired)) == .changed)
+        #expect(path.record(.unsatisfied) == nil)
+        #expect(path.record(wiFi) == .restored)
+    }
+
+    @Test func mainsPowerComingBackIsReportedOnce() {
+        let watch = PowerSourceWatch()
+        #expect(watch.update(onBattery: false) == false) // the first reading
+        #expect(watch.update(onBattery: true) == false)
+        #expect(watch.update(onBattery: true) == false) // the charge changed
+        #expect(watch.update(onBattery: false) == true)
+        #expect(watch.update(onBattery: false) == false)
+
+        // A first reading on battery, then mains.
+        let other = PowerSourceWatch()
+        #expect(other.update(onBattery: true) == false)
+        #expect(other.update(onBattery: false) == true)
+    }
 }

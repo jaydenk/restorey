@@ -1,7 +1,7 @@
 import Foundation
 
 /// How many cloud-only files (iCloud Drive or other File Provider storage, "Optimise Mac Storage") a backup skipped
-/// because of `--exclude-cloud-files`. restic 0.19.1 reports no count for them, so Restorey counts them itself
+/// because of `--exclude-cloud-files`. restic 0.20.0 reports no count for them, so Restorey counts them itself
 /// (`CloudOnlyCounter`) over the File Provider folders the plan's sources reach. It is information only: it never
 /// changes a run's outcome, the icon, alerts or check-in pings. An approximation: restic's own exclusion patterns
 /// aren't applied (see `CloudOnlyScope.literalPath`).

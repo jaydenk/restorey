@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 @testable import AgentCore
 import RestoreyCore
+import TestSupport
 
 /// The vendored restic. A missing binary is a failure, never a skip: a skipped test would hide a broken fetch.
 enum ResticBinary {
@@ -11,7 +12,9 @@ enum ResticBinary {
         var description: String { "restic not found at \(path). Run scripts/fetch-binaries.sh or set RESTIC_BINARY." }
     }
 
+    /// Also throws unless the test holds a restic slot (`.runsRestic`), so no test runs restic outside the limit.
     static func require() throws -> URL {
+        try ResticSlots.requireHeld()
         let url: URL
         if let path = ProcessInfo.processInfo.environment["RESTIC_BINARY"], !path.isEmpty {
             url = URL(fileURLWithPath: path)
@@ -154,7 +157,7 @@ final class RunnerFixture: Sendable {
         self.planID = planID
     }
 
-    /// The default for `cloudOnlyDeadline` and `markedItemsDeadline`: no test that isn't about a deadline can reach it,
+    /// The default for `cloudOnlyDeadline` and `preflightDeadline`: no test that isn't about a deadline can reach it,
     /// however slow the runner. A test whose subject is the deadline passes a tiny one and holds the work past it.
     static let unreachableDeadline: TimeInterval = 3600
 
@@ -178,10 +181,13 @@ final class RunnerFixture: Sendable {
         change: (inout Plan) -> Void = { _ in },
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result? = { _, _ in nil },
         cloudOnlyDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
-        markedItems: (any MarkedItemsFinding)? = nil,
-        markedItemsDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
+        /// Nil: the runner's default, `<support>/not-for-backup`.
+        notForBackupDirectory: URL? = nil,
         linkResolver: LinkResolver = .live,
-        otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] }
+        otherFileSystems: @escaping @Sendable ([String]) -> [String] = { _ in [] },
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        preflightDeadline: TimeInterval = RunnerFixture.unreachableDeadline,
+        listingsThresholds: ListingsGrowth.Thresholds = .standard
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
         let base = stableAncestors ? URL(fileURLWithPath: "/Users/Shared", isDirectory: true) : fm.temporaryDirectory
@@ -191,9 +197,10 @@ final class RunnerFixture: Sendable {
                 root: root, origin: origin, executable: executable, createRepository: createRepository,
                 confirmKit: confirmKit, gracePeriod: gracePeriod, pingDelay: pingDelay,
                 networkSettings: networkSettings, retryLock: retryLock, cloudOnlySkipped: cloudOnlySkipped,
-                cloudOnlyDeadline: cloudOnlyDeadline, markedItems: markedItems,
-                markedItemsDeadline: markedItemsDeadline, linkResolver: linkResolver,
-                otherFileSystems: otherFileSystems, change: change)
+                cloudOnlyDeadline: cloudOnlyDeadline, notForBackupDirectory: notForBackupDirectory,
+                linkResolver: linkResolver,
+                otherFileSystems: otherFileSystems, fileExists: fileExists, preflightDeadline: preflightDeadline,
+                listingsThresholds: listingsThresholds, change: change)
         } catch {
             // The caller's `defer { remove() }` isn't in place yet.
             try? fm.removeItem(at: root)
@@ -206,8 +213,11 @@ final class RunnerFixture: Sendable {
         gracePeriod: Duration, pingDelay: Duration, networkSettings: NetworkSettings, retryLock: String,
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result?,
         cloudOnlyDeadline: TimeInterval,
-        markedItems: (any MarkedItemsFinding)?, markedItemsDeadline: TimeInterval, linkResolver: LinkResolver,
+        notForBackupDirectory: URL?,
+        linkResolver: LinkResolver,
         otherFileSystems: @escaping @Sendable ([String]) -> [String],
+        fileExists: @escaping @Sendable (String) -> Bool, preflightDeadline: TimeInterval,
+        listingsThresholds: ListingsGrowth.Thresholds,
         change: (inout Plan) -> Void
     ) async throws -> RunnerFixture {
         let fm = FileManager.default
@@ -268,12 +278,13 @@ final class RunnerFixture: Sendable {
                 PreflightEnvironment(
                     power: power.value, network: network.value,
                     isMountPoint: { _ in false },
-                    fileExists: { FileManager.default.fileExists(atPath: $0) },
+                    fileExists: fileExists,
                     currentWiFiName: {
                         wiFiNameReads.mutate { $0 += 1 }
                         return wiFiName.value
                     })
             },
+            preflightDeadline: preflightDeadline,
             now: { clock.now },
             interruptGracePeriod: gracePeriod,
             sleepPrevention: sleepPrevention,
@@ -281,11 +292,14 @@ final class RunnerFixture: Sendable {
             agentInfo: { line in agentInfo.mutate { $0.append(line) } },
             binaryReplaced: { binaryReplaced.value },
             cloudOnlySkipped: cloudOnlySkipped, cloudOnlyDeadline: cloudOnlyDeadline,
-            markedItems: markedItems, markedItemsDeadline: markedItemsDeadline,
+            notForBackupDirectory: notForBackupDirectory,
             maintenanceRetryLock: retryLock, linkResolver: linkResolver, otherFileSystems: otherFileSystems,
-            speedTester: speedTester)
+            speedTester: speedTester, listingsThresholds: listingsThresholds, filesReadGate: FilesReadGate())
         let runner = PlanRunner(dependencies: dependencies)
         await runner.recoverAfterStart()
+        // The launch's cache measurement pushes a status of its own: waited for here, so a test counting pushes starts
+        // from a quiet agent rather than racing it.
+        await runner.cacheSizeMeasured()
         await state.attach(runner: runner)
 
         let fixture = RunnerFixture(
@@ -311,6 +325,20 @@ final class RunnerFixture: Sendable {
 
     func history() async -> PlanRunHistory {
         try! await state.runInputs(planID).history
+    }
+
+    /// Marks a backup of the plan as in progress, as an agent that died mid-run leaves it: the next agent's recovery
+    /// records it interrupted and unlocks its repository (the only repositories recovery unlocks).
+    @discardableResult
+    func markBackupInProgress() async throws -> RunRecord {
+        let record = RunRecord(
+            id: UUID(), planID: planID, operation: .backup, trigger: .scheduled, startedAt: clock.now,
+            endedAt: clock.now, outcome: .interrupted, summary: nil, logFile: "")
+        try await state.updateHistory(planID) {
+            $0.runningRecord = record
+            $0.runningRecordID = record.id
+        }
+        return record
     }
 
     /// A second agent (state and runner) reading the same files, as after a restart.

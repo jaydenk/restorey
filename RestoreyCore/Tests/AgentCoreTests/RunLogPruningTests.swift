@@ -5,7 +5,7 @@ import TestSupport
 import RestoreyCore
 
 /// Ruling R70: the 400-day run-log retention is applied by the real runner, from the scheduler's tick.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.runsRestic(timeLimit: .seconds(60)))
 struct RunLogPruningTests {
     /// Writes a run log under the fixture's `logs/runs/<plan>/`, last modified `daysAgo` days before the clock.
     private func oldLog(_ f: RunnerFixture, _ name: String, daysAgo: Double) throws -> URL {

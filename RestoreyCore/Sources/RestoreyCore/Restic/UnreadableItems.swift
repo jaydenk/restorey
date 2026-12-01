@@ -36,7 +36,7 @@ public enum UnreadableItems {
 
     /// restic's message for an archival error is the Go error's text, which names the path
     /// ("open /a/b: operation not permitted"), and the archiver adds the path in front when the error lacks it
-    /// (restic 0.19.1 `internal/archiver/archiver.go`, `Archiver.error`). The reason is what follows the last ": " once
+    /// (restic 0.20.0 `internal/archiver/archiver.go`, `Archiver.error`). The reason is what follows the last ": " once
     /// the path is taken out, so a path containing ": " doesn't split it.
     static func shortReason(message: String, item: String) -> String {
         var text = message

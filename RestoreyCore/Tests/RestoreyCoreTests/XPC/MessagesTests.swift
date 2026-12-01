@@ -190,6 +190,18 @@ struct MessagesTests {
         #expect(decoded.sequence == 3)
     }
 
+    /// A status from an agent before the cache size existed has no `resticCacheBytes`; one with it round-trips, and
+    /// one without it leaves the key out.
+    @Test func agentStatusCarriesTheResticCacheSize() throws {
+        let old = #"{"plans":[],"generatedAt":"2027-01-15T08:00:00.000Z","sequence":3}"#
+        #expect(try XPCCoding.decode(AgentStatus.self, from: Data(old.utf8)).resticCacheBytes == nil)
+        var status = AgentStatus(plans: [], configError: nil, fdaMissing: nil, generatedAt: Self.now)
+        #expect(!(String(decoding: try XPCCoding.encode(status), as: UTF8.self)).contains("resticCacheBytes"))
+        status.resticCacheBytes = 38_000_000_000
+        try roundTrip(status)
+        #expect(String(decoding: try XPCCoding.encode(status), as: UTF8.self).contains("38000000000"))
+    }
+
     @Test func uploadSpeedStatusRoundTrips() throws {
         let record = UploadSpeedRecord(
             latest: UploadSpeedMeasurement(bitsPerSecond: 320_000_000, bytesSent: 40_000_000, measuredAt: Self.now),

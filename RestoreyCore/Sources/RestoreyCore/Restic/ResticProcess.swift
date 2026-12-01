@@ -29,12 +29,17 @@ public struct ResticTermination: Sendable, Equatable {
     public var droppedArchivalErrorCount: Int
     public var summary: BackupSummary?
     public var pid: pid_t
+    /// What restic used, as last read while it ran (`ProcessUsageSampler`): complete when read at its summary, else a
+    /// lower bound. Nil when it was never read after spawn (restic never started, exited before the agent could confirm
+    /// it was its child, or exited before any reading but the first).
+    public var usage: ProcessUsageReading?
 
     public init(
         exitCode: Int32, terminatedBySignal: Int32? = nil, killedByUs: Bool = false,
         neverStarted: Bool = false, interruptIntent: InterruptIntent? = nil,
         exitErrorMessage: String? = nil, stderrTail: [String] = [], messages: [ResticItemError] = [],
-        droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t
+        droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t,
+        usage: ProcessUsageReading? = nil
     ) {
         self.exitCode = exitCode
         self.terminatedBySignal = terminatedBySignal
@@ -48,6 +53,7 @@ public struct ResticTermination: Sendable, Equatable {
         self.droppedArchivalErrorCount = droppedArchivalErrorCount
         self.summary = summary
         self.pid = pid
+        self.usage = usage
     }
 }
 
@@ -155,13 +161,27 @@ public actor ResticProcess {
         // if restic has already exited and been reaped, the pid may already be someone else's, so it is
         // not recorded at all (a helper call from it is then refused, never granted).
         var supervisedSince: KernelProcessInfo.StartTime?
+        var sampler: ProcessUsageSampler?
         if let info = processInfo(pid: pid), info.parentPID == getpid() {
+            // The same check makes the pid safe to read usage from: the first reading fixes restic's start time.
+            sampler = ProcessUsageSampler(pid: pid)
+            sampler?.sampleStart()
             await supervisor.insert(pid: pid, planID: planID, startTime: info.startTime)
             supervisedSince = info.startTime
         }
+        // Usage is read as status lines arrive (at most once a second) and always at the summary, the last line restic
+        // prints before it exits, since `Process` reaps it at once and the kernel then forgets its usage.
+        let forward: @Sendable (ResticMessage) -> Void = { [sampler] message in
+            switch message {
+            case .status: sampler?.sample(force: false)
+            case .summary: sampler?.sample(force: true)
+            default: break
+            }
+            onMessage(message)
+        }
 
-        async let out = Self.drain(stdout.fileHandleForReading, onMessage: onMessage)
-        async let err = Self.drain(stderr.fileHandleForReading, onMessage: onMessage)
+        async let out = Self.drain(stdout.fileHandleForReading, onMessage: forward)
+        async let err = Self.drain(stderr.fileHandleForReading, onMessage: forward)
         // Wait in an unstructured task, which cancellation of this task does not reach, so we always
         // wait for the real exit.
         let exit = await Task {
@@ -198,7 +218,7 @@ public actor ResticProcess {
             stderrTail: stderrResult.tail,
             messages: messages, droppedErrorCount: droppedErrors, droppedArchivalErrorCount: droppedArchival,
             summary: stdoutResult.summary ?? stderrResult.summary,
-            pid: pid
+            pid: pid, usage: sampler?.result
         )
     }
 
@@ -263,10 +283,11 @@ public actor ResticProcess {
             DispatchQueue(label: "restorey.restic.drain", qos: .utility).async {
                 var result = Drained()
                 func consume(_ bytes: ArraySlice<UInt8>) {
-                    // A backup's verbose output is mostly unchanged items (millions on a home folder), which say nothing
-                    // the app keeps: dropped here, before any decoding (Task 16d). They are never on stderr, so the
-                    // tail a `/fail` ping uses is unaffected.
-                    if ResticMessageParser.isUnchangedVerboseLine(bytes) { return }
+                    // A backup's verbose output is mostly unchanged items (millions on a home folder), and restic 0.20.0
+                    // adds one line per excluded item: neither says anything the app keeps, so both are dropped here,
+                    // before any decoding (Task 16d). They are never on stderr, so the tail a `/fail` ping uses is
+                    // unaffected.
+                    if ResticMessageParser.isDroppedLine(bytes) { return }
                     var line = String(decoding: bytes, as: UTF8.self)
                     if line.hasSuffix("\r") { line.removeLast() }
                     guard !line.isEmpty else { return }

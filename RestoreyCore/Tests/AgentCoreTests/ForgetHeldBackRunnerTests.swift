@@ -1,11 +1,11 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// v0.1.2 (TODO L95): a backup that couldn't read many more files than the last one that saved data doesn't tidy,
 /// because a source that has gone missing or unreadable would otherwise make retention thin out the good snapshots.
-@Suite(.timeLimit(.minutes(3)))
 struct ForgetHeldBackRunnerTests {
     /// A stand-in restic whose backup reports as many unreadable files as the `count` file beside it says (none for
     /// "0", which is a success with a snapshot), and which writes every subcommand it is given to `calls`.
@@ -55,7 +55,7 @@ struct ForgetHeldBackRunnerTests {
         history.recent.filter { $0.operation == .forget(dryRun: false) }
     }
 
-    @Test func forgetIsSkippedWhenUnreadableJumps() async throws {
+    @Test(.runsRestic) func forgetIsSkippedWhenUnreadableJumps() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -72,8 +72,10 @@ struct ForgetHeldBackRunnerTests {
         let second = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
         #expect(second.outcome == .warning(unreadable: 412))
 
-        // Only the backup ran after it: no forget (and so no prune), and the skip is its own record.
-        #expect(Array(stub.subcommands().dropFirst(before)) == ["backup"])
+        // Only the backup ran after it: no forget (and so no prune), and the skip is its own record. The stub has no
+        // repository to give an ID, so each backup that saved data is followed by `cat config` for the folder-listings
+        // check (unrecorded).
+        #expect(Array(stub.subcommands().dropFirst(before)) == ["backup", "cat"])
         let history = await f.history()
         let held = try #require(Self.forgets(history).first)
         #expect(held.outcome == .skipped(.forgetHeldBack(unreadable: 412, previous: 3)))
@@ -87,7 +89,81 @@ struct ForgetHeldBackRunnerTests {
         #expect(status.tidyHeldBack == "Old snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.")
     }
 
-    @Test func forgetRunsWhenTheJumpIsSmall() async throws {
+    /// The real restic, and a folder that stops being readable: restic counts the whole folder as one unreadable item
+    /// (so the count says "1 file"), but its summary shows the backup at a fraction of the last complete one. That
+    /// backup is incomplete, not a success: no success for the alert's clock, a `/fail` ping, and retention held back,
+    /// on every run until a backup reads everything again.
+    @Test(.runsRestic) func aFolderThatCantBeReadMakesTheBackupIncompleteUntilItIsReadAgain() async throws {
+        let f = try await RunnerFixture.make()
+        let folder = f.source.appendingPathComponent("Documents", isDirectory: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            f.remove()
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<300 {
+            try "document \(index)".write(
+                to: folder.appendingPathComponent("\(index).txt"), atomically: true, encoding: .utf8)
+        }
+        try f.write("a.txt", "one")
+        let complete = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = complete.outcome else {
+            Issue.record("expected a success, got \(complete.outcome)")
+            return
+        }
+        #expect(complete.shrink == nil)
+        #expect(await f.history().completeBackup?.files == 301)
+        let succeededAt = try #require(await f.history().lastSuccessAt)
+        let forgotten = try #require(await f.history().lastForgetAt)
+
+        // The folder becomes unreadable (as a folder macOS protects does when access is taken away).
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        for round in 1...2 {
+            f.clock.advance(3600)
+            try f.write("a.txt", "round \(round)")
+            let shrunk = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+            #expect(shrunk.outcome == .warning(unreadable: 1), "restic counts the folder as one item")
+            #expect(shrunk.shrink?.files == 1, "round \(round)")
+            #expect(shrunk.shrink?.previousFiles == 301, "measured against the last complete backup, round \(round)")
+            let history = await f.history()
+            #expect(history.lastSuccessAt == succeededAt, "not a success")
+            #expect(history.lastSnapshotAt == shrunk.endedAt, "but restic did make a snapshot")
+            #expect(history.completeBackup?.files == 301)
+            #expect(history.lastForgetAt == forgotten, "nothing was forgotten")
+            #expect(Self.forgets(history).first?.outcome == .skipped(.forgetHeldBackShrunk(files: 1, previous: 301)))
+        }
+        let pings = await f.pings()
+        #expect(pings.first == .success)
+        #expect(pings.count == 3)
+        for ping in pings.dropFirst() {
+            guard case .fail(let body) = ping else {
+                Issue.record("expected a /fail ping for an incomplete backup, got \(ping)")
+                continue
+            }
+            #expect(body.hasPrefix("incomplete backup\nMuch smaller than the last complete backup: 1 file, down from 301."))
+        }
+        #expect(f.agentLog.value.contains { $0.contains("holds 1 files") && $0.contains("held 301") })
+        let status = try #require(await f.state.status().plans.first { $0.plan.id == f.planID })
+        #expect(status.tidyHeldBack
+            == "Old snapshots weren’t removed: the last backup is much smaller than the complete one before it (1 file, down from 301).")
+
+        // Readable again: a complete backup, a success, and retention carries on.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        f.clock.advance(3600)
+        try f.write("a.txt", "whole again")
+        let whole = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = whole.outcome else {
+            Issue.record("expected a success once the folder was readable, got \(whole.outcome)")
+            return
+        }
+        #expect(whole.shrink == nil)
+        let history = await f.history()
+        #expect(history.lastSuccessAt == whole.endedAt)
+        #expect(try #require(history.lastForgetAt) > forgotten)
+        #expect(await f.pings().last == .success)
+    }
+
+    @Test(.runsRestic) func forgetRunsWhenTheJumpIsSmall() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -99,14 +175,15 @@ struct ForgetHeldBackRunnerTests {
         try stub.setUnreadable(450)
         _ = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
 
-        #expect(Array(stub.subcommands().dropFirst(before)).prefix(2) == ["backup", "forget"])
+        // The `cat config` between them is the folder-listings check's ID read, which the stub never answers.
+        #expect(Array(stub.subcommands().dropFirst(before)).prefix(3) == ["backup", "cat", "forget"])
         let history = await f.history()
         #expect(Self.forgets(history).allSatisfy { $0.outcome == .success(snapshotID: nil) })
         let status = try #require(await f.state.status().plans.first { $0.plan.id == f.planID })
         #expect(status.tidyHeldBack == nil)
     }
 
-    @Test func forgetRunsOnTheFirstBackup() async throws {
+    @Test(.runsRestic) func forgetRunsOnTheFirstBackup() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -120,7 +197,7 @@ struct ForgetHeldBackRunnerTests {
     }
 
     /// A later tidy that runs takes the note away: the next backup compares with the one that was held back.
-    @Test func theNoteGoesWhenALaterForgetRuns() async throws {
+    @Test(.runsRestic) func theNoteGoesWhenALaterForgetRuns() async throws {
         let stub = try Stub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.script)
@@ -138,7 +215,7 @@ struct ForgetHeldBackRunnerTests {
 
     /// The rule, as a function of the two counts (`n >= 2m && n >= m + 100`; the previous backup that wasn't a warning
     /// had none).
-    @Test func theRuleOnItsBoundaries() {
+    @Test(.timeLimit(.minutes(3))) func theRuleOnItsBoundaries() {
         func held(_ now: Int, previous: Int?) -> Bool {
             let record = previous.map { count in
                 RunRecord(
@@ -161,7 +238,7 @@ struct ForgetHeldBackRunnerTests {
     }
 
     /// The skip is kept in `state.json`: it survives encoding, in a shape an older build drops rather than chokes on.
-    @Test func theSkipSurvivesTheStateFile() throws {
+    @Test(.timeLimit(.minutes(3))) func theSkipSurvivesTheStateFile() throws {
         let reason = SkipReason.forgetHeldBack(unreadable: 412, previous: 3)
         let data = try JSONEncoder().encode(RunOutcome.skipped(reason))
         #expect(try JSONDecoder().decode(RunOutcome.self, from: data) == .skipped(reason))

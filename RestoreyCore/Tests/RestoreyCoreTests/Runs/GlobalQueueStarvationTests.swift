@@ -37,7 +37,7 @@ struct GlobalQueueStarvationTests {
         let result = await MarkedItemsScan.offPool(finder: stuck, sources: ["/Users/me"], deadline: 0.1)
         stuck.starvation.end()
         stuck.release.signal()
-        #expect(result == .gaveUp)
+        #expect(result == .gaveUp(.outOfTime))
     }
 
     /// `OwnThread`'s deadline, which the cloud-only count uses too.

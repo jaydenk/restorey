@@ -126,9 +126,21 @@ public enum HistoryPresentation {
         switch record.outcome {
         case .success, .unchanged:
             outcome = succeeded(record.operation)
-            kind = .success
+            if record.operation == .check, let group = record.readBackGroup {
+                details.append("Read back and verified part \(group) of \(CheckSubset.groups) of the stored data")
+            }
+            // Unusually large folder listings (`ListingsGrowth`): still "Backed up", but worth a look.
+            if record.operation == .backup, let growth = record.listingsGrowth {
+                details.append(ListingsGrowthText.historyNote(growth, locale: locale))
+                kind = .warning
+            } else {
+                kind = .success
+            }
         case .warning(let unreadable):
-            outcome = succeeded(record.operation)
+            // Much smaller than the last complete backup (`BackupShrink`): not "Backed up".
+            outcome = record.shrink == nil ? succeeded(record.operation) : "Backup incomplete"
+            if let shrink = record.shrink { details.append(shrink.sentence(locale: locale)) }
+            if let growth = record.listingsGrowth { details.append(ListingsGrowthText.historyNote(growth, locale: locale)) }
             details.append("\(unreadable) \(unreadable == 1 ? "file" : "files") couldn’t be read")
             kind = .warning
         case .paused:

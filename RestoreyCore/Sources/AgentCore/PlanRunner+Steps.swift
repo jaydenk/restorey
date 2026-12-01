@@ -24,13 +24,19 @@ extension PlanRunner {
         var stoppedReason: String?
         /// The last lines restic wrote to stderr, for a `/fail` ping.
         var tail: [String]
+        /// The short ID of a snapshot restic stopped at because it couldn't load it (`unreadableSnapshot(in:)`).
+        var unreadableSnapshot: String? = nil
     }
 
     /// Runs one restic command with its own log and record. While it runs, history marks it in progress
     /// (`runningRecord`), so an agent that dies mid-step leaves an `.interrupted` record on recovery.
+    ///
+    /// `listings`, for a backup: restic's cache folder for the repository as it was before, so the folder listings the
+    /// backup stored are measured here, while its run log is still open for their line (PlanRunner+Listings.swift).
     func runStep(
         _ op: ResticOperation, trigger: RunTrigger, session: RunSession, handle: RunHandle?,
-        progress: Bool = false, collector: LineCollector? = nil, recorded: Bool = true
+        progress: Bool = false, collector: LineCollector? = nil, recorded: Bool = true,
+        listings listingsBefore: ListingsBefore? = nil
     ) async -> StepResult {
         let plan = session.plan
         let id = UUID()
@@ -67,6 +73,12 @@ extension PlanRunner {
             context.repositoryLinkTarget = await repositoryLinkTarget(plan)
             context.otherFileSystemMountPoints = await otherFileSystemMountPoints(plan)
         }
+        // About once a month the check also reads back a twelfth of the stored data (`CheckSubset`, spec §6.1).
+        var readBackGroup: Int?
+        if op == .check, let history = try? await deps.state.runInputs(plan.id).history {
+            readBackGroup = CheckSubset.due(plan: plan, history: history, now: startedAt)
+            context.checkReadDataSubset = readBackGroup.map(CheckSubset.argument)
+        }
         var limitLine: String?
         if plan.repository.needsNetwork {
             // Resolved (with a speed test first when one is needed) before this command registers, so a second backup
@@ -94,8 +106,12 @@ extension PlanRunner {
         if let intent = handle?.attach(process) {
             await process.interrupt(intent, killAfter: deps.interruptGracePeriod)
         }
-        let feed = progress ? ProgressFeed(state: deps.state, planID: plan.id, redactor: session.redactor) : nil
+        let feed = progress
+            ? ProgressFeed(state: deps.state, planID: plan.id, redactor: session.redactor, estimate: context.backupEstimate)
+            : nil
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
+        let timeline = op == .backup ? BackupTimeline() : nil
+        let filesRead = op == .backup ? FilesReadCollector(gate: deps.filesReadGate) : nil
 
         var outcome: RunOutcome
         var termination: ResticTermination?
@@ -104,9 +120,11 @@ extension PlanRunner {
             defer { deps.sleepPrevention?.end() }
             let finished = try await process.run { message in
                 for text in StepLog.lines(for: message, operation: op) { log.line(text) }
+                for text in timeline?.lines(for: message) ?? [] { log.line(text) }
                 feed?.send(message)
                 collector?.collect(message)
                 additions?.collect(message)
+                filesRead?.collect(message)
             }
             termination = finished
             // A restic that exits 130 with no request from us, while the system is stopping the agent,
@@ -119,6 +137,15 @@ extension PlanRunner {
                 summary: finished.summary, errors: finished.messages,
                 droppedArchivalErrors: finished.droppedArchivalErrorCount, exitErrorMessage: finished.exitErrorMessage)
             if finished.terminatedBySignal != nil { needsUnlock.insert(session.key) }
+            // A lock restic itself reports as older than its stale timeout is held by nothing alive, whichever
+            // machine made it: the next run here removes it first (`RepositoryLock`). A younger lock is left alone.
+            if outcome == .locked, let lock = finished.exitErrorMessage.flatMap(RepositoryLock.parse), lock.isStale,
+                needsUnlock.insert(session.key).inserted
+            {
+                deps.agentInfo(
+                    "The lock on the repository of plan \(plan.id.uuidString) is \(Int(lock.age / 60)) minutes old, past "
+                        + "restic’s 30 minutes for a stale lock: the next run there removes stale locks first")
+            }
         } catch {
             outcome = .failed(
                 exitCode: Self.startFailureExitCode, reason: "Restorey couldn’t start restic: \(error.localizedDescription)")
@@ -148,17 +175,33 @@ extension PlanRunner {
                 log.line(shortfall)
             }
         }
+        if let filesRead, Self.madeSnapshot(outcome) { log.line(FilesRead.logLine(await filesRead.measure())) }
+        let markedSkipped = op == .backup
+            ? markedItemsSkipped(report: context.markedReportFile, outcome: outcome, plan: plan) : nil
+        if let markedSkipped, let line = MarkedNotForBackupText.skippedLogLine(markedSkipped, home: deps.homeDirectory) {
+            log.line(line)
+        }
+        let listings = op == .backup
+            ? await listingsMeasured(listingsBefore, outcome: outcome, summary: termination?.summary, plan: plan) : nil
+        if let listings { log.line(Self.listingsLogLine(listings)) }
+        // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
+        // reading could be long before they ended.
+        if op == .backup, let termination, termination.summary != nil { log.line(BackupTimeline.usageLine(termination.usage)) }
         log.line("Finished: \(Self.explain(outcome, stoppedReason: stoppedReason))")
         log.close()
 
         let record = RunRecord(
             id: id, planID: plan.id, operation: op, trigger: trigger, startedAt: startedAt, endedAt: deps.now(),
             outcome: outcome, summary: op == .backup ? termination?.summary : nil, logFile: logFile,
-            droppedLogLines: log.droppedLineCount,
-            unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions)
+            droppedLogLines: log.droppedLineCount, markedNotForBackupSkipped: markedSkipped?.count,
+            unreadableItems: Self.unreadableItems(op, outcome, termination), biggestAdditions: biggestAdditions,
+            readBackGroup: readBackGroup, listingsStored: listings?.stored, listingsGrowth: listings?.growth,
+            isFirstBackup: listings?.isFirstBackup ?? false)
         var tail = termination?.stderrTail ?? []
         if let helperFailure { tail.append(helperFailure) }
-        return StepResult(record: record, stoppedReason: stoppedReason, tail: tail)
+        return StepResult(
+            record: record, stoppedReason: stoppedReason, tail: tail,
+            unreadableSnapshot: unreadableSnapshot(in: termination?.exitErrorMessage))
     }
 
     /// The files a backup couldn't read, for its record (Task 16b): only a backup that ended as a warning has any.
@@ -177,7 +220,7 @@ extension PlanRunner {
     }
 
     /// restic finished the backup with a snapshot.
-    private static func madeSnapshot(_ outcome: RunOutcome) -> Bool {
+    static func madeSnapshot(_ outcome: RunOutcome) -> Bool {
         switch outcome {
         case .success(snapshotID: .some), .warning: true
         default: false

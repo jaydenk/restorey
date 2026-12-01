@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 @testable import RestoreyCore
 
@@ -63,7 +64,22 @@ struct BiggestAdditionsRunnerTests {
         try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
     }
 
-    @Test func aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine() async throws {
+    /// Each runner takes its look-up gate from its dependencies, so one test's look-ups never wait on, or get refused
+    /// by, another test's backup in the same process. (The agent has one runner and `FilesReadGate.shared`.) CI
+    /// failed the test below twice on 1 Dec 2026 while a neighbouring backup held the shared gate.
+    @Test(.runsRestic) func aRunnersLookUpsDontWaitOnAnotherRunners() async throws {
+        let s = try await fixture { source in [Self.verbose("new", "\(source)/gone.txt", 10), Self.summary] }
+        defer { s.remove() }
+        // Held as a look-up thread stuck on a disk would hold it, elsewhere in the process.
+        #expect(FilesReadGate.shared.enter())
+        defer { FilesReadGate.shared.leave() }
+
+        let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
+        let text = try log(s.f, record)
+        #expect(text.contains("Files read whole (new or changed): 0 B in 0 files, by their size as restic read them (1 no longer there)"))
+    }
+
+    @Test(.runsRestic) func aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine() async throws {
         let s = try await fixture { source in
             [
                 Self.verbose("unchanged", "\(source)/old", 0),
@@ -89,6 +105,9 @@ struct BiggestAdditionsRunnerTests {
         let text = try log(s.f, record)
         let lines = text.split(separator: "\n")
         #expect(lines.filter { $0.contains("Biggest additions") }.count == 1)
+        // And what it read whole: the two files, not the folder (FilesRead; neither is on disk in this fixture).
+        #expect(lines.filter { $0.contains(" Files read whole (new or changed): ") }.count == 1)
+        #expect(lines.contains { $0.hasSuffix(" Files read whole (new or changed): 0 B in 0 files, by their size as restic read them (2 no longer there)") })
         #expect(lines.contains {
             $0.hasSuffix(" Biggest additions (files added 3 kB, folder listings 0 B to the repository): \(source)/Pictures/big.jpg 2 kB, "
                 + "\(source)/notes.txt 1 kB; by folder: \(source)/Pictures 2 kB, \(source) 1 kB")
@@ -100,7 +119,7 @@ struct BiggestAdditionsRunnerTests {
 
     /// Task 16f: folders' listings count towards the folder and a total of their own; a shortfall against restic's
     /// `data_added_packed` of more than 10% gets a line of its own in the run log, and nothing else.
-    @Test func folderListingsAreRecordedAndAShortfallIsLogged() async throws {
+    @Test(.runsRestic) func folderListingsAreRecordedAndAShortfallIsLogged() async throws {
         let s = try await fixture { source in
             [
                 Self.verbose("new", "\(source)/Pictures/big.jpg", 2_000),
@@ -133,7 +152,7 @@ struct BiggestAdditionsRunnerTests {
             + "than the 3 kB restic says the backup added to the repository (data_added_packed)\n"))
     }
 
-    @Test func aWarningBackupRecordsThemToo() async throws {
+    @Test(.runsRestic) func aWarningBackupRecordsThemToo() async throws {
         let s = try await fixture(exit: 3) { source in [Self.verbose("new", "\(source)/a", 10), Self.summary] }
         defer { s.remove() }
         let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
@@ -141,7 +160,7 @@ struct BiggestAdditionsRunnerTests {
         #expect(record.biggestAdditions?.files.map(\.bytesAdded) == [10])
     }
 
-    @Test func aBackupWithoutASnapshotRecordsNone() async throws {
+    @Test(.runsRestic) func aBackupWithoutASnapshotRecordsNone() async throws {
         let unchanged = #"{"message_type":"summary","files_new":0,"files_unmodified":3}"#
         let cases: [(exit: Int, lines: (String) -> [String])] = [
             (0, { [Self.verbose("modified", "\($0)/", 0), unchanged] }),
@@ -157,7 +176,7 @@ struct BiggestAdditionsRunnerTests {
         }
     }
 
-    @Test func aResticThatPrintsNoVerboseLinesRecordsNoneAndSaysSo() async throws {
+    @Test(.runsRestic) func aResticThatPrintsNoVerboseLinesRecordsNoneAndSaysSo() async throws {
         let s = try await fixture { _ in [Self.summary] }
         defer { s.remove() }
         let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
@@ -197,7 +216,7 @@ struct BiggestAdditionsRunnerTests {
         #expect(BiggestAdditionsText.shortfallLogLine(additions, dataAddedPacked: Int(packed)) == nil)
     }
 
-    @Test(.timeLimit(.minutes(3))) func resticReportsTheFileThatWasAdded() async throws {
+    @Test(.runsRestic) func resticReportsTheFileThatWasAdded() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("small.txt", "hello")

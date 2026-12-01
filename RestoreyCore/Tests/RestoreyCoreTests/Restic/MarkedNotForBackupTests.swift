@@ -78,66 +78,31 @@ struct MarkedNotForBackupTests {
         #expect(collapse(["/Users/me/A", "/Users/me/A/B/C"], backUpAnyway: ["/Users/me/A/B"]).isEmpty)
     }
 
-    // MARK: The exclude file
-
-    @Test func anOrdinaryPathIsWrittenAsItIs() {
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/Library/App Data/x.db") == "/Users/me/Library/App Data/x.db")
-    }
-
-    @Test func globCharactersAreEscaped() {
-        #expect(MarkedNotForBackup.excludeLine(for: #"/Users/me/a*b?c[d]e\f"#) == #"/Users/me/a\*b\?c\[d\]e\\f"#)
-    }
-
-    /// Review I1: a glob character, `\` or `$` followed by a combining mark is one Swift `Character` with it, but restic
-    /// (Go) reads runes, so escaping must work on Unicode scalars.
+    /// Review I1: a glob character or `\` followed by a combining mark is one Swift `Character` with it, but restic (Go)
+    /// reads runes, so `DefaultExclusions`' escaping (still used for the plan's own exclusions) works on Unicode scalars.
     @Test func escapingWorksOnScalarsNotGraphemeClusters() {
         let mark = "\u{0301}"
         for special in ["[", "]", "*", "?", "\\"] {
             let escaped = DefaultExclusions.escapedGlob("/a/x\(special)\(mark)y")
             #expect(Array(escaped.unicodeScalars) == Array("/a/x\\\(special)\(mark)y".unicodeScalars), "\(special)")
         }
-        let line = MarkedNotForBackup.excludeLine(for: "/a/b[\(mark)c*\(mark)d$\(mark)e?\(mark)")
-        #expect(line.map { Array($0.unicodeScalars) }
-            == Array("/a/b\\[\(mark)c\\*\(mark)d$$\(mark)e\\?\(mark)".unicodeScalars))
-        // A folder the person picks is escaped the same way.
         #expect(Array(DefaultExclusions.pattern(forFolder: "/a/x*\(mark)").unicodeScalars)
             == Array("/a/x\\*\(mark)".unicodeScalars))
-        // A slash followed by a mark still separates components: an empty one is caught.
-        #expect(MarkedNotForBackup.excludeLine(for: "/a//\(mark)b") == nil)
     }
 
-    @Test func aDollarIsDoubledSoResticNeverExpandsIt() {
-        // restic 0.19.1 readPatternsFromFiles runs os.Expand on each line: `$$` is a literal `$`.
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/$HOME/a$") == "/Users/me/$$HOME/a$$")
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/${X}") == "/Users/me/$${X}")
+    // MARK: The keep and report files
+
+    @Test func keepFileDataEndsEachPathWithNUL() {
+        #expect(MarkedNotForBackup.keepFileData(["/a/", "/b\nc"]) == Data("/a\0/b\nc\0".utf8))
+        #expect(MarkedNotForBackup.keepFileData([]).isEmpty)
     }
 
-    @Test func aHashIsKeptBecauseNoLineStartsWithOne() {
-        // Only a line that starts with `#` is a comment, and every line starts with `/`.
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/#notes") == "/Users/me/#notes")
-        #expect(MarkedNotForBackup.excludeLine(for: "#relative") == nil)
-    }
-
-    @Test func pathsThatCantBeWrittenExactlyAreNotSkipped() {
-        // A newline or carriage return would split or shorten the line; trailing white space is trimmed.
-        for path in [
-            "/Users/me/a\nb", "/Users/me/a\rb", "/Users/me/trailing ", "/Users/me/tab\t", "/Users/me/nbsp\u{00A0}",
-            "/Users/me/a//b", "/Users/me/./b", "/Users/me/../b", "relative/path", "",
-            "/Users/me/" + String(repeating: "x", count: 70_000),
-        ] {
-            #expect(MarkedNotForBackup.excludeLine(for: path) == nil, "\(path.debugDescription)")
-        }
-        // White space inside a name is fine, and so is a combining mark after a space (not trimmed by Go's TrimSpace).
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/a b") == "/Users/me/a b")
-        #expect(MarkedNotForBackup.excludeLine(for: "/Users/me/a \u{0301}") == "/Users/me/a \u{0301}")
-    }
-
-    @Test func theFileListsOneLinePerPathAndSaysWhatItLeftOut() {
-        let file = MarkedNotForBackup.excludeFile(["/Users/me/a", "/Users/me/b\nc", "/Users/me/$d"])
-        #expect(file.text == "/Users/me/a\n/Users/me/$$d\n")
-        #expect(file.written == ["/Users/me/a", "/Users/me/$d"])
-        #expect(file.unrepresentable == ["/Users/me/b\nc"])
-        #expect(MarkedNotForBackup.excludeFile([]).text.isEmpty)
+    @Test func reportedPathsSplitsOnNULAndDropsAPartialLast() {
+        #expect(MarkedNotForBackup.reportedPaths(Data("/x\0/y\0/z".utf8)) == ["/x", "/y"])
+        #expect(MarkedNotForBackup.reportedPaths(Data("/x\0\0/y\0".utf8)) == ["/x", "/y"])
+        #expect(MarkedNotForBackup.reportedPaths(Data("/a\nb\0".utf8)) == ["/a\nb"])
+        #expect(MarkedNotForBackup.reportedPaths(Data()).isEmpty)
+        #expect(MarkedNotForBackup.reportedPaths(Data("/partial".utf8)).isEmpty)
     }
 
     // MARK: The scan
@@ -172,16 +137,16 @@ struct MarkedNotForBackupTests {
     @Test func tooManyResultsGiveUp() {
         let many = (0...100).map { "/Users/me/\($0)" }
         let index = FakeIndex(.found(many), stillMarked: Set(many))
-        #expect(MarkedItemsScan(finder: index, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: index, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp(.tooMany))
         #expect(MarkedItemsScan(finder: index, limit: 101, isOutOfTime: { false }).run(sources: ["/Users/me"])
             == .found(many))
     }
 
     @Test func aFailedQueryOrRunningOutOfTimeGivesUp() {
         let failing = FakeIndex(.failed, stillMarked: [])
-        #expect(MarkedItemsScan(finder: failing, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: failing, limit: 100, isOutOfTime: { false }).run(sources: ["/Users/me"]) == .gaveUp(.queryFailed))
         let found = FakeIndex(.found(["/Users/me/a"]), stillMarked: ["/Users/me/a"])
-        #expect(MarkedItemsScan(finder: found, limit: 100, isOutOfTime: { true }).run(sources: ["/Users/me"]) == .gaveUp)
+        #expect(MarkedItemsScan(finder: found, limit: 100, isOutOfTime: { true }).run(sources: ["/Users/me"]) == .gaveUp(.outOfTime))
     }
 
     @Test func noSourcesAskNothing() {
@@ -194,7 +159,7 @@ struct MarkedNotForBackupTests {
     /// `GlobalQueueStarvationTests`, run on its own.
     @Test func theDeadlineWinsOverAStuckQuery() async {
         let held = Held()
-        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp)
+        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp(.outOfTime))
         held.release.signal()
     }
 
@@ -219,7 +184,7 @@ struct MarkedNotForBackupTests {
     /// still outstanding, the next gives up at once without asking; once it returns, looks run again.
     @Test func aStuckLookIsNotJoinedByAnother() async {
         let held = Held()
-        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp)
+        #expect(await MarkedItemsScan.offPool(finder: held, sources: ["/Users/me"], deadline: 0.1) == .gaveUp(.outOfTime))
         // The deadline can win before the scan's thread has even reached the query on a busy Mac: wait for it to be
         // asked (and stuck), so the next look meets a query really hung.
         while held.asked.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(10)) }
@@ -369,6 +334,23 @@ struct MarkedNotForBackupTests {
         #expect(MarkedNotForBackupText.displayPath("/Users/me/Library/x", home: home) == "~/Library/x")
         #expect(MarkedNotForBackupText.displayPath("/Users/me", home: home) == "~")
         #expect(MarkedNotForBackupText.displayPath("/Users/meow/x", home: home) == "/Users/meow/x")
+    }
+
+    /// The run log's line: "1 item" or "N items", paths under home with `~`, the first ten named and the rest counted.
+    @Test func theSkippedLineNamesTheFirstTenAndCountsTheRest() {
+        let home = URL(fileURLWithPath: Self.home)
+        #expect(MarkedNotForBackupText.skippedLogLine([], home: home) == nil)
+        #expect(MarkedNotForBackupText.skippedLogLine(["/Users/me/Library/Caches/x"], home: home)
+            == "Skipped 1 item apps mark as not for backup: ~/Library/Caches/x")
+        #expect(MarkedNotForBackupText.skippedLogLine(["/Users/me/a", "/Volumes/Data/b"], home: home)
+            == "Skipped 2 items apps mark as not for backup: ~/a, /Volumes/Data/b")
+        let ten = (1...10).map { "/Users/me/\($0)" }
+        #expect(MarkedNotForBackupText.skippedLogLine(ten, home: home)
+            == "Skipped 10 items apps mark as not for backup: " + (1...10).map { "~/\($0)" }.joined(separator: ", "))
+        let thirteen = (1...13).map { "/Users/me/\($0)" }
+        #expect(MarkedNotForBackupText.skippedLogLine(thirteen, home: home)
+            == "Skipped 13 items apps mark as not for backup: " + (1...10).map { "~/\($0)" }.joined(separator: ", ")
+                + ", and 3 more")
     }
 
     // MARK: The sheet's list

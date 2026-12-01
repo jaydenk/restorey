@@ -134,10 +134,12 @@ public struct MenuDiagnostics: Sendable, Equatable {
     public var lastLog: String?
     /// "macOS 27.2 (27C60)" or similar, for the copied text.
     public var system: String
+    /// The size of restic's cache folder, from the agent's status; nil until it has measured it.
+    public var cacheBytes: Int64?
 
     public init(
         appVersion: String, appBuild: String, health: AgentHealthState, agentVersion: String?, agentBuild: String?,
-        lastLog: String?, system: String
+        lastLog: String?, system: String, cacheBytes: Int64? = nil
     ) {
         self.appVersion = appVersion
         self.appBuild = appBuild
@@ -146,6 +148,7 @@ public struct MenuDiagnostics: Sendable, Equatable {
         self.agentBuild = agentBuild
         self.lastLog = lastLog
         self.system = system
+        self.cacheBytes = cacheBytes
     }
 
     /// The newest run record with a log among the plans the status lists.
@@ -172,9 +175,15 @@ public struct MenuDiagnostics: Sendable, Equatable {
         }
     }
 
+    /// "restic cache: 38 GB", or that it isn't measured yet.
+    public var cacheLine: String {
+        guard let cacheBytes else { return "restic cache: not measured yet" }
+        return "restic cache: \(DisplayFormat.size(cacheBytes, locale: Locale(identifier: "en_AU")))"
+    }
+
     /// What "Copy Diagnostics" puts on the pasteboard: the versions, then everything the menu shows, in full.
     public func text(_ content: MenuContent) -> String {
-        var lines = [appLine, agentLine, system]
+        var lines = [appLine, agentLine, cacheLine, system]
         for banner in content.banners {
             lines.append("\(banner.severity.accessibilityLabel): \(banner.title). \(banner.detail)")
         }
@@ -237,6 +246,7 @@ public enum MenuLayout {
             rows.append(.header("Diagnostics"))
             rows.append(.item(.line(diagnostics.appLine)))
             rows.append(.item(.line(diagnostics.agentLine)))
+            rows.append(.item(.line(diagnostics.cacheLine)))
             rows.append(.item(MenuItem(
                 "Show Last Run Log", command: diagnostics.lastLog.map(MenuCommand.showLog),
                 enabled: diagnostics.lastLog != nil)))

@@ -79,3 +79,31 @@ public func nextRunDate(plan: Plan, history: PlanRunHistory, now: Date) -> Date 
     let reference = min(lastAttemptAt, now)
     return max(reference.addingTimeInterval(delay), now)
 }
+
+/// How long after the attempt that stopped a plan (a wrong password, no repository at its address, backup keys that
+/// couldn't be read) before the scheduler tries it again on its own. A stop needs the person, so the plan stays
+/// stopped and its alert stays raised; but what stopped it can also pass by itself (a share that was briefly away, a
+/// keychain that wasn't ready, a bucket that came back), and a backup tool that then stays stopped until someone
+/// opens Settings protects nothing. A day keeps a real mistake from being hammered.
+public let stoppedRetryInterval: TimeInterval = 24 * 3600
+
+/// When the scheduler next starts `plan` by itself: `nextRunDate`, except that a stopped plan (`stoppedReason`) is
+/// tried again `stoppedRetryInterval` after its last attempt (or its own interval, if that is longer). The status
+/// keeps `nextRunDate`, so a stopped plan still shows no next run. Pure, like `nextRunDate`.
+///
+/// A plan that may not run at all (invalid settings, no confirmed recovery kit) stays `.distantFuture`, and a pause
+/// still in force is honoured first.
+public func nextScheduledRun(plan: Plan, history: PlanRunHistory, now: Date) -> Date {
+    guard history.stoppedReason != nil else { return nextRunDate(plan: plan, history: history, now: now) }
+    var unstopped = history
+    unstopped.stoppedReason = nil
+    let otherwise = nextRunDate(plan: plan, history: unstopped, now: now)
+    guard otherwise != .distantFuture, let lastAttemptAt = history.lastAttemptAt else { return otherwise }
+    let interval: TimeInterval
+    switch plan.schedule {
+    case .interval(let seconds): interval = TimeInterval(seconds)
+    }
+    // As in `nextRunDate`: a clock that went backwards counts the delay from now.
+    let retry = min(lastAttemptAt, now).addingTimeInterval(max(interval, stoppedRetryInterval))
+    return max(otherwise, retry, now)
+}

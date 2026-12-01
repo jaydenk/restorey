@@ -13,6 +13,9 @@ import Foundation
 /// - `checkFailed`: the same rule applied to the newest check record.
 /// - Either stays raised while it is in `history.activeAlerts` and `recent` holds no verdict for its
 ///   operation: a failure that has aged out of `recent` was never cleared.
+/// - `listingsGrowth`: the newest backup record with a folder-listings figure (`listingsStored`) is flagged
+///   (`listingsGrowth`); the next one that isn't clears it, and a backup with no figure neither raises nor clears it.
+///   Not a failure verdict: it changes nothing about `lastSuccessAt`, `backupFailed` or retention.
 /// - `configurationError`: the plan has been stopped (`stoppedReason`), for example after a wrong password, or its
 ///   settings fail validation, which only a plan saved by an earlier version can do (a v0.1 plan with a source inside
 ///   its own repository): such a plan never runs, so without this it would go quiet.
@@ -39,8 +42,24 @@ public func activeConditions(history: PlanRunHistory, plan: Plan, now: Date) -> 
         }
     }
 
+    if history.newestListingsGrowth != nil { conditions.insert(.listingsGrowth) }
+
     if history.stoppedReason != nil || !plan.validationErrors().isEmpty { conditions.insert(.configurationError) }
     return conditions
+}
+
+extension PlanRunHistory {
+    /// The growth flagged on the newest backup record that has a folder-listings figure; nil when that record wasn't
+    /// flagged or no record has a figure.
+    ///
+    /// Read from `recent` alone: a flagged record that ages out of it with no figure since clears the alert, with no
+    /// carry-over through `activeAlerts` as `backupFailed` has. That is acceptable because the alert is information,
+    /// not a failure: a flagged record pushed out of the 50 by records with no figure means no backup since has been
+    /// measured (unchanged backups, no ID, a cache that couldn't be read), so nothing says the growth is still
+    /// happening, and the next backup that is measured and flagged raises it again at once.
+    public var newestListingsGrowth: ListingsGrowth? {
+        recent.first { $0.operation == .backup && $0.listingsStored != nil }?.listingsGrowth
+    }
 }
 
 /// Whether to send a notification for a raised alert now. Timings are measured from the previous

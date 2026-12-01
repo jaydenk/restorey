@@ -1,10 +1,10 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// The `fts` walker on a real folder (no dataless file can be made in a test), and the runner's use of the count.
-@Suite(.timeLimit(.minutes(3)))
 struct CloudOnlyWalkerTests {
     private static func scratch() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-cloudonly-\(UUID().uuidString)")
@@ -12,7 +12,7 @@ struct CloudOnlyWalkerTests {
         return url
     }
 
-    @Test func aRealFolderWithASymlinkLoopCountsZeroAndTerminates() throws {
+    @Test(.timeLimit(.minutes(3))) func aRealFolderWithASymlinkLoopCountsZeroAndTerminates() throws {
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
@@ -32,13 +32,13 @@ struct CloudOnlyWalkerTests {
             == .counted(CloudOnlyCount(skipped: 0, includesOtherProviders: false)))
     }
 
-    @Test func aMissingRootIsZeroAndNoCrash() {
+    @Test(.timeLimit(.minutes(3))) func aMissingRootIsZeroAndNoCrash() {
         let counter = CloudOnlyCounter(walker: FTSCloudOnlyWalker())
         #expect(counter.count(roots: [CloudOnlyRoot(path: "/nonexistent-\(UUID().uuidString)", isOtherProvider: false)], exclusions: [])
             == .counted(CloudOnlyCount(skipped: 0, includesOtherProviders: false)))
     }
 
-    @Test func theAgentCounterScopesToTheHomesFileProviderFolders() throws {
+    @Test(.timeLimit(.minutes(3))) func theAgentCounterScopesToTheHomesFileProviderFolders() throws {
         let home = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(
@@ -47,7 +47,7 @@ struct CloudOnlyWalkerTests {
         #expect(count == .counted(CloudOnlyCount(skipped: 0, includesOtherProviders: false)))
     }
 
-    @Test func skipChildrenOnARealDirectoryYieldsNothingBelowIt() throws {
+    @Test(.timeLimit(.minutes(3))) func skipChildrenOnARealDirectoryYieldsNothingBelowIt() throws {
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
@@ -86,7 +86,7 @@ struct CloudOnlyWalkerTests {
         return script
     }
 
-    @Test func theCountIsRecordedAfterABackupWithASnapshotWithoutChangingTheOutcome() async throws {
+    @Test(.runsRestic) func theCountIsRecordedAfterABackupWithASnapshotWithoutChangingTheOutcome() async throws {
         let calls = Locked<[[String]]>([])
         let f = try await RunnerFixture.make(cloudOnlySkipped: { sources, _ in
             calls.mutate { $0.append(sources) }
@@ -107,7 +107,7 @@ struct CloudOnlyWalkerTests {
         #expect(await f.pings() == [.success])
     }
 
-    @Test func aWarningBackupIsCounted() async throws {
+    @Test(.runsRestic) func aWarningBackupIsCounted() async throws {
         let dir = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let f = try await RunnerFixture.make(
@@ -124,7 +124,7 @@ struct CloudOnlyWalkerTests {
         #expect(record.cloudOnlySkipped?.skipped == 4)
     }
 
-    @Test func aResticFailureIsNeverCounted() async throws {
+    @Test(.runsRestic) func aResticFailureIsNeverCounted() async throws {
         let calls = Locked<Int>(0)
         let f = try await RunnerFixture.make(cloudOnlySkipped: { _, _ in
             calls.mutate { $0 += 1 }
@@ -141,7 +141,7 @@ struct CloudOnlyWalkerTests {
         #expect(calls.value == 0)
     }
 
-    @Test func aPausedBackupIsNeverCounted() async throws {
+    @Test(.runsRestic) func aPausedBackupIsNeverCounted() async throws {
         let dir = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let restic = try ResticBinary.require()
@@ -174,7 +174,7 @@ struct CloudOnlyWalkerTests {
         #expect(calls.value == 0)
     }
 
-    @Test func aRefusedBackupIsNeverCounted() async throws {
+    @Test(.runsRestic) func aRefusedBackupIsNeverCounted() async throws {
         let calls = Locked<Int>(0)
         let f = try await RunnerFixture.make(cloudOnlySkipped: { _, _ in
             calls.mutate { $0 += 1 }
@@ -193,7 +193,7 @@ struct CloudOnlyWalkerTests {
         #expect(calls.value == 0)
     }
 
-    @Test func aGivenUpCountRecordsNilAndLogsIt() async throws {
+    @Test(.runsRestic) func aGivenUpCountRecordsNilAndLogsIt() async throws {
         let f = try await RunnerFixture.make(cloudOnlySkipped: { _, _ in .gaveUp })
         defer { f.remove() }
         try f.write("a.txt", "hello")
@@ -208,7 +208,7 @@ struct CloudOnlyWalkerTests {
         #expect(f.agentInfo.value.contains { $0.contains("Gave up counting cloud-only files") })
     }
 
-    @Test func noCounterRecordsNilWithoutLoggingAGiveUp() async throws {
+    @Test(.runsRestic) func noCounterRecordsNilWithoutLoggingAGiveUp() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         try f.write("a.txt", "hello")
@@ -219,7 +219,7 @@ struct CloudOnlyWalkerTests {
         #expect(!f.agentInfo.value.contains { $0.contains("Gave up counting") })
     }
 
-    @Test func aStuckWalkIsAbandonedAtTheDeadlineAndItsLateResultDiscarded() async throws {
+    @Test(.runsRestic) func aStuckWalkIsAbandonedAtTheDeadlineAndItsLateResultDiscarded() async throws {
         let finished = Locked<Bool>(false)
         // The walk is held until the test lets it go, after the backup has returned (task 18: no assumption about
         // how long the backup takes). It blocks its own thread, never a Swift concurrency one.
@@ -253,7 +253,7 @@ struct CloudOnlyWalkerTests {
     /// Task 18 fix round 1: one walk at a time. While a walk is stuck past its deadline, later backups don't walk at
     /// all (logged once for the episode), so a wedged File Provider holds one thread, not one per backup. Once it
     /// returns, the next backup walks again.
-    @Test func aStuckWalkIsNotJoinedByAnother() async throws {
+    @Test(.runsRestic) func aStuckWalkIsNotJoinedByAnother() async throws {
         let walks = Locked(0)
         let release = DispatchSemaphore(value: 0)
         let f = try await RunnerFixture.make(

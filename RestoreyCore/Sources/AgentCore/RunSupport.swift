@@ -109,6 +109,7 @@ final class StepLog: Sendable {
         case .summary(let s):
             return "Summary: \(s.filesNew) new, \(s.filesChanged) changed and \(s.filesUnmodified) unchanged files, "
                 + "\(s.dataAdded) bytes added, snapshot \(s.snapshotID ?? "none (nothing changed)")"
+                + (s.totalDuration > 0 ? ", took \(BackupTimeline.elapsed(s.totalDuration))" : "")
         case .error(let e):
             var text = "Error: \(e.message)"
             if let item = e.item { text += " (\(item))" }
@@ -134,13 +135,18 @@ final class StepLog: Sendable {
 /// "retrying", redacted, and is cleared by the next status line. restic's `scan_finished` line (Task 16e) marks the
 /// progress as one whose totals are final: it may arrive before the first status, so it is remembered for the ones
 /// after it.
+///
+/// With an `estimate` (the backup runs with `--no-scan`, `ResticContext.backupEstimate`) restic reports no totals and
+/// no such line: each status gets its totals, percentage and time left from the estimate instead
+/// (`BackupStatus.estimated`).
 final class ProgressFeed: Sendable {
     private let continuation: AsyncStream<ResticMessage>.Continuation
     private let consumer: Task<Void, Never>
 
-    init(state: AgentState, planID: UUID, redactor: Redactor) {
+    init(state: AgentState, planID: UUID, redactor: Redactor, estimate: BackupSize? = nil) {
         let (stream, continuation) = AsyncStream<ResticMessage>.makeStream()
         self.continuation = continuation
+        let started = ContinuousClock.now
         consumer = Task {
             var progress: BackupStatus?
             var retrying: String?
@@ -148,7 +154,11 @@ final class ProgressFeed: Sendable {
             for await message in stream {
                 switch message {
                 case .status(var status):
-                    status.scanFinished = scanFinished
+                    if let estimate {
+                        status = status.estimated(against: estimate, elapsed: (ContinuousClock.now - started) / .seconds(1))
+                    } else {
+                        status.scanFinished = scanFinished
+                    }
                     progress = status
                     retrying = nil
                 case .verboseStatus(let item?) where item.isScanFinished:

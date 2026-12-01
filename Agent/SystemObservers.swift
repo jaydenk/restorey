@@ -1,6 +1,7 @@
 import AgentCore
 import AppKit
 import Foundation
+import IOKit.ps
 import IOKit.pwr_mgt
 import Network
 import RestoreyCore
@@ -12,8 +13,11 @@ import Synchronization
 final class SystemObservers: Sendable {
     private let monitor = NWPathMonitor()
     private let network = NetworkPath()
-    /// Called when the path goes from unsatisfied to satisfied; set once the scheduler is running.
-    private let networkRestored = Mutex<(@Sendable () -> Void)?>(nil)
+    /// Called when the path comes back or changes while satisfied; set once the scheduler is running.
+    private let networkChange = Mutex<(@Sendable (NetworkPath.Change) -> Void)?>(nil)
+    /// Whether the Mac is on battery, and the handler for mains power coming back.
+    private let power = PowerSourceWatch()
+    private let powerConnected = Mutex<(@Sendable () -> Void)?>(nil)
 
     /// `IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep)`: idle sleep only, so the
     /// display still sleeps.
@@ -39,13 +43,38 @@ final class SystemObservers: Sendable {
         monitor.pathUpdateHandler = { [network, weak self] path in
             let interface: NetworkInterface =
                 path.usesInterfaceType(.wifi) ? .wiFi : path.usesInterfaceType(.wiredEthernet) ? .wired : .other
-            let restored = network.update(
+            let change = network.record(
                 path.status == .satisfied
                     ? .satisfied(constrained: path.isConstrained, expensive: path.isExpensive, interface: interface)
                     : .unsatisfied)
-            if restored, let handler = self?.networkRestored.withLock({ $0 }) { handler() }
+            if let change, let handler = self?.networkChange.withLock({ $0 }) { handler(change) }
         }
         monitor.start(queue: DispatchQueue(label: "com.jaydenkerr.restorey.agent.network"))
+        // The first reading, so the first notification is compared with something.
+        power.update(onBattery: SystemConditions.currentPowerState().onBattery)
+    }
+
+    /// Calls `handler` each time the Mac goes from battery to mains power. Call once, on the main thread: the
+    /// notification is delivered on its run loop. `IOPSNotificationCreateRunLoopSource` fires whenever the power
+    /// sources' information changes (the charge too), so `PowerSourceWatch` picks out the change that matters. The
+    /// handler must hand off rather than do the work, as for the network.
+    @MainActor
+    func onPowerConnected(_ handler: @escaping @Sendable () -> Void) {
+        powerConnected.withLock { $0 = handler }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            Unmanaged<SystemObservers>.fromOpaque(context).takeUnretainedValue().powerSourcesChanged()
+        }, context)?.takeRetainedValue() else {
+            log.error("Couldn't watch the power source, so a backup skipped on battery waits for its next scheduled time")
+            return
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+    }
+
+    private func powerSourcesChanged() {
+        guard power.update(onBattery: SystemConditions.currentPowerState().onBattery) else { return }
+        powerConnected.withLock { $0 }?()
     }
 
     deinit { monitor.cancel() }
@@ -76,10 +105,10 @@ final class SystemObservers: Sendable {
     }
 
     /// Calls `handler` on the monitor's queue each time the network comes back (unsatisfied to satisfied,
-    /// never for the first path after start-up). The handler must hand off rather than do the work: the
-    /// scheduler's `nudge` starts a task, as it does for a wake or a volume mounting.
-    func onNetworkRestored(_ handler: @escaping @Sendable () -> Void) {
-        networkRestored.withLock { $0 = handler }
+    /// never for the first path after start-up) or changes while satisfied. The handler must hand off rather than do
+    /// the work: the scheduler's `nudge` starts a task, as it does for a wake or a volume mounting.
+    func onNetworkChange(_ handler: @escaping @Sendable (NetworkPath.Change) -> Void) {
+        networkChange.withLock { $0 = handler }
     }
 
     /// Returns once the network path is satisfied, at once if it already is, or when cancelled.

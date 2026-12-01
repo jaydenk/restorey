@@ -1,4 +1,5 @@
 import Foundation
+import TestSupport
 
 /// Locations of the vendored upstream binaries used by integration tests.
 /// A missing binary is a test failure, never a skip: a skipped test would hide a broken fetch.
@@ -16,8 +17,12 @@ enum TestBinaries {
     static var restic: URL { locate("restic", override: "RESTIC_BINARY") }
     static var restServer: URL { locate("rest-server", override: "REST_SERVER_BINARY") }
 
-    /// Throws when the binary is absent, so tests call this and fail loudly.
-    static func requireRestic() throws -> URL { try require(restic, name: "restic") }
+    /// Throws when the binary is absent, so tests call this and fail loudly; also unless the test holds a restic slot
+    /// (`.runsRestic`), so no test runs restic outside the limit.
+    static func requireRestic() throws -> URL {
+        try ResticSlots.requireHeld()
+        return try require(restic, name: "restic")
+    }
     static func requireRestServer() throws -> URL { try require(restServer, name: "rest-server") }
 
     private static func require(_ url: URL, name: String) throws -> URL {

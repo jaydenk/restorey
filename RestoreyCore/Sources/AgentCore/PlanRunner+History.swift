@@ -43,12 +43,15 @@ extension PlanRunner {
 
     func write(_ planID: UUID, _ change: @escaping @Sendable (inout PlanRunHistory) -> Void) async {
         do {
-            try await deps.state.updateHistory(planID, change)
+            try await deps.state.updateHistory(planID, keepingInMemory: true, change)
         } catch {
-            // The run itself is unaffected, but its record is lost: say so where it can be found.
+            // The run itself is unaffected, and its record is kept in memory (so the schedule moves on and the next
+            // save that works writes it), but it isn't on disk yet: say so where it can be found.
             let message = (error as? AgentError)?.message ?? "\(error)"
             logger.error("Couldn't save the run history: \(message, privacy: .public)")
-            deps.agentLog("Couldn't save the run history for plan \(planID.uuidString): \(message)")
+            deps.agentLog(
+                "Couldn't save the run history for plan \(planID.uuidString), so it is kept in memory until a save "
+                    + "works: \(message)")
         }
     }
 

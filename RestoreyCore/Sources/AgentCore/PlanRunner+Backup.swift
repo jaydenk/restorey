@@ -41,7 +41,7 @@ extension PlanRunner {
         }
         var environment = await deps.preflightEnvironment()
         environment.networkSettings = await deps.state.networkSettings
-        switch preflight(plan: plan, env: environment) {
+        switch await checkedPreflight(plan, environment) {
         case .skip(let reason): return await refuse(.skipped(reason))
         case .fail(let message): return await refuse(failed(message), failPing: true)
         case .run: break
@@ -66,9 +66,32 @@ extension PlanRunner {
         }
     }
 
+    /// `preflight`, off this actor. Its checks ask the file system about each source (`fileExists`, `isMountPoint`),
+    /// and a network volume that has stopped answering can hold such a call for good. Made here they would hold the
+    /// runner itself, and with it every plan's runs, pauses and cancels. So they run on a thread of their own
+    /// (`OwnThread`) against `deps.preflightDeadline`, one outstanding per plan (`preflightGates`). When the answer
+    /// doesn't come in time, or an earlier check of this plan is still stuck, the backup fails with
+    /// `diskNotAnswering` (restic would only have hung on the same volume) and is tried again at its next time.
+    func checkedPreflight(_ plan: Plan, _ environment: PreflightEnvironment) async -> PreflightResult {
+        let gate = preflightGates[plan.id] ?? OneOutstandingGate()
+        preflightGates[plan.id] = gate
+        let end = ContinuousClock.now.advanced(by: .seconds(deps.preflightDeadline))
+        guard await gate.enter(until: end) else { return .fail(Self.diskNotAnswering) }
+        let remaining = max(0, ContinuousClock.now.duration(to: end) / .seconds(1))
+        let result: PreflightResult? = await OwnThread.run(
+            named: "Restorey pre-run checks", qualityOfService: .utility, deadline: remaining, orElse: nil
+        ) {
+            let result = preflight(plan: plan, env: environment)
+            // Only when the checks have really returned: ones abandoned at the deadline keep the gate until then.
+            gate.leave()
+            return result
+        }
+        return result ?? .fail(Self.diskNotAnswering)
+    }
+
     /// The backup's success or `/fail` ping (none for a pause, cancel or lock).
     private func queueEndPing(_ result: StepResult, redactor: Redactor) {
-        if let ping = pingAtEnd(outcome: result.record.outcome, logTail: result.tail, redactor: redactor) {
+        if let ping = pingAtEnd(record: result.record, logTail: result.tail, redactor: redactor) {
             queuePing(ping, planID: result.record.planID)
         }
     }
@@ -78,10 +101,13 @@ extension PlanRunner {
     /// backup, and a slow or failing check must neither delay nor change it. Before each step, an agent
     /// winding down stops (Ruling R55): before the backup, it records it `.skipped(.agentUpdating)`. The "Backing up"
     /// and "Backed up" notifications are queued right before restic starts and once its record is committed
-    /// (AgentState+Events.swift), never for a backup skipped before it starts.
+    /// (AgentState+Events.swift), never for a backup skipped before it starts. However the turn ends, restic's cache is
+    /// measured for Diagnostics once it has (`measureCacheSize`), after any prune, which is what shrinks it.
     private func backupSlot(
         session: RunSession, trigger: RunTrigger, handle: RunHandle, fda: FDAProbeResult, startedAt: Date
     ) async -> StepResult {
+        var pruned = false
+        defer { measureCacheSize(afterPrune: pruned) }
         let plan = session.plan
         /// A backup that never started because the agent is winding down: stopped by the system when
         /// that is why (Ruling R67), otherwise skipped for the update.
@@ -99,31 +125,60 @@ extension PlanRunner {
             await commit(unlock.record, plan: plan)
         }
 
-        // Looked for first, so the check for winding down still comes right before restic starts.
-        let marked = await notForBackupList(plan: plan)
+        // Written first, so the check for winding down still comes right before restic starts.
+        let marked = markedItemFiles(plan: plan)
         if await isWindingDown() {
-            removeNotForBackupList(marked.file)
+            removeMarkedItemFiles(marked)
             return await skippedForUpdate()
         }
         var backupSession = session
-        backupSession.context.notForBackupExcludeFile = marked.file
+        // restic skips the items apps mark as not for backup as it walks, keeps the plan's "Back up anyway" entries and
+        // reports each item it skipped (`MarkedNotForBackup`); `runStep` reads the report back for the record's count.
+        backupSession.context.markedKeepFile = marked?.keep
+        backupSession.context.markedReportFile = marked?.report
+        // With a complete backup to go by, restic's scanner (a second walk of every folder, only for the totals) is
+        // left out and the progress is measured against what that backup held.
+        if let last = try? await deps.state.runInputs(plan.id).history.completeBackup, last.files > 0, last.bytes > 0 {
+            backupSession.context.backupEstimate = last
+        }
         // Queued, not awaited: the notification centre never holds restic up.
         await deps.state.noteBackupStarted(plan, at: deps.now())
-        var backup = await runStep(.backup, trigger: trigger, session: backupSession, handle: handle, progress: true)
+        // Listed as late as can be before restic starts: what the folder gains from here is what the backup stored. The
+        // repository's ID names the folder; without one (it is read after a backup) nothing is measured.
+        let repositoryID = try? await deps.state.runInputs(plan.id).history.repositoryID
+        let listings = listingsBefore(repositoryID: repositoryID, plan: plan)
+        var backup = await runStep(
+            .backup, trigger: trigger, session: backupSession, handle: handle, progress: true, listings: listings)
         // restic has exited (or never started), however the step ended: success, failure, a cancel, a pause or the
         // system stopping the agent (which waits for the run to end before it exits).
-        removeNotForBackupList(marked.file)
+        removeMarkedItemFiles(marked)
         handle.backupStepEnded()
-        if Self.savedData(backup.record.outcome) { backup.record.markedNotForBackupSkipped = marked.count }
         backup.record.cloudOnlySkipped = await countCloudOnly(after: backup.record, plan: plan)
         // Read before this record replaces it as the plan's last backup.
-        let previousBackup = try? await deps.state.runInputs(plan.id).history.lastBackupRecord
+        let before = try? await deps.state.runInputs(plan.id).history
+        let previousBackup = before?.lastBackupRecord
+        // A warning that holds less than half of the last complete backup is incomplete, not a success (`BackupShrink`).
+        backup.record.shrink = BackupShrink.of(
+            outcome: backup.record.outcome, summary: backup.record.summary,
+            unreadable: backup.record.unreadableItems?.map(\.path) ?? [], baseline: before?.completeBackup)
+        if let shrink = backup.record.shrink {
+            deps.agentLog(
+                "The backup of plan \(plan.id.uuidString) couldn’t read everything and holds \(shrink.files) files "
+                    + "(\(shrink.bytes) bytes) where the last complete one held \(shrink.previousFiles) "
+                    + "(\(shrink.previousBytes) bytes): a folder may be missing or unreadable. It doesn’t count as a "
+                    + "success, and old snapshots are kept until a backup reads everything again")
+        }
         await commit(backup.record, plan: plan, fda: fda, stoppedReason: backup.stoppedReason)
         queueEndPing(backup, redactor: session.redactor)
         await deps.state.noteBackupEnded(plan, record: backup.record)
 
         guard handle.intent == nil, let history = try? await deps.state.runInputs(plan.id).history else {
             return backup
+        }
+        // The repository's ID, for measuring the folder listings of the backups after this one: read once a backup has
+        // shown the repository opens (a snapshot, or unchanged), after its record and ping, and not once winding down.
+        if history.repositoryID == nil, Self.savedData(backup.record.outcome), !(await isWindingDown()) {
+            await readRepositoryIDForListings(session: session, handle: handle, trigger: trigger)
         }
         // Setup's confirmed removal of the snapshots from before adoption waits for a backup that succeeded (Task 14b):
         // `.success` or `.unchanged`, not a `.warning` that left files out, which would take the newest retention
@@ -137,7 +192,8 @@ extension PlanRunner {
         }
         // A backup that couldn't read many more files than the last holds back the tidy it would have followed with
         // (and the prune after it). The skip is its own record, so the History list and the Overview can say why.
-        let heldBack = Self.forgetHeldBack(after: backup.record.outcome, previousBackup: previousBackup)
+        let heldBack = Self.forgetHeldBack(
+            after: backup.record.outcome, previousBackup: previousBackup, shrink: backup.record.shrink)
         if let reason = heldBack,
             Self.maintenance(plan: plan, history: history, after: backup.record.outcome, now: deps.now())
                 .contains(.forget(dryRun: false))
@@ -149,13 +205,22 @@ extension PlanRunner {
                     endedAt: at, outcome: .skipped(reason), summary: nil, logFile: ""),
                 plan: plan)
         }
-        for op in Self.maintenance(
+        var steps = Self.maintenance(
             plan: plan, history: history, after: backup.record.outcome, now: deps.now(), forgetHeld: heldBack != nil)
-        {
+        while !steps.isEmpty {
+            let op = steps.removeFirst()
             // Not started while winding down: the next agent runs it at its next backup.
             guard handle.intent == nil, !(await isWindingDown()) else { break }
             let step = await runStep(op, trigger: trigger, session: session, handle: handle)
             await commit(step.record, plan: plan)
+            if op == .prune { pruned = true }
+            // A tidy-up stopped by a snapshot restic can't load (restic 0.20.0): the prune waits, and the check runs now,
+            // due or not, so its report names the damaged file and the "check failed" alert holds the tidy-ups until a
+            // check passes (`maintenance`). Said plainly, as the owner chose; nothing is removed for the user.
+            if op == .forget(dryRun: false), step.unreadableSnapshot != nil {
+                steps = [.check]
+                continue
+            }
             var outcome = step.record.outcome
             // The size changes mostly when a prune frees space, so it is measured then (Ruling P2-9).
             if op == .prune, case .success = outcome, handle.intent == nil, !(await isWindingDown()) {
@@ -226,61 +291,55 @@ extension PlanRunner {
         }
     }
 
-    /// The items apps mark as not for backup that this backup skips (Task 15c), written for restic's `--exclude-file`,
-    /// and how many: the plan's sources looked up in Spotlight on a thread of its own within the bound
-    /// (`MarkedItemsScan.offPool`: 10 seconds, 100,000 results), each still carrying the attribute, collapsed for the
-    /// plan (`MarkedNotForBackup.collapse`). Never fails or delays the backup beyond the bound: nil file and count when
-    /// the plan doesn't skip them, there is no finder, the look gives up (logged at INFO) or the file can't be written
-    /// (logged at ERROR), so the items are backed up, the safe direction. No file, and a count of 0, when none are found.
-    private func notForBackupList(plan: Plan) async -> (file: URL?, count: Int?) {
-        guard plan.skipsItemsMarkedNotForBackup, let finder = deps.markedItems else { return (nil, nil) }
+    /// The two files restic is given for the items apps mark as not for backup (spec 2026-11-27-marked-items-in-restic):
+    /// `<plan id>-keep`, the plan's "Back up anyway" entries (`MarkedNotForBackup.keepFileData`), and an empty
+    /// `<plan id>-report`, which restic appends each item it skips to but never creates. Both are written 0600 in
+    /// `notForBackupDirectory` (0700), and removed once restic has finished (`removeMarkedItemFiles`). Nil when the
+    /// plan backs those items up, or when a file can't be written (logged at ERROR): restic is then told nothing, so
+    /// the items are backed up, the safe direction.
+    private func markedItemFiles(plan: Plan) -> (keep: URL, report: URL)? {
+        guard plan.skipsItemsMarkedNotForBackup else { return nil }
         let id = plan.id.uuidString
-        let verified: [String]
-        let result = await MarkedItemsScan.offPool(finder: finder, sources: plan.sources, deadline: deps.markedItemsDeadline)
-        if result != .busy { loggedStuckLook = false }
-        switch result {
-        case .found(let found): verified = found
-        case .busy:
-            // An earlier look is still blocked in Spotlight past its deadline: no new query (review I2). Logged once
-            // per episode, not at every backup; the next look that runs again ends the episode.
-            if !loggedStuckLook {
-                loggedStuckLook = true
-                deps.agentInfo(
-                    "Not looking for items apps mark as not for backup for plan \(id): still waiting for Spotlight to "
-                        + "answer an earlier look, so backups include them until it does")
-            }
-            return (nil, nil)
-        case .gaveUp:
-            deps.agentInfo(
-                "Gave up looking for items apps mark as not for backup for plan \(id) (too many, too slow, or Spotlight "
-                    + "couldn’t answer), so this backup includes them")
-            return (nil, nil)
-        }
-        let collapsed = MarkedNotForBackup.collapse(
-            verified, sources: plan.sources, exclusions: plan.exclusions, backUpAnyway: plan.backUpAnyway)
-        let file = MarkedNotForBackup.excludeFile(collapsed)
-        let unlogged = file.unrepresentable.filter { loggedUnrepresentable.insert($0).inserted }
-        if !unlogged.isEmpty {
-            deps.agentInfo(
-                "Backing up \(unlogged.count) item(s) apps mark as not for backup, because restic can't be given their "
-                    + "names exactly (plan \(id)): " + unlogged.map(\.debugDescription).joined(separator: ", "))
-        }
-        guard !file.written.isEmpty else { return (nil, 0) }
-        let url = deps.notForBackupDirectory.appendingPathComponent("\(id).txt", isDirectory: false)
+        let folder = deps.notForBackupDirectory
+        let files = (
+            keep: folder.appendingPathComponent("\(id)-keep", isDirectory: false),
+            report: folder.appendingPathComponent("\(id)-report", isDirectory: false))
         do {
             try FileManager.default.createDirectory(
-                at: deps.notForBackupDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try PrivateFile.write(Data(file.text.utf8), to: url, what: "the list of items marked not for backup")
+                at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try PrivateFile.write(
+                MarkedNotForBackup.keepFileData(plan.backUpAnyway), to: files.keep,
+                what: "the list of items to back up anyway")
+            try PrivateFile.write(Data(), to: files.report, what: "the report of items marked not for backup")
         } catch {
+            removeMarkedItemFiles(files)
             deps.agentLog("\(error), so this backup of plan \(id) includes the items apps mark as not for backup")
-            return (nil, nil)
+            return nil
         }
-        return (url, file.written.count)
+        return files
     }
 
-    private func removeNotForBackupList(_ file: URL?) {
-        guard let file else { return }
-        try? FileManager.default.removeItem(at: file)
+    private func removeMarkedItemFiles(_ files: (keep: URL, report: URL)?) {
+        guard let files else { return }
+        try? FileManager.default.removeItem(at: files.keep)
+        try? FileManager.default.removeItem(at: files.report)
+    }
+
+    /// The items restic reported skipping because apps mark them as not for backup, read from `report` after a backup
+    /// restic finished with a snapshot or found unchanged (`savedData`): restic appended each one it skipped, the
+    /// top-most only, as a skipped folder's contents are never reached. Nil when restic wasn't given the files, for
+    /// any other outcome (a backup that stopped partway reports only part of what it would have skipped), and when
+    /// the report can't be read (logged at ERROR).
+    func markedItemsSkipped(report: URL?, outcome: RunOutcome, plan: Plan) -> [String]? {
+        guard let report, Self.savedData(outcome) else { return nil }
+        do {
+            return MarkedNotForBackup.reportedPaths(try Data(contentsOf: report))
+        } catch {
+            deps.agentLog(
+                "Couldn’t read restic’s report of the items apps mark as not for backup for plan "
+                    + "\(plan.id.uuidString), so this backup doesn’t count them: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// `restic stats --mode raw-data`, recorded, and its total kept as the plan's repository size with the

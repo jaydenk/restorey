@@ -24,6 +24,10 @@ public struct RunnerDependencies: Sendable {
     public var logSubsystem: String
     public var fdaProbe: @Sendable () -> FDAProbeResult
     public var preflightEnvironment: @Sendable () async -> PreflightEnvironment
+    /// Seconds a backup's pre-run checks may take (`preflight` asks the file system whether each source exists and
+    /// whether its volume is mounted, which a network volume that has stopped answering can hold up for good) before
+    /// the backup fails as "a disk didn't answer" (`PlanRunner.checkedPreflight`).
+    public var preflightDeadline: TimeInterval
     public var now: @Sendable () -> Date
     /// How long restic gets to honour SIGINT before SIGKILL (global constraints: 10 s).
     public var interruptGracePeriod: Duration
@@ -45,14 +49,10 @@ public struct RunnerDependencies: Sendable {
     /// Seconds the runner waits for the count before carrying on without it, even if the walk is stuck in one system
     /// call. The walk may finish later on its own thread; its result is discarded.
     public var cloudOnlyDeadline: TimeInterval
-    /// Finds the items apps mark as not for backup before each backup of a plan that skips them (Task 15c); the agent
-    /// passes `SpotlightMarkedItems`. Nil: none are looked for, so none are skipped and nothing is recorded.
-    public var markedItems: (any MarkedItemsFinding)?
-    /// Seconds the look for marked items may take before the backup carries on without it (`MarkedItemsScan.offPool`).
-    public var markedItemsDeadline: TimeInterval
-    /// Where each backup's list of marked items is written (`<planID>.txt`, 0600, in a 0700 folder) for restic's
-    /// `--exclude-file`, and removed once restic has finished. Leftovers from an agent that died mid-run go at the
-    /// next start (`recoverAfterStart`). Defaults to `<credentialsDirectory>/not-for-backup`.
+    /// Where each backup of a plan that skips the items apps mark as not for backup writes the two files restic is
+    /// given for them (`<planID>-keep`, the "Back up anyway" entries, and `<planID>-report`, which restic appends each
+    /// item it skipped to; 0600, in a 0700 folder), removed once restic has finished. Leftovers from an agent that died
+    /// mid-run go at the next start (`recoverAfterStart`). Defaults to `<credentialsDirectory>/not-for-backup`.
     public var notForBackupDirectory: URL
     /// restic's `--retry-lock` for the maintenance commands (`ResticContext.maintenanceRetryLock`): five minutes;
     /// tests that hold a lock shorten it.
@@ -67,6 +67,12 @@ public struct RunnerDependencies: Sendable {
     /// Measures the upload speed of the network the Mac is on, for a Mac-wide limit given as a percentage (the
     /// upload-limit design). Nil: nothing is measured, so a percentage is never resolved to a limit.
     public var speedTester: SpeedTester?
+    /// The lines for an unusually large backup of folder listings (`ListingsGrowth`): `standard` in the agent; tests
+    /// lower them to flag the small backups they make.
+    public var listingsThresholds: ListingsGrowth.Thresholds
+    /// Lets at most one look-up of backed-up files' sizes be stuck at a time (`FilesReadGate`): `shared` in the agent;
+    /// each test fixture has its own, so one test's backup never holds up another's look-ups.
+    public var filesReadGate: FilesReadGate
 
     public init(
         state: AgentState, secrets: any SecretStore, queues: RepositoryQueues, supervisor: SupervisedProcesses,
@@ -74,6 +80,7 @@ public struct RunnerDependencies: Sendable {
         cacheDirectory: URL, credentialsDirectory: URL, homeDirectory: URL, logSubsystem: String,
         fdaProbe: @escaping @Sendable () -> FDAProbeResult,
         preflightEnvironment: @escaping @Sendable () async -> PreflightEnvironment,
+        preflightDeadline: TimeInterval = LinkResolver.defaultDeadline,
         now: @escaping @Sendable () -> Date,
         interruptGracePeriod: Duration = .seconds(10),
         sleepPrevention: SleepPrevention? = nil,
@@ -82,13 +89,13 @@ public struct RunnerDependencies: Sendable {
         binaryReplaced: @escaping @Sendable () -> Bool = { false },
         cloudOnlySkipped: @escaping @Sendable ([String], [String]) -> CloudOnlyCounter.Result? = { _, _ in nil },
         cloudOnlyDeadline: TimeInterval = CloudOnlyCounter.defaultTimeLimit,
-        markedItems: (any MarkedItemsFinding)? = nil,
-        markedItemsDeadline: TimeInterval = MarkedNotForBackup.timeLimit,
         notForBackupDirectory: URL? = nil,
         maintenanceRetryLock: String = "5m",
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = OtherFileSystems.current,
-        speedTester: SpeedTester? = nil
+        speedTester: SpeedTester? = nil,
+        listingsThresholds: ListingsGrowth.Thresholds = .standard,
+        filesReadGate: FilesReadGate = .shared
     ) {
         self.state = state
         self.secrets = secrets
@@ -104,6 +111,7 @@ public struct RunnerDependencies: Sendable {
         self.logSubsystem = logSubsystem
         self.fdaProbe = fdaProbe
         self.preflightEnvironment = preflightEnvironment
+        self.preflightDeadline = preflightDeadline
         self.now = now
         self.interruptGracePeriod = interruptGracePeriod
         self.sleepPrevention = sleepPrevention
@@ -112,13 +120,13 @@ public struct RunnerDependencies: Sendable {
         self.binaryReplaced = binaryReplaced
         self.cloudOnlySkipped = cloudOnlySkipped
         self.cloudOnlyDeadline = cloudOnlyDeadline
-        self.markedItems = markedItems
-        self.markedItemsDeadline = markedItemsDeadline
         self.notForBackupDirectory = notForBackupDirectory
             ?? credentialsDirectory.appendingPathComponent("not-for-backup", isDirectory: true)
         self.maintenanceRetryLock = maintenanceRetryLock
         self.linkResolver = linkResolver
         self.otherFileSystems = otherFileSystems
         self.speedTester = speedTester
+        self.listingsThresholds = listingsThresholds
+        self.filesReadGate = filesReadGate
     }
 }

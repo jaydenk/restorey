@@ -7,7 +7,7 @@ import Foundation
 /// probing with `tmutil isexcluded` and by an EPERM survey of a whole home folder (Task 18). An earlier
 /// reader for that plist silently applied nothing and was removed.
 ///
-/// Patterns follow restic 0.19.1's rules (`internal/filter/filter.go`): matched against whole path
+/// Patterns follow restic 0.20.0's rules (`internal/filter/filter.go`): matched against whole path
 /// components, `*` doesn't cross `/`, `**` is a whole component, a leading `/` anchors at the root and a
 /// relative pattern matches at any depth. `--exclude` expands neither `~` nor `$HOME`, so home paths are
 /// written out in full, with any glob metacharacter in the home path escaped.
@@ -49,14 +49,22 @@ public enum DefaultExclusions {
             "\(h)/Library/Group Containers/group.com.apple.secure-control-center-preferences",
             // Not under a `Library/` level, so the Group Containers pattern above misses it; EPERM on every run.
             "\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches",
-        ]
+        ] + beeperLogs(h)
+    }
+
+    /// Beeper's logs (owner, 26 Nov 2026): its worker log, 1.7 GB on the Mac this was measured on, grows all day, so
+    /// every backup read it whole (the run log's "Files read whole" line). The rest of Beeper's folder (its accounts,
+    /// messages and settings) is the person's, and is kept. Not logs in general: the owner keeps those.
+    private static func beeperLogs(_ h: String) -> [String] {
+        let beeper = "\(h)/Library/Application Support/BeeperTexts"
+        return ["\(beeper)/worker-log.log*", "\(beeper)/logs", "\(beeper)/logs-*"]
     }
 
     /// The folder list's revision. Moves on by one with each folder added to `paths(home:)`, whose patterns go in
     /// `additions(after:home:)` under the new number; an old revision's entry is never edited. A plan records the
     /// revision its list was made from (`Plan.exclusionDefaultsRevision`), so the agent can add a later default to it
     /// once (owner, 20 Nov 2026). Defaults are never removed or changed in an existing plan.
-    public static let revision = 2
+    public static let revision = 3
 
     /// The patterns `paths(home:)` gained after `revision`, oldest first: what a plan made at that revision is given.
     /// Revision 1 is the list every plan saved before schema 4 started with.
@@ -65,6 +73,8 @@ public enum DefaultExclusions {
         let added: [(revision: Int, patterns: [String])] = [
             // 17 Nov 2026 (final review m1).
             (2, ["\(h)/Library/Group Containers/group.com.apple.CoreSpeech/Caches"]),
+            // 26 Nov 2026 (backup robustness, C).
+            (3, beeperLogs(h)),
         ]
         return added.filter { $0.revision > revision }.flatMap(\.patterns)
     }
@@ -118,6 +128,23 @@ public enum DefaultExclusions {
         "vmdk", "vhd", "vhdx", "vdi", "qcow2", "hdd", "hds", "pvm", "pvs", "pvi", "pva", "fdd", "vmc",
         "vmx", "vmxf", "vmsn", "vmsd", "vmem", "nvram", "mem", "vsv",
     ]
+
+    /// Extended attributes a backup never stores, by exact name, passed to Restorey's build of restic as
+    /// `RESTIC_BACKUP_EXCLUDE_XATTR` (`patches/restic-0.20.0-restorey.2.patch`; upstream restic can only leave
+    /// attributes out when restoring; asked for in its issue #21775, closed in favour of #3643, a change to the repository
+    /// format that would store such attributes once. When a restic release has that, the patch and this list go).
+    ///
+    /// `com.apple.data-container-personality` is on the folders of apps in `~/Library/Containers`: a binary property list
+    /// macOS keeps there with the app's icon and its name in every language, from hundreds of kilobytes to several
+    /// megabytes each (866 MB over 630 folders on the Mac this was measured on, 23 Nov 2026). restic stores a
+    /// file's attributes inside the listing of the folder that holds it, so the one listing of `~/Library/Containers`
+    /// was about 1 GB, and it changed, and was uploaded and kept again, whenever any app's container did: about 1 GB
+    /// more upload, repository and local cache for every backup. It describes the app, not the person's data in the
+    /// container. macOS doesn't write it again when the app is next opened, and the app doesn't need it: tested on
+    /// macOS 27.2.1 on 24 Nov 2026 by removing it from TextEdit's container, which then opened, edited and quit as
+    /// usual, the attribute still absent. About half the container folders on that Mac (extensions and helpers) have
+    /// never had it. So a restore leaves the folders without it, and nothing else differs.
+    public static let extendedAttributes: [String] = ["com.apple.data-container-personality"]
 
     /// `path` with the characters restic's matcher (Go's `filepath.Match`) treats specially escaped with a
     /// backslash, so a literal path matches only itself. Done per Unicode scalar, as Go reads runes: a `[` followed by

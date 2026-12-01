@@ -233,6 +233,12 @@ public enum PlanValidationError: Error, Equatable, Sendable {
     case uploadLimitNotPositive(kiB: Int)
     /// A source that is the plan's own local repository or lies inside it: backing it up would back up the backups.
     case sourceInsideRepository(String)
+    /// A retention count outside `Retention.countRange`. restic refuses a negative `--keep-…` outright, so every
+    /// `forget` would fail.
+    case retentionOutOfRange
+    /// Every retention count is 0: no policy at all. restic refuses to `forget` with none ("no policy was specified"),
+    /// so the plan's snapshots would never be thinned and every tidy would be recorded as a failure.
+    case retentionKeepsNothing
 }
 
 extension PlanValidationError {
@@ -248,6 +254,8 @@ extension PlanValidationError {
         case .uploadLimitNotPositive: "The upload limit must be more than 0 KiB/s"
         case .sourceInsideRepository(let path):
             "“\(FolderDrop.name(path))” is inside this plan’s backup repository. Choose a different folder"
+        case .retentionOutOfRange: "Each number of backups to keep must be a whole number from 0 to 9999"
+        case .retentionKeepsNothing: "Keep at least one snapshot: set one of the numbers to keep above 0"
         }
     }
 }
@@ -292,6 +300,13 @@ extension Plan {
             errors.append(.invalidFileType(type))
         }
         if let uploadLimitKiB, uploadLimitKiB <= 0 { errors.append(.uploadLimitNotPositive(kiB: uploadLimitKiB)) }
+        // The app's form checks these too (`ScheduleForm.retention`), but the agent never trusts a client for them.
+        let counts = [retention.hourly, retention.daily, retention.weekly, retention.monthly]
+        if counts.contains(where: { !Retention.countRange.contains($0) }) {
+            errors.append(.retentionOutOfRange)
+        } else if counts.allSatisfy({ $0 == 0 }) {
+            errors.append(.retentionKeepsNothing)
+        }
         return errors
     }
 
@@ -320,6 +335,41 @@ extension Plan {
         fileTypeExclusions = fileTypeExclusions.compactMap { entry in
             let normalised = Self.normalisedFileType(entry) ?? entry
             return seen.insert(normalised).inserted ? normalised : nil
+        }
+    }
+
+    /// The `--iexclude` patterns for `types`: `*.<ext>` for each valid entry, with extensions that differ only in
+    /// their last character folded into one pattern with a character class (`pvm`, `pvs`, `pvi` and `pva` become
+    /// `*.pv[aims]`). They match exactly the same names; there are just fewer of them, which matters because restic
+    /// tries every relative pattern against every component of every path it walks (`internal/filter/filter.go`): in a
+    /// benchmark of an unchanged backup the default 24 file types were about a third of the whole walk. The default
+    /// list folds to 18. Invalid entries are left out (the plan fails validation first); duplicates count once; the
+    /// order is that of each pattern's first extension.
+    ///
+    /// Only an ASCII letter or digit goes in a class: inside `[…]` Go's `filepath.Match` gives `-`, `^`, `]` and `\`
+    /// a meaning of their own, and an extension ending in anything else keeps its own pattern.
+    public static func fileTypePatterns(_ types: [String]) -> [String] {
+        var seen: Set<String> = []
+        let extensions = types.compactMap(normalisedFileType).filter { seen.insert($0).inserted }
+        var order: [String] = []
+        var endings: [String: [Character]] = [:]
+        var patterns: [String: String] = [:]
+        for ext in extensions {
+            guard let last = ext.last, last.isASCII, last.isLetter || last.isNumber else {
+                order.append(ext)
+                patterns[ext] = "*.\(ext)"
+                continue
+            }
+            // Keyed apart from a whole extension, which can't contain "/".
+            let stem = "/" + ext.dropLast()
+            if endings[stem] == nil { order.append(stem) }
+            endings[stem, default: []].append(last)
+        }
+        return order.map { key in
+            if let pattern = patterns[key] { return pattern }
+            let stem = key.dropFirst()
+            let last = endings[key, default: []].sorted()
+            return last.count == 1 ? "*.\(stem)\(last[0])" : "*.\(stem)[\(String(last))]"
         }
     }
 
@@ -411,6 +461,9 @@ public enum ForgetCadence: String, Codable, Sendable, Equatable {
 }
 
 public struct Retention: Codable, Sendable, Equatable {
+    /// What each count may be: 0 leaves the rule out. The form's fields and the agent's validation share it.
+    public static let countRange = 0...9999
+
     public var hourly: Int
     public var daily: Int
     public var weekly: Int
@@ -504,7 +557,7 @@ public enum Repository: Codable, Sendable, Equatable {
     }
 
     /// Whether restic needs the network to reach this repository (Ruling R69). An S3 or B2 location
-    /// always does. A raw location is read the way restic 0.19.1 reads one
+    /// always does. A raw location is read the way restic 0.20.0 reads one
     /// (`internal/backend/location/location.go` `Parse`, with the backends `internal/backend/all` registers):
     /// the text before the first `:` names the backend. `local:` is a local folder, and so is a location
     /// with no backend prefix that restic takes as a path (no `:` at all, or starting with `/` or `../`).
@@ -527,7 +580,7 @@ public enum Repository: Codable, Sendable, Equatable {
         return !(location.hasPrefix("/") || location.hasPrefix("../"))
     }
 
-    /// restic 0.19.1's registered backends other than `local`.
+    /// restic 0.20.0's registered backends other than `local`.
     static let networkSchemes: Set<String> = ["azure", "b2", "gs", "rclone", "rest", "s3", "sftp", "swift"]
 
     /// Where the repository is, for the symbol beside its plan in Settings → Plans: a storage service's (S3, B2,

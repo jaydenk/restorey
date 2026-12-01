@@ -117,6 +117,9 @@ extension PlanRunner {
             guard probe.record.outcome == .repositoryMissing, !(await isWindingDown()) else { return (probe, nil) }
             let created = await runStep(.initRepository, trigger: .manual, session: session, handle: handle)
             await commit(created.record, plan: session.plan)
+            // A new repository has a new ID: one kept from a repository that was at this address before names a cache
+            // folder restic no longer writes, so it is forgotten and read after the next backup (folder-listings check).
+            if case .success = created.record.outcome { await write(planID) { $0.repositoryID = nil } }
             return (probe, created)
         }
         guard let steps else { return .failure(.draining) }

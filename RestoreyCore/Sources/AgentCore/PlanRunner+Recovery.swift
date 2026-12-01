@@ -6,7 +6,8 @@ extension PlanRunner {
     // MARK: Recovery
 
     func recover() async {
-        // Lists of marked items left by an agent that died while restic ran: no restic of this plan is running now.
+        // Marked-item files (`<plan>-keep`, `<plan>-report`) left by an agent that died while restic ran: no restic of
+        // this plan is running now.
         try? FileManager.default.removeItem(at: deps.notForBackupDirectory)
         let entries = await deps.state.allRunInputs()
         let now = deps.now()
@@ -29,9 +30,11 @@ extension PlanRunner {
             }
         }
 
+        // Only where a run was interrupted: this agent's last restic there may have died with its lock in place. A
+        // repository nothing was running against is left alone, because `unlock` can't tell a dead process here
+        // from a live one on another Mac with this Mac's hostname (`RepositoryLock`).
         var unlocked: Set<String> = []
-        for (plan, _) in entries
-        where plan.validationErrors().isEmpty && (plan.recoveryKitConfirmedAt != nil || interrupted.contains(plan.id)) {
+        for (plan, _) in entries where plan.validationErrors().isEmpty && interrupted.contains(plan.id) {
             let key = RepositoryQueues.key(for: plan.repository)
             guard !unlocked.contains(key) else { continue }
             // Not a run of the plan (L168): registered like the measurement after an adopt, so a drain and the system
@@ -66,6 +69,9 @@ extension PlanRunner {
             await deps.state.endMeasurement(planID: plan.id)
             measurementEnded(planID: plan.id, handle: handle)
         }
+        // The cache's size for Diagnostics, once per launch: after recovery's restic, in a task of its own that no run
+        // waits for (`measureCacheSize`).
+        measureCacheSize()
     }
 
     private func skippedUnlock(_ plan: Plan, reason: String) {

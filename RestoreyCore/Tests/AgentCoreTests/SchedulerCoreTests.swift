@@ -323,11 +323,12 @@ struct SchedulerCoreTests {
         let w = World()
         let now = w.now.value
         // A tick right after waking, before the wake nudge, skipped it: not due for another hour.
+        // A plan waiting for its drive isn't helped by a wake: the mount starts it.
         let offline = Self.plan("Offline", now: now)
-        let battery = Self.plan("Battery", now: now)
+        let volume = Self.plan("Volume", sources: ["/Volumes/Backup/a"], now: now)
         await w.runner.set([
             (offline, Self.history(attempted: 5, before: now, latest: .skipped(.noNetwork), planID: offline.id)),
-            (battery, Self.history(attempted: 5, before: now, latest: .skipped(.onBattery), planID: battery.id)),
+            (volume, Self.history(attempted: 5, before: now, latest: .skipped(.volumeNotMounted("Backup")), planID: volume.id)),
         ])
         w.network.open()
 
@@ -380,6 +381,94 @@ struct SchedulerCoreTests {
         await w.core.nudge(reason: .networkRestored)
         await w.core.runsFinished()
         #expect(await w.runner.runCount == 0)
+    }
+
+    // MARK: A skip ends when its condition does
+
+    /// A skip counts as the slot's attempt, so without these a plan waited a whole interval after the condition had
+    /// gone, and a daily plan on battery at the same time every day never ran.
+    @Test func mainsPowerComingBackRunsThePlansSkippedForTheBattery() async throws {
+        let w = World()
+        let now = w.now.value
+        let onBattery = Self.plan("OnBattery", now: now)
+        let low = Self.plan("Low", now: now)
+        let offline = Self.plan("Offline", now: now)
+        await w.runner.set([
+            (onBattery, Self.history(attempted: 60, before: now, latest: .skipped(.onBattery), planID: onBattery.id)),
+            (low, Self.history(attempted: 60, before: now, latest: .skipped(.batteryBelow(20)), planID: low.id)),
+            (offline, Self.history(attempted: 60, before: now, latest: .skipped(.noNetwork), planID: offline.id)),
+        ])
+
+        await w.core.nudge(reason: .powerConnected)
+        await w.core.runsFinished()
+        let starts = await w.runner.starts
+        #expect(Set(starts.map(\.planID)) == [onBattery.id, low.id])
+        #expect(starts.allSatisfy { $0.trigger == .catchUp })
+    }
+
+    @Test(arguments: [NudgeReason.networkRestored, .networkChanged])
+    func aNewNetworkRunsThePlansSkippedForTheNetwork(reason: NudgeReason) async throws {
+        let w = World()
+        let now = w.now.value
+        let lowData = Self.plan("LowData", now: now)
+        let wiFi = Self.plan("WiFi", now: now)
+        let battery = Self.plan("Battery", now: now)
+        let volume = Self.plan("Volume", sources: ["/Volumes/Backup/a"], now: now)
+        await w.runner.set([
+            (lowData, Self.history(attempted: 60, before: now, latest: .skipped(.constrainedNetwork), planID: lowData.id)),
+            (wiFi, Self.history(attempted: 60, before: now, latest: .skipped(.skippedWiFi("Cafe")), planID: wiFi.id)),
+            (battery, Self.history(attempted: 60, before: now, latest: .skipped(.onBattery), planID: battery.id)),
+            (volume, Self.history(attempted: 60, before: now, latest: .skipped(.volumeNotMounted("Backup")), planID: volume.id)),
+        ])
+
+        await w.core.nudge(reason: reason)
+        await w.core.runsFinished()
+        #expect(Set(await w.runner.starts.map(\.planID)) == [lowData.id, wiFi.id])
+    }
+
+    /// Either may have changed while the Mac slept, and nothing reported it.
+    @Test func aWakeRunsThePlansSkippedForTheNetworkOrTheBattery() async throws {
+        let w = World()
+        let now = w.now.value
+        let battery = Self.plan("Battery", now: now)
+        let lowData = Self.plan("LowData", now: now)
+        let volume = Self.plan("Volume", sources: ["/Volumes/Backup/a"], now: now)
+        await w.runner.set([
+            (battery, Self.history(attempted: 60, before: now, latest: .skipped(.batteryBelow(20)), planID: battery.id)),
+            (lowData, Self.history(attempted: 60, before: now, latest: .skipped(.constrainedNetwork), planID: lowData.id)),
+            (volume, Self.history(attempted: 60, before: now, latest: .skipped(.volumeNotMounted("Backup")), planID: volume.id)),
+        ])
+        w.network.open()
+
+        await w.core.nudge(reason: .wake)
+        await w.core.runsFinished()
+        #expect(Set(await w.runner.starts.map(\.planID)) == [battery.id, lowData.id])
+    }
+
+    // MARK: A stopped plan
+
+    /// Stopped (a wrong password, no repository at the address), a plan is tried again a day after its last attempt,
+    /// as a retry: what stopped it may have passed without anyone opening Settings.
+    @Test func aStoppedPlanIsTriedAgainADayLater() async throws {
+        let w = World()
+        let now = w.now.value
+        let plan = Self.plan("Stopped", now: now)
+        func stopped(attempted ago: TimeInterval) -> PlanRunHistory {
+            var history = Self.history(attempted: ago, before: now, latest: .repositoryMissing, planID: plan.id)
+            history.stoppedReason = "There’s no restic repository at this plan’s address"
+            return history
+        }
+        await w.runner.set([(plan, stopped(attempted: 23 * 3600))])
+        await w.core.tick()
+        await w.core.runsFinished()
+        #expect(await w.runner.runCount == 0)
+
+        await w.runner.set([(plan, stopped(attempted: 24 * 3600 + 1))])
+        await w.core.tick()
+        await w.core.runsFinished()
+        let starts = await w.runner.starts
+        #expect(starts.map(\.planID) == [plan.id])
+        #expect(starts.first?.trigger == .retry)
     }
 
     // MARK: Mounts

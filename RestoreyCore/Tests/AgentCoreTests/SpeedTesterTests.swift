@@ -1,11 +1,11 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
 /// The agent's upload speed tests (the upload-limit design, "Measurements"): the tester's joining and records, and the
 /// runner's daily test. `networkQuality` is always the `FakeSpeedTest` stand-in.
-@Suite(.timeLimit(.minutes(3)))
 struct SpeedTesterTests {
     // MARK: The tester
 
@@ -41,7 +41,7 @@ struct SpeedTesterTests {
 
     static let home = NetworkKey.wiFi(name: "Kerr Home")
 
-    @Test func aTestInFlightIsJoined() async throws {
+    @Test(.timeLimit(.minutes(3))) func aTestInFlightIsJoined() async throws {
         let w = try World()
         defer { w.remove() }
         let gate = w.fake.holdCalls()
@@ -58,7 +58,7 @@ struct SpeedTesterTests {
         #expect(await !w.tester.isTesting)
     }
 
-    @Test func aSuccessIsKeptAndAFailureKeepsTheLatest() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSuccessIsKeptAndAFailureKeepsTheLatest() async throws {
         let w = try World([.success(320_000_000), .failure(.timedOut)])
         defer { w.remove() }
         let measured = try #require(try await w.tester.test(Self.home).get())
@@ -75,7 +75,7 @@ struct SpeedTesterTests {
         #expect(await w.tester.record(for: .ethernet) == nil)
     }
 
-    @Test func aSuccessReplacesTheLastFailure() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSuccessReplacesTheLastFailure() async throws {
         let w = try World([.failure(.unreadable), .success(80_000_000)])
         defer { w.remove() }
         _ = await w.tester.test(.ethernet)
@@ -85,7 +85,7 @@ struct SpeedTesterTests {
         #expect(await w.tester.record(for: .ethernet)?.latest?.bitsPerSecond == 80_000_000)
     }
 
-    @Test func eachTestIsLoggedWithItsNetworkBytesAndDuration() async throws {
+    @Test(.timeLimit(.minutes(3))) func eachTestIsLoggedWithItsNetworkBytesAndDuration() async throws {
         let w = try World([.success(320_000_000), .failure(.exited(1))])
         defer { w.remove() }
         _ = await w.tester.test(Self.home)
@@ -97,7 +97,7 @@ struct SpeedTesterTests {
         #expect(lines[1].hasSuffix(": \(SpeedTestError.exited(1).message)"))
     }
 
-    @Test func testedTodayCountsASuccessOrAFailureOnTheDay() async throws {
+    @Test(.timeLimit(.minutes(3))) func testedTodayCountsASuccessOrAFailureOnTheDay() async throws {
         let w = try World([.success(320_000_000), .failure(.timedOut)])
         defer { w.remove() }
         let calendar = Calendar.current
@@ -111,7 +111,7 @@ struct SpeedTesterTests {
         #expect(await !w.tester.testedToday(Self.home, calendar: calendar))
     }
 
-    @Test func waitUntilIdleReturnsAtOnceWithNoTestAndAfterOne() async throws {
+    @Test(.timeLimit(.minutes(3))) func waitUntilIdleReturnsAtOnceWithNoTestAndAfterOne() async throws {
         let w = try World()
         defer { w.remove() }
         await w.tester.waitUntilIdle()
@@ -133,7 +133,7 @@ struct SpeedTesterTests {
 
     /// The carried rule from Task 4: an `upload-speeds.json` that can't be read is no measurements, logged once, and a
     /// test still runs. The store never overwrites a file it can't read, so a newer version's file survives.
-    @Test func anUnreadableFileIsNoMeasurementsAndIsLeftAlone() async throws {
+    @Test(.timeLimit(.minutes(3))) func anUnreadableFileIsNoMeasurementsAndIsLeftAlone() async throws {
         let w = try World()
         defer { w.remove() }
         let newer = Data(#"{"schemaVersion":99,"payload":{"records":{}}}"#.utf8)
@@ -151,7 +151,7 @@ struct SpeedTesterTests {
 
     /// A Release log never names the Wi-Fi network, and a decoding error's coding path holds the stored key
     /// (`wifi:<name>`): the log says what is wrong with the file, never the error's description.
-    @Test func anUnreadableFileIsLoggedWithItsKindNeverTheNetworkName() async throws {
+    @Test(.timeLimit(.minutes(3))) func anUnreadableFileIsLoggedWithItsKindNeverTheNetworkName() async throws {
         let w = try World()
         defer { w.remove() }
         let corrupt = Data(#"{"schemaVersion":1,"payload":{"records":{"wifi:Secret Cafe":{"latest":{"bitsPerSecond":"fast"}}}}}"#.utf8)
@@ -170,7 +170,7 @@ struct SpeedTesterTests {
         #expect(newer.logs.value.first?.hasSuffix("until a test runs: written by a newer Restorey (schema 99)") == true)
     }
 
-    @Test func refusals() {
+    @Test(.timeLimit(.minutes(3))) func refusals() {
         let settings = NetworkSettings(uploadLimit: .percent(50), skipOnConstrainedNetwork: false, skippedWiFiNames: ["Café"])
         func check(_ network: NetworkState, _ name: String? = nil, running: Bool = false) -> SpeedTestRefusal? {
             SpeedTestRefusal.check(network: network, settings: settings, wiFiName: name, networkedCommandRunning: running)
@@ -192,7 +192,7 @@ struct SpeedTesterTests {
 
     static let percent = NetworkSettings(uploadLimit: .percent(50), skipOnConstrainedNetwork: true, skippedWiFiNames: [])
 
-    @Test func theDailyTestRunsOncePerNetworkPerDay() async throws {
+    @Test(.runsRestic) func theDailyTestRunsOncePerNetworkPerDay() async throws {
         let f = try await RunnerFixture.make(createRepository: false, networkSettings: Self.percent)
         defer { f.remove() }
         f.network.set(.satisfied(constrained: false, expensive: false, interface: .wired))
@@ -216,7 +216,7 @@ struct SpeedTesterTests {
         #expect(f.speedTest.calls.value == 3)
     }
 
-    @Test func aRateOrNoLimitNeverRunsTheDailyTest() async throws {
+    @Test(.runsRestic) func aRateOrNoLimitNeverRunsTheDailyTest() async throws {
         let rate = NetworkSettings(uploadLimit: .rate(kiB: 1024, unit: .megabytes), skipOnConstrainedNetwork: true, skippedWiFiNames: [])
         for settings in [rate, NetworkSettings.defaults] {
             let f = try await RunnerFixture.make(createRepository: false, networkSettings: settings)
@@ -226,7 +226,7 @@ struct SpeedTesterTests {
         }
     }
 
-    @Test func noTestOnAConstrainedNetworkOrSkippedWiFi() async throws {
+    @Test(.runsRestic) func noTestOnAConstrainedNetworkOrSkippedWiFi() async throws {
         var settings = Self.percent
         settings.skipOnConstrainedNetwork = false
         settings.skippedWiFiNames = ["Phone"]
@@ -252,7 +252,7 @@ struct SpeedTesterTests {
 
     /// No test while restic runs any command against a networked repository; a backup to a folder doesn't count
     /// (Review Focus 2).
-    @Test func noTestWhileANetworkedCommandRuns() async throws {
+    @Test(.runsRestic) func noTestWhileANetworkedCommandRuns() async throws {
         let stub = try HeldResticStub()
         defer { stub.remove() }
         let f = try await RunnerFixture.make(executable: stub.executable, createRepository: false, networkSettings: Self.percent)

@@ -143,12 +143,35 @@ Release build doesn't compile it at all, and `scripts/ci.sh` fails if one contai
 
 ## Building from source
 
-Prerequisites: macOS 27, Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
-xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256).
+Prerequisites: macOS 27, Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen) 2.46.0 (`brew install
+xcodegen`; CI installs exactly 2.46.0 from its release, checked against the published SHA-256) and
+[Go](https://go.dev/dl) 1.26.10 or later, to build restic (`brew install go`; CI installs 1.27.4 from go.dev, checked
+against its published SHA-256).
 
-1. Fetch the pinned upstream binaries (restic 0.19.1 and rest-server 0.14.0, checked against each release's
-   `SHA256SUMS`) into the gitignored `vendor/` folder. A cached binary is reused only while it still matches
-   the checksum recorded when it was extracted (`vendor/<name>.sha256`); otherwise it is downloaded again:
+1. Put the pinned binaries into the gitignored `vendor/` folder. rest-server 0.14.0 (only the tests use it) is the
+   upstream release binary, checked against the release's `SHA256SUMS`. restic is built from the upstream 0.20.0
+   release's source archive, checked against the same `SHA256SUMS`, with Restorey's patch applied
+   (`patches/restic-0.20.0-restorey.2.patch`). It makes two changes. First, a backup leaves out the extended attributes
+   named in the environment variable `RESTIC_BACKUP_EXCLUDE_XATTR`, which upstream restic can't do (it can only leave attributes out when
+   restoring: its issue #21775 asked for it and was closed in favour of #3643, "Store large extended attributes as
+   data blobs", a change to the repository format that would make the patch unnecessary; when a restic release has
+   that, Restorey goes back to the upstream binary). Second, with `RESTIC_BACKUP_SKIP_MARKED=1` a backup skips every
+   item carrying Time Machine's not-for-backup attribute (`com.apple.metadata:com_apple_backup_excludeItem`, value
+   `com.apple.backupd`, as a binary property list or unencoded), checked as restic reaches the item, as Time Machine
+   does, and never on a backup source itself. `RESTIC_BACKUP_MARKED_KEEP_FILE` names a file of absolute paths, each
+   ending in a NUL byte, that are backed up anyway (an entry, what is inside it, and the folders holding it), and
+   `RESTIC_BACKUP_MARKED_REPORT_FILE` names an existing file that restic appends each skipped path to, NUL-terminated,
+   once per item (restic's scanner, which only totals the backup up, skips the same items without reporting them). A
+   "back up anyway" entry that isn't absolute fails the backup.
+   The patch's Go tests (`go test ./internal/archiver -run 'Marked|TimeMachine'`) run before the build, and a failure
+   stops it. It is built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
+   itself as `restic 0.20.0-restorey.2`, which is also the `program_version` of every snapshot it makes. Go fetches
+   restic's modules itself and checks them against the `go.sum` inside the verified archive. A cached binary is
+   reused only while it still matches the checksum recorded when it was made (`vendor/<name>.sha256`) and, for
+   restic, the patch it was built from (`vendor/restic.patch.sha256`); otherwise it is fetched or built again.
+   `scripts/verify-bundle.sh` refuses an app whose restic isn't that build, and
+   `ResticInvocationAcceptanceTests.aBackupLeavesOutTheNamedExtendedAttributes` fails if an upstream restic is
+   swapped in. See "What a backup leaves out" for why:
 
    ```sh
    scripts/fetch-binaries.sh
@@ -172,6 +195,19 @@ xcodegen`; CI installs exactly 2.46.0 from its release, checked against the publ
 
    ```sh
    LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --package-path RestoreyCore
+   ```
+
+   Every restic command spends about half a second of CPU deriving the repository's key (2.5 s for `init`), so a
+   test that runs the vendored restic takes the `.runsRestic` trait: at most one fewer such test than there are
+   cores runs at once (`ResticSlots`, in `Tests/TestSupport`), and the rest wait. Unlimited, 118 restic processes
+   started together and starved every other test on a 3-core runner. The trait also holds the test's time limit,
+   counted from when it gets its turn (`.runsRestic(timeLimit:)`, 3 minutes by default), because `.timeLimit` would
+   count the wait; the two together are refused. The helpers that hand out restic (`ResticBinary.require()`,
+   `TestBinaries.requireRestic()`) fail a test without the trait. To see how the suite behaves on a smaller machine,
+   set the number of turns:
+
+   ```sh
+   RESTOREY_RESTIC_TEST_SLOTS=2 swift test --package-path RestoreyCore
    ```
 
    The deadline tests under GCD starvation (`GlobalQueueStarvationTests`) park every thread GCD will give the
@@ -326,7 +362,8 @@ window that doesn't allow them, and there are no tab items: every window opts ou
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
 the README's "Using Restorey" section on GitHub (<https://github.com/jaydenk/restorey#using-restorey>): Restorey has
 no Help Book, and the repository is public. The About panel shows the copyright line and `App/Credits.rtf`, which
-carries restic's BSD 2-Clause licence (verbatim from its v0.19.1 LICENSE) and the EFF word list's attribution;
+carries restic's BSD 2-Clause licence (verbatim from its v0.20.0 LICENSE), a line saying restic is Restorey's own
+build with one change, and the EFF word list's attribution;
 `scripts/verify-bundle.sh` checks both are in every build, Release included. Each kind of window (setup, the main
 window, Settings, recovery kit, Restore Files) opens at most once: asking again brings the open one to the front. A window is
 ordered front and activation asked for once, while the click that opened it is handled. Since macOS 14 that request
@@ -385,7 +422,8 @@ resumed setup gets its values back from the agent's status. **Where backups go**
 folder or drive on this Mac (a read-only "Folder or drive" field showing the path, with Choose… beside it, which can
 make a new folder; the
 agent’s check then finds whether it is empty or holds a repository) or another restic location (an address such as
-sftp:nas:/restic, with its environment variables, whose values go to the keychain), with Backblaze's and AWS's pages on making a bucket and a key; `StorageForm`
+sftp:nas:/restic, with its environment variables, whose values go to the keychain; a name Restorey sets itself, such as
+`RESTIC_PASSWORD` or one its restic build reads, like `RESTIC_BACKUP_SKIP_MARKED`, is refused), with Backblaze's and AWS's pages on making a bucket and a key; `StorageForm`
 (`RestoreyCore`) checks the
 fields with `FormValidation` and reads them into the plan's repository. "Check" saves the plan with a stand-in
 generated password and asks the agent what is there (`probeRepository`): nothing (`empty`), or a repository the
@@ -646,9 +684,11 @@ The plan's Retention tab ("Keep" until Task 17c), with a help button at its top 
 with a plain-English summary under them that updates as you type ("Keeps the newest
 backup of each hour for the last 24 hours that have one, each day for the last 30 days that have one, …"; restic
 counts the hours, days, weeks and months that *have* a backup, not the last 24 hours of wall time, a count of 0
-leaves a rule out, and `RetentionSummary` words it); one quiet sentence that the weekly `restic check` (no
-`--read-data`) downloads the repository's snapshots, index and folder lists (tree data) with a temporary cache, never
-your files' contents, so it uses a little download allowance (restic 0.19.1 `check`); the prune switch, and for an
+leaves a rule out, and `RetentionSummary` words it); one quiet sentence about the weekly `restic check`: for a
+repository reached over the network (no `--read-data`), that it downloads the repository's snapshots, index and folder
+lists (tree data) with a temporary cache, never your files' contents, so it uses a little download allowance (restic
+0.20.0 `check`); for one in a folder or on a drive, that it also reads back part of the stored data so the whole backup
+is verified about once a year; and for both, that old backups are kept while a check has failed; the prune switch, and for an
 adopted repository how often old snapshots are tidied. Below
 them, **Earlier snapshots**: a preview, run when the tab appears and after a save changes the folders, host label or
 retention, lists each earlier group of the plan (its previous folder lists, and for an adopted plan this Mac's
@@ -843,13 +883,20 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   and spacing) shows only the size there, not its place again. A menu line is never restic's raw error: a failure from
   restic, a stop's reason or a retry's cause is the item's tooltip and the plan's Overview, one click away (choosing
   the status opens the plan in the main window); Restorey's own short reasons ("Wrong password") do show. A running backup
-  has a progress bar under the status, across the menu's width. restic counts the files while it is already backing
-  them up, so its totals only grow until the count is done and a percentage would read 100% long before the backup
-  is. Until restic reports the count as finished (`verbose_status` `scan_finished`), the bar has no end and the
-  detail reads "Checking for changes… 412,000 files so far", with no percentage and no time left (also under
-  "Finishing the current backup before updating" while the agent updates). After that come the bar and "1.2 of 365 GB
-  · ~6 min". If restic never reports it, the checking line stays until the backup ends. No upload speed: restic
-  0.19.1 reports no count of bytes uploaded, only bytes processed, which counts unchanged files at once. Then the
+  has a progress bar under the status, across the menu's width. On a plan's first backup restic counts the files
+  while it is already backing them up, so its totals only grow until the count is done and a percentage would read
+  100% long before the backup is. Until restic reports the count as finished (`verbose_status` `scan_finished`), the
+  bar has no end and the detail reads "Checking for changes… 412,000 files so far", with no percentage and no time
+  left (also under "Finishing the current backup before updating" while the agent updates). After that come the bar
+  and "1.2 of 365 GB · ~6 min". If restic never reports it, the checking line stays until the backup ends. Every
+  backup after a complete one skips that count (`--no-scan`): it is a second walk of every folder whose only product
+  is the totals, and what the last complete backup held is close enough (`PlanRunHistory.completeBackup`,
+  `BackupStatus.estimated`). The bar, the percentage and the time left then show from the start, measured against
+  that; if the backup turns out to hold more than the last one (folders were added), the line goes back to the
+  count so far rather than sit at 100%. restic still has to list every file to find what changed (it has no way to
+  be told), which is most of an unchanged backup's time: about 3,600 files a second on a 1.3-million-file home
+  folder. No upload speed: restic
+  0.20.0 reports no count of bytes uploaded, only bytes processed, which counts unchanged files at once. Then the
   plan's own problems, as above: "Finish Setup…" (Setup not finished), "Save Recovery Kit…" (New recovery kit
   needed), "Add Check-In URL…" (No off-Mac monitoring, opening the plan's Schedule tab) with "Don't Show This Again"
   as its own item; and after a failure, "Show Details…" (its history). The failure's time and reason are the newest
@@ -865,11 +912,14 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   recovery kit and perhaps no repository yet), which opens the plan's restic restore commands (see "The recovery
   kit").
 - **Diagnostics**, only when the icon is Option-clicked (as Apple's Wi-Fi and Bluetooth extras do): "Restorey 0.1.0
-  (11)", the background process's version or state, "Show Last Run Log" (the newest run's log), "Show Logs in
-  Finder" and "Copy Diagnostics" (the versions, macOS and everything the menu shows, in full, on the clipboard).
-  Nothing in it changes a backup or a setting. The section comes with the click and stays until the menu closes;
-  NSMenu reports no change of modifier keys while it is open, and an Option alternate (`isAlternate`) only swaps
-  one existing item for another, so holding Option after opening doesn't add it.
+  (11)", the background process's version or state, "restic cache: 38 GB" (the size of restic's whole cache
+  folder, which grows with the repository's size; "not measured yet" until the background process has measured it,
+  which it does when it starts and after each backup and its maintenance, at most once an hour except after a
+  prune), "Show Last Run Log" (the newest run's log), "Show Logs in Finder" and "Copy Diagnostics" (the versions,
+  macOS and everything the menu shows, in full, on the clipboard). Nothing in it changes a backup or a setting. The
+  section comes with the click and stays until the menu closes; NSMenu reports no change of modifier keys while it
+  is open, and an Option alternate (`isAlternate`) only swaps one existing item for another, so holding Option after
+  opening doesn't add it.
 - **Open Restorey** (no shortcut), which opens the main window, **Settings…** (⌘,), which opens Settings, the
   Debug-only **Developer…**, and **Quit Restorey** (⌘Q).
 
@@ -890,7 +940,13 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
 2. Checks the plan's conditions (network, battery, mounted volumes, sources that exist). A skipped run (on
    battery, no network, an unmounted volume) is recorded but sends no check-in ping. The network conditions
    apply only to a repository on another machine (S3, B2, or a raw `sftp:`, `rest:`, `rclone:` and so on): a
-   repository in a local folder or on an external drive (a path, or `local:`) backs up with no network.
+   repository in a local folder or on an external drive (a path, or `local:`) backs up with no network. A
+   repository on a drive (`/Volumes/<name>/…`) needs that drive mounted, like a source there: without it the run
+   is skipped ("<name> isn't connected") and starts when the drive mounts, rather than reaching restic, which
+   would find no repository (exit 10) and stop the plan. The checks ask the file system about each folder, which
+   a network volume that has stopped answering can hold up for good, so they run on a thread of their own with a
+   10-second limit (`PlanRunner.checkedPreflight`): past it the backup fails with "a disk or network volume
+   didn't answer", and the runner stays free for every other plan, pause and cancel.
 3. Checks Full Disk Access by listing a protected folder (`~/Library/Safari`, `Mail` or `Messages`, never a
    file's contents). Without it the run fails with "Full Disk Access is missing" and restic doesn't run,
    because restic would otherwise save a snapshot of empty folders.
@@ -905,18 +961,60 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
    read many more files than the previous backup that saved data: `n >= 2m && n >= m + 100`, `m` being 0 if that
    backup wasn't a warning, and never skipped for a plan's first backup. The skip is its own History row, "Old
    snapshots weren’t removed: 412 files couldn’t be read, up from 3 last time.", shown on the Overview until a
-   later tidy runs), `prune` weekly when it is switched on, and a plain
-   `unlock` followed by `check` weekly. A successful prune is followed by `restic stats --mode raw-data`,
+   later tidy runs), `prune` weekly when it is switched on, and `check` weekly. While a plan's last `check`
+   failed, neither `forget` nor `prune` runs: the repository is known to be damaged, so nothing is removed from
+   it until a check passes again (the weekly check carries on). restic 0.20.0 stops `snapshots`, `forget` and
+   `stats` at any snapshot file it can't load, from any Mac sharing the repository ("failed to load snapshot
+   <short ID>: …"; 0.19.1 skipped it). Restorey says so plainly: the `forget` row reads "Snapshot 337729cd in this
+   repository can’t be read, so old backups aren’t being tidied away. Restorey checks the repository next to find
+   out more", the prune waits, and the check runs at once, due or not. Its failure names the damaged snapshots and
+   restic's repair, `restic repair snapshots --forget <IDs>` (which deletes only those snapshots), in the "Repository
+   check failed" alert; Restorey never runs the repair itself, and holds the tidy-ups until a check passes. About once a month the check also reads back
+   and verifies one part in 12 of the stored data (`--read-data-subset=n/12`, design spec §6.1, `CheckSubset`): the
+   first check four weeks after the last read-back that passed (or after the plan was made) carries it, with the
+   next part each time, so the whole repository is verified about once a year and damage where it is stored is
+   found by a check rather than by a restore. A read-back that fails or doesn't finish is repeated by the next
+   check. For a repository in a folder or on a drive that is only reading; for one at a storage service it is a
+   download of about a twelfth of the repository, which Backblaze B2 doesn't charge for up to three times what is
+   stored and other providers may charge for (the Retention tab says which). History shows which part a check
+   read back. A successful prune is followed by `restic stats --mode raw-data`,
    whose total (the stored size of the data the snapshots use, a little under what the provider counts,
    which includes unused packs and indexes) is the repository size the menu shows with its age. Each is its
    own run with its own log; a failed `check` raises its own alert and never turns the backup into a
    failure, and a failed `stats` raises none and keeps the size measured before (the reason goes to the
    agent log).
-6. Records every step in `state.json` as it ends and raises or clears the alerts.
+6. Records every step in `state.json` as it ends and raises or clears the alerts. If that save fails (a full
+   disk), the record is kept in memory and written by the next save that works, so the schedule moves on from
+   what really happened instead of finding the plan due again every minute.
+
+**An incomplete backup.** restic reports a folder it can't open as one unreadable item, whatever is inside it, so
+"1 file couldn't be read" can mean one file or most of a home folder. Its summary tells them apart: a backup that
+couldn't read everything (exit 3) and holds less than half the files, or half the bytes, of the plan's last
+complete backup is treated as incomplete (`BackupShrink`), not as a success with a footnote. It doesn't count
+towards "no successful backup in N days", its check-in ping is `/fail` ("incomplete backup"), `forget` and
+`prune` are held back ("Old snapshots weren't removed: the last backup is much smaller than the complete one
+before it (1 file, down from 501)."), and the menu, the Overview, History ("Backup incomplete") and the
+notification say "Much smaller than the last complete backup: 1 file, down from 501. A folder may be missing or
+unreadable". It stays measured against the last complete backup, so every run is flagged until what became
+unreadable can be read again or is left out of the plan. A backup that read everything (exit 0) is never flagged,
+however small: files you deleted are yours to delete. Nor is a warning backup that couldn't read only what the last
+complete backup also couldn't: many home folders have a file or two no backup can read, so every backup there is a
+warning, and deleting a lot of data must not look like a folder gone missing. Nothing is compared for a last backup
+under 100 files or 100 MB.
+
+**Locks.** Restorey runs `restic unlock` (never `--remove-all`) only on evidence: before the next run on a
+repository where its own restic died without removing its lock, at start-up for a plan whose run was interrupted,
+and when restic itself reports the lock in its way as more than 40 minutes old (restic calls a lock stale after
+30 minutes without a refresh, and a live restic refreshes every 5; `RepositoryLock`). It is never run as routine,
+because `unlock` also removes a lock made on a machine with this Mac's hostname by a process that isn't running
+here, which can't tell a dead restic on this Mac from a live one on another Mac with the same name.
 
 A wrong repository password, a missing repository or unreadable backup keys (including a password the helper
 couldn't read from the Keychain) stop the plan until its repository or secrets are changed, or a later backup
-succeeds. A plan whose settings fail validation never runs either; only one saved by v0.1 can (a source inside its own
+succeeds. A stopped plan keeps its alert and shows no next run, but the scheduler tries it again by itself a day
+after its last attempt (`nextScheduledRun`), since what stopped it can also pass without anyone opening Settings
+(a share that was away, a keychain that wasn't ready); Back Up Now tries it at once. The agent also checks the
+retention counts itself (each 0 to 9999, not all 0), whatever a client sends. A plan whose settings fail validation never runs either; only one saved by v0.1 can (a source inside its own
 local repository), and it is reported the same way: stopped, with the reason, and the settings alert. Validation, and
 everything else that builds a status or names a folder in it (`SourcePaths.containsByPath`, `standardised`,
 `lastComponent`, `FolderDrop.name`, `DefaultExclusions.pattern(forFolder:)`), is string handling and never reads the
@@ -959,7 +1057,10 @@ first snapshot with its own tag, and with none nothing is offered), so a tool st
 adoption never has those snapshots offered. A confirmed removal runs a fresh preview in the same turn of the
 repository's queue and then `forget --retry-lock 5m -- <ids>` with no policy and no filter, for exactly the confirmed
 IDs that preview still puts in the action: a snapshot added after the confirmation is never taken, and one gone
-meanwhile is left out (restic itself skips a missing ID with `Ignoring "<id>"` and exits 0). A lock another client
+meanwhile is left out. restic 0.20.0 fails the whole removal, removing nothing, when any ID it is given is gone
+(0.19.1 skipped it), so a removal that fails takes a second preview and, when some of its snapshots have gone in the
+seconds between, runs once more with the rest; History keeps that attempt's row. A removal that fails with every
+snapshot still there is not tried again. A lock another client
 holds past the wait removes nothing, says so, and is never broken. Nothing is pruned; the plan's prune schedule frees
 the space. Each confirmed removal is a History row ("Removed 12 earlier snapshots", "No earlier snapshots needed
 removing", or "Couldn't remove earlier snapshots", a fresh preview that failed included) with its log; the preview
@@ -980,7 +1081,7 @@ the progress figure (for example files deleted before the backup reached them), 
 status, so they are in the run log but not counted. An exit status 3 with no archival error still reads "1 file".
 
 The warning's record keeps those files (`UnreadableItems`, Task 16b): each distinct archival `item` with the short end of
-restic's message ("operation not permitted"; restic 0.19.1 `internal/ui/backup/json.go` and
+restic's message ("operation not permitted"; restic 0.20.0 `internal/ui/backup/json.go` and
 `internal/archiver/archiver.go`), the first 100 only, while the count stays exact ("and N more" in the list). Records
 written before this have none, and their line stays text. A "Show…" button next to the line (on the Overview, and on the
 row in a plan's History tab; the all-plans History list has no plan editor to change, so it has none) opens
@@ -1001,7 +1102,7 @@ Maintenance runs (`forget`, `prune` and `check`, not `backup`) pass restic's `--
 directories under Restorey's own `--cache-dir`, so a repository you no longer use doesn't keep its cache.
 
 **What each backup added** (Task 16d). Every backup runs with restic's `--verbose`, so `backup --json` prints a
-`verbose_status` line for each file and folder it finishes (restic 0.19.1 `internal/ui/backup/json.go`); a new or
+`verbose_status` line for each file and folder it finishes (restic 0.20.0 `internal/ui/backup/json.go`); a new or
 changed file's line carries `data_size_in_repo`, what its data took in the repository after compression and
 encryption. The agent reads them as they stream and keeps only the 10 files that added the most, the total, and the
 top 5 folders: each file counts towards its folder up to three levels below the deepest source holding it, stopping
@@ -1014,7 +1115,7 @@ adds. A folder's listing counts towards the same folder its files would, and the
 down to a source (`/Users/` for `~/`) count in the listings total only. Files and listings together are restic's own
 `data_added_packed` less only the root's tree (a few hundred bytes); when they come to more than 10% less, the run log
 says so in a second line, and nothing else changes. Unchanged items, most of the lines (about 2 million on a home folder), are dropped by a byte comparison
-before any decoding, and none of the lines reaches the run log, which gets one "Biggest additions …" line instead.
+before any decoding, and so is restic 0.20.0's `excluded_item` line for each item a backup leaves out, and none of the lines reaches the run log, which gets one "Biggest additions …" line instead.
 The record of a backup that made a snapshot keeps them (`biggestAdditions`, with `listingsBytesAdded` from Task 16f).
 History names the three biggest files on the backup's row, then the folder listings from 1 MB; the Overview names the
 files under Last backup when that backup added more than 100 MB to the repository; and "Show…" lists the files and
@@ -1023,10 +1124,63 @@ outcome, the icon, an alert or a ping, and it is there to tell which exclusion w
 printing a line per item adds CPU time to every backup (measured on a 100k-file test, `BiggestAdditionsMeasurement`,
 run only with `RESTOREY_MEASURE_16D=1`).
 
+### Unusually large folder listings
+
+Each backup with a figure writes a run-log line, `Folder listings stored: 1.1 GB`: the size of the folder listings
+(tree data) the backup added, measured from the new pack files under restic's cache for the repository
+(`cache/<repository ID>/data`). When a backup stores far more than the plan's usual (over 100 MB and at least 5 times
+the median of the last ten backups that weren't themselves flagged, or, with fewer than three to compare with, more
+than 500 MB), Restorey flags it. It is information, not a failure: the backup still counts as a success,
+`lastSuccessAt` moves, retention runs as usual and no `/fail` ping is sent. The repository ID is read after a backup,
+so the backup during which it is read isn't measured (there was no ID before it); the next one is. A backup with no
+figure (also one after the cache was cleared, or after the repository was replaced, when the ID is read again) writes
+no line and neither raises nor clears the flag.
+
+- **History**: the row turns amber, the outcome stays "Backed up", and the note reads "Folder listings 1.1 GB, about
+  61 times the usual 18 MB" ("…, unusually large for this plan" when there are too few earlier backups to give a usual
+  size). "Show Biggest Additions…" stays.
+- **Menu and Overview**: while the flag stands, the plan's line and its Overview reason read "Unusually large
+  backups: see History" in amber, the Overview headline says "Needs attention" and the menu bar icon shows a warning,
+  with notifications on or off.
+- **Notification**: "Unusually large backups — <plan>" says the size and the usual size, and that History shows the
+  backup. It repeats on the usual alert timing (now, after 1 hour, after 6 hours, then every 24 hours) until a
+  backup with a figure isn't flagged.
+
+What to do: open "Show Biggest Additions…" on the flagged backup, find the folder whose files keep changing (a cache,
+a database or a log under a source), and exclude it in the plan's Exclusions. Then forget the bloated snapshots and
+prune the repository, which also shrinks restic's local cache.
+
 Every restic run has its own log in `~/Library/Logs/Restorey/runs/<plan ID>/` (`Restorey-Dev` for Debug builds),
 with secrets redacted. A log starts with the restic command (values hidden) and ends with the outcome; a
 `forget` log holds one line per snapshot group, `Group host <host>, paths <paths>, tags <tags>: kept N,
-removed M (<short IDs>)` (`would remove` for a dry run), rather than restic's JSON reply. Run logs are kept
+removed M (<short IDs>)` (`would remove` for a dry run), rather than restic's JSON reply. A backup log also says
+where the time went, from restic's own messages and clock (`BackupTimeline`): "restic finished counting after 24 min
+10 s: 1665374 files (412 GB)" when its scanner finishes (a backup run with `--no-scan` has none); every five minutes
+of restic's elapsed time, "After 10 min 1 s: looked at 412000 files (38 GB)", with what it has counted so far while it
+is still counting; and the summary line ends with how long the backup took ("took 32 min 19 s"). restic's progress
+says what it has read, not what it has uploaded, so the upload shows in the summary's bytes added. After the summary,
+a line says what restic used: "restic used 12 min 3 s of processor time (9 min 58 s user, 2 min 5 s system), read
+4.2 GB from disk and wrote 12 MB" (`ProcessUsage`, from `proc_pid_rusage`). Processor time well below the time taken
+means restic was mostly waiting, and the disk figures (real disk transfers, not reads the file cache answered) say how
+much of that was the disk. `Process` reaps restic the moment it exits, which discards its usage, so the agent reads it
+while restic runs, at most once a second from its progress lines and always at the summary, the last line restic
+prints; a reading whose process start time differs from the first is another process given the pid, and is ignored.
+If restic has exited by the time its summary is read (likelier when the Mac is busy), the summary's reading can't
+be made: the line then gives the last earlier reading as a lower bound ("restic used at least …: it exited before its
+last reading"), or says it wasn't measured when there was none but the one at start-up, so a missed reading never
+passes for a measured one. A
+backup that made a snapshot also says what it read whole: "Files read whole (new or changed): 14 GB in 17789 files, by
+their size as restic read them; biggest: …" (`FilesRead`, up to 10 named). restic reads every new or changed file from
+start to end, one whose date changed but whose bytes didn't included, and its per-file line gives neither the size nor
+what it read (`data_size` is only data the repository didn't have), so the agent looks each file's size up (up to
+200,000 files) as its line arrives, on a thread of its own that never holds up restic's output. It does so then, not
+after the backup, because just after restic read a file the kernel still has the file's details in memory: by the end
+of a walk of more than a million files it doesn't (the kernel keeps about 263,000), and looking 37,000 files up
+afterwards took longer than 10 seconds. Once restic finishes, the agent waits at most 10 seconds for look-ups still to
+be made and counts any left as not measured; while an earlier backup's look-up is still stuck on the disk, a backup
+measures nothing and says so, so only one thread is ever stuck. Set against the disk reads on the line above, it shows
+which files that change every time cost the most to read again.
+Run logs are kept
 for 400 days: the agent removes older ones when it starts and once a day after that, and deleting a plan
 removes its folder at once. Logging out, restarting or shutting down the Mac stops the agent with SIGTERM:
 it gives each restic in progress SIGINT (so restic removes its own lock), records the run as stopped by the
@@ -1034,7 +1188,8 @@ system, which is not a failure (no alert, no check-in ping; the backup is tried 
 started), and exits within 4 seconds, before launchd's 5-second limit (restic gets 2.5 seconds to honour
 SIGINT). A run already being paused keeps its pause, but its restic gets the same 2.5 seconds instead of the pause's 10. If the agent stops mid-run any other way (a crash, `kill -9`), its next start records
 that run as interrupted (an interrupted backup is a failure and sends its `/fail` ping) and runs a plain
-`restic unlock` (never `--remove-all`) once per repository, before it accepts any run. That unlock isn't a run of the plan: the menu and its icon don't show the plan backing up while it runs (a drain waits for it; deleting the plan meanwhile is refused as "still starting up", as Back Up Now is). Before exiting for an update, the agent finishes the restic step in
+`restic unlock` (never `--remove-all`) on that run's repository, before it accepts any run (a repository
+nothing was running against is left alone: see "Locks" above). That unlock isn't a run of the plan: the menu and its icon don't show the plan backing up while it runs (a drain waits for it; deleting the plan meanwhile is refused as "still starting up", as Back Up Now is). Before exiting for an update, the agent finishes the restic step in
 progress (a backup's maintenance waits for the next backup) and then waits up to 3 minutes for queued check-in
 pings.
 
@@ -1048,12 +1203,28 @@ reasons are in the design spec, §5.7):
   default or that carry its exclusion attribute (`~/Library/Logs`, the Spotlight index, Xcode's DerivedData,
   the simulators, `~/.cache`, `~/.npm`, Mail's index and similar rebuilt state), a few system folders that fail
   on every run even with Full Disk Access (including `~/Library/Group Containers/group.com.apple.CoreSpeech/Caches`),
-  and Restorey's own logs and settings. Logs elsewhere are backed up.
+  Beeper's logs (`~/Library/Application Support/BeeperTexts/worker-log.log*`, `logs` and `logs-*`: its worker log
+  grows all day, so every backup read all 1.7 GB of it again), and Restorey's own logs and settings. Logs elsewhere
+  are backed up.
 - **File types**, passed case-insensitively as `--iexclude=*.<ext>`, at any depth: disk images (`dmg`, `iso`,
   `sparseimage`) and virtual machine disks and bundles (`vmdk`, `vhdx`, `qcow2`, `pvm` and the like). The list
   is editable per plan (`fileTypeExclusions`): remove `dmg` to back up disk images. An entry must be a bare
   extension (`dmg`, or `tar.gz`), with no leading dot, slash, wildcard or space, or the plan is refused as
-  invalid. The agent stores entries trimmed, in lower case and without duplicates.
+  invalid. The agent stores entries trimmed, in lower case and without duplicates. Extensions that differ only in
+  their last character go to restic as one pattern (`pvm`, `pvs`, `pvi` and `pva` as `*.pv[aims]`,
+  `Plan.fileTypePatterns`): the same files, with fewer patterns, because restic tries every such pattern against
+  every part of every path it walks. In a benchmark of an unchanged backup (175,000 items) the default 24 file
+  types were about a third of the walk; they fold to 18.
+- **One extended attribute**, `com.apple.data-container-personality` (`DefaultExclusions.extendedAttributes`).
+  macOS keeps it on the folders of apps in `~/Library/Containers`: a property list with the app's icon and its name
+  in every language, up to several megabytes each (866 MB over 630 of 1,225 folders on the Mac it was measured on). restic
+  stores a file's attributes inside the listing of the folder that holds it, so the single listing of
+  `~/Library/Containers` was about 1 GB, and every backup in which any app's container had changed uploaded all of
+  it again and kept it: about 1 GB more upload, repository and local restic cache per backup. It describes the app,
+  not your data in the container. Every other attribute is backed up. A restore leaves those folders without it,
+  and macOS doesn't put it back when the app is opened; the app doesn't need it (tested on macOS 27.2.1 by removing
+  it from TextEdit's container: TextEdit opened, edited and quit as usual). This needs Restorey's build of restic ("Building from source"); snapshots made before
+  it still hold the attribute until retention removes them.
 - **Other filesystems mounted under a source** (`--one-file-system`, on by default), such as `~/OrbStack` or a
   connected iPhone's DeviceFS. A drive listed as a source is still backed up. Their mount-point folders are left out
   too: restic would keep each as an empty folder, but reading it goes to the mounted file system, and DeviceFS fails
@@ -1063,21 +1234,27 @@ reasons are in the design spec, §5.7):
 - **Items apps mark as not for backup**: Time Machine's per-item exclusion attribute
   (`com_apple_backup_excludeItem`), which macOS and apps set on data they can rebuild or download again, such as
   Lightroom previews, virtual machine disks, build folders and app caches. Restorey skips them as Time Machine does
-  (`MarkedNotForBackup.swift`). Before each backup the agent asks Spotlight for them within the plan's sources, checks
-  each still carries the attribute, folds items inside another (or inside an excluded folder) away, and passes the
-  list to restic in a per-run file (`--exclude-file`, removed when restic finishes). Each plan has a switch for this
-  (on by default) and a "Back up anyway" list (Plans → Folders → Show…). Spotlight is the source, so items in folders
-  Spotlight doesn't index (indexing off, an unindexed drive, a folder on Spotlight's privacy list) are backed up.
-  If the look takes over 10 seconds or finds over 100,000 items, that backup includes them all, and while a look
-  Spotlight never answered is still outstanding no new one starts (one blocked thread at most). Without Full Disk
-  Access the Folders tab's list may be incomplete, and says so; backups are unaffected. The count
-  is recorded on the backup's run record and is never a warning.
+  (`MarkedNotForBackup.swift`). Since 27 Nov 2026 Restorey's own restic build checks the attribute on each item as it
+  walks (`RESTIC_BACKUP_SKIP_MARKED=1`, `patches/restic-0.20.0-restorey.2.patch`;
+  `docs/superpowers/specs/2026-11-27-marked-items-in-restic-design.md`), so whatever state Spotlight is in, every
+  marked item is skipped, including ones Spotlight never indexes, and a plan's own folders are never skipped whole.
+  Before, the agent asked Spotlight for a list before each backup and passed it as `--exclude-file`; a slow Spotlight
+  made one backup on 26 Nov include every marked item (257,747 files, 6.2 GB, 44 minutes), and two marked files in
+  `~/Library/DuetExpertCenter` that Spotlight doesn't index were reported unreadable whenever they changed. Each
+  plan has a switch for this (on by default) and a "Back up anyway" list (Plans → Folders → Show…), which the agent
+  writes before restic starts to `not-for-backup/<plan>-keep` in Application Support, next to an empty
+  `<plan>-report` that restic adds each skipped item to (both readable only by you, removed when restic finishes,
+  and at the next start if the agent died mid-run). If they can't be written, that backup includes the marked items
+  and `agent.log` says why. The count, read from the report, is recorded on the backup's run record and its run log
+  names the first 10 ("Skipped 3 items apps mark as not for backup: ~/Library/Caches/x, …"); it is never a warning.
+  The Folders tab and its sheet still list the items from Spotlight, so they can miss one a backup skips; without
+  Full Disk Access their list may be incomplete too, and says so. Backups are unaffected by either.
 
 restic also skips folders tagged with `CACHEDIR.TAG` (`--exclude-caches`) and iCloud files that aren't
 downloaded to this Mac (`--exclude-cloud-files`). Time Machine's own exclusion list can't be read on macOS 27,
 so Restorey doesn't try. Plans saved by an earlier build get the file types and the one-file-system setting when
-`config.json` is upgraded to schema 2. A default folder added after a plan was made, such as the CoreSpeech folder, is
-added to that plan once: each plan records the revision of the default list it has been given
+`config.json` is upgraded to schema 2. A default folder added after a plan was made, such as the CoreSpeech folder (revision 2) or Beeper's
+logs (revision 3), is added to that plan once: each plan records the revision of the default list it has been given
 (`exclusionDefaultsRevision`; schema 4 gives older plans revision 1, new plans start at the current one), and when the
 agent starts it adds the later defaults the plan doesn't already list to the end of its exclusions, saves once and
 logs the plan and patterns in `agent.log`. Nothing is ever removed or changed, so a default you remove (Plans →
@@ -1224,8 +1401,11 @@ repeat a recent notification. Each call to the notification centre gets 10 s; on
 as not delivered and never holds up a backup; while a call is still waiting for an answer, no second one is
 made, and a permission check that doesn't answer keeps the last answer it gave. A call still waiting after
 10 minutes is abandoned and tried afresh; an abandoned permission check shows "notifications off" until
-macOS answers again. If `config.json` or `state.json` can't be read, the agent posts
-one notification, "Restorey has stopped — its settings can't be read", on the same schedule.
+macOS answers again. If `config.json` can't be read, or `state.json` is from a newer Restorey, the agent posts
+one notification, "Restorey has stopped — its settings can't be read", on the same schedule. A `state.json`
+that is corrupt is different: it holds only the run history, pauses and alert bookkeeping, so the agent moves it
+aside untouched (`state.json.unreadable-<time>`), starts a new history, says so in `agent.log`, and backups
+carry on.
 
 **Which notifications are posted.** Three Mac-wide options (`notifications` in `config.json`) decide it:
 
@@ -1271,15 +1451,20 @@ daylight saving change never moves a run. It also looks again straight away:
 
 - **after waking from sleep**, once the network is back (it waits at most 2 minutes, then goes ahead), so a run
   missed while the Mac slept catches up without failing on a network that isn't up yet;
-- **when the network comes back** (the path goes from offline to online while the Mac is awake), running any
-  plan that was skipped for no network;
-- **when a volume mounts**, running any plan that was skipped because that drive wasn't plugged in;
+- **when the network comes back or changes** (offline to online, or a path that is no longer constrained or
+  expensive, or moves between Wi-Fi and Ethernet, while the Mac is awake), running any plan that was skipped for
+  the network: none, a low data one, or a Wi-Fi network in the skip list;
+- **when mains power comes back**, running any plan that was skipped for the battery;
+- **when a volume mounts**, running any plan that was skipped because that drive wasn't plugged in, whether it
+  holds a folder the plan backs up or the plan's repository;
 - when a plan is saved, its recovery kit is confirmed, or it is resumed.
 
 A skipped run (on battery below the plan's threshold, a constrained or expensive network such as a phone
 hotspot or Low Data Mode while the Mac-wide "skip on a constrained network" setting is on, a Wi-Fi network in
 the Mac-wide skip list, no network, an unmounted volume) is recorded and tried again at the next interval, or
-sooner when the network comes back or the volume mounts, as above. A backup that met another client's lock, was
+sooner when its condition ends, as above (a wake also runs the plans skipped for the network or the battery,
+since either may have changed while the Mac slept). Each goes through the same checks again, so one whose
+condition still holds is skipped again. A backup that met another client's lock, was
 stopped by the system at logout or shutdown, or was interrupted because the agent stopped mid-run, is retried 15
 minutes after it started (not at once, so
 something that kills the agent on every run can't loop); a paused plan runs as soon as its pause is up. One plan
@@ -1305,6 +1490,9 @@ How it works (design spec §7; [spike findings](docs/spike-findings.md) H2 and H
   helper: restic ran it once per command. Restorey's own helper was checked end to end in the v0.1 alpha: a
   23-minute, 15 GB first backup to B2 asked it once for the password and once for the keys, and never during
   the upload.
+- restic 0.20.0's S3 library (minio-go v7.4.1) also reads `AWS_CONFIG_FILE`, by default `~/.aws/config`, and one it
+  can't parse leaves it with no credentials at all, which would read as the keychain failing. Restorey sets
+  `AWS_CONFIG_FILE=/dev/null`, so its own per-plan file is all restic reads (`theUsersAWSConfigIsNotRead`).
 - The helper holds no secrets. It asks the running agent over XPC. The agent accepts the connection only
   from its own executable, signed by the same team (checked against the caller's audit token). It then
   checks that the caller's parent process is a restic that the agent itself started and is still

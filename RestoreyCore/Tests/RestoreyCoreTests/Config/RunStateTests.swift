@@ -92,7 +92,7 @@ struct RunStateTests {
         let all = AlertCondition.allCases
         #expect(all.map(\.rawValue) == [
             "backupFailed", "checkFailed", "checkInRejected", "configurationError", "fullDiskAccessMissing",
-            "noRecentSuccess", "notificationsOff",
+            "listingsGrowth", "noRecentSuccess", "notificationsOff",
         ])
         var history = PlanRunHistory()
         for c in all { history.activeAlerts[c] = AlertNotificationState(raisedAt: Date(timeIntervalSince1970: 0), lastNotifiedAt: nil, count: 1) }
@@ -141,6 +141,39 @@ struct RunStateTests {
         #expect(loaded.plans[planID]?.activeAlerts.keys.map(\.rawValue) == ["checkFailed"])
     }
 
+    /// Builds before restic checked the mark itself (spec 2026-11-27-marked-items-in-restic) kept each plan's last
+    /// Spotlight list of marked items as `lastMarkedItems`. Their `state.json` still loads, the list ignored and not
+    /// written back.
+    @Test func aStateFileWithTheOldLastListStillLoads() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-runstate-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("state.json")
+        let store = VersionedStore<RunState>(fileURL: url, currentVersion: 1, migrations: [:])
+        var state = RunState()
+        var history = PlanRunHistory()
+        history.lastCheckAt = date(1_800_000_000)
+        state.plans[planID] = history
+        try await store.save(state)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        func addingLastList(_ value: Any) -> Any {
+            guard var dictionary = value as? [String: Any] else { return value }
+            if dictionary["lastCheckAt"] != nil {
+                dictionary["lastMarkedItems"] = ["paths": ["/Users/me/Library/pnpm"], "foundAt": 1_800_000_000]
+                return dictionary
+            }
+            return dictionary.mapValues(addingLastList)
+        }
+        let older = try JSONSerialization.data(withJSONObject: addingLastList(object))
+        #expect(String(decoding: older, as: UTF8.self).contains("lastMarkedItems"))
+        try older.write(to: url)
+
+        let loaded = try #require(try await store.load())
+        #expect(loaded.plans[planID]?.lastCheckAt == date(1_800_000_000))
+        try await store.save(loaded)
+        #expect(!String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("lastMarkedItems"))
+    }
+
     /// A record whose outcome, skip reason or operation only a newer build knows is dropped, so a
     /// downgrade keeps the rest of the history (as for alert keys). Real corruption still fails.
     @Test func recordsWithCasesFromANewerBuildAreDropped() throws {
@@ -179,6 +212,34 @@ struct RunStateTests {
             outcome: .warning(unreadable: 2), summary: nil, logFile: "l.log")
         let text = String(decoding: try encoder.encode(record), as: UTF8.self)
         #expect(text == #"{"endedAt":2000,"id":"00000000-0000-0000-0000-0000000000B2","logFile":"l.log","operation":{"dryRun":true,"type":"forget"},"outcome":{"type":"warning","unreadable":2},"planID":"00000000-0000-0000-0000-0000000000A1","startedAt":1000,"trigger":"retry"}"#)
+    }
+
+    /// The folder-listings fields: state written without them decodes (nil, false); with them it round-trips; nil and
+    /// false are left out of the JSON.
+    @Test func listingsFieldsDecodeWithoutTheKeysAndRoundTripWithThem() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var record = makeRecord()
+        let plain = try encoder.encode(record)
+        let text = String(decoding: plain, as: UTF8.self)
+        #expect(!text.contains("listingsStored") && !text.contains("listingsGrowth") && !text.contains("isFirstBackup"))
+        let decoded = try JSONDecoder().decode(RunRecord.self, from: plain)
+        #expect(decoded.listingsStored == nil && decoded.listingsGrowth == nil && !decoded.isFirstBackup)
+
+        record.listingsStored = 600_000_000
+        record.listingsGrowth = ListingsGrowth(bytes: 600_000_000, usual: nil)
+        record.isFirstBackup = true
+        let full = try encoder.encode(record)
+        #expect(try JSONDecoder().decode(RunRecord.self, from: full) == record)
+        #expect(String(decoding: full, as: UTF8.self).contains(#""isFirstBackup":true"#))
+
+        var history = PlanRunHistory()
+        #expect(history.repositoryID == nil)
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: Data("{}".utf8)).repositoryID == nil)
+        history.repositoryID = "abc123"
+        let data = try encoder.encode(history)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""repositoryID":"abc123""#))
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: data) == history)
     }
 
     /// Older state files have no `droppedLogLines`; a record with none dropped leaves the key out.
@@ -285,7 +346,7 @@ struct RunStateTests {
         encoder.dateEncodingStrategy = .millisecondsSince1970
         let s = BackupSummary(filesNew: 1, totalDuration: 2, backupStart: Date(timeIntervalSince1970: 1), snapshotID: "x")
         #expect(String(decoding: try encoder.encode(s), as: UTF8.self) ==
-            #"{"backup_start":1000,"data_added":0,"data_added_packed":0,"files_changed":0,"files_new":1,"files_unmodified":0,"snapshot_id":"x","total_bytes_processed":0,"total_duration":2,"total_files_processed":0}"#)
+            #"{"backup_start":1000,"data_added":0,"data_added_packed":0,"files_changed":0,"files_new":1,"files_unmodified":0,"snapshot_id":"x","total_bytes_processed":0,"total_duration":2,"total_files_processed":0,"tree_blobs":0}"#)
     }
 
     @Test func recordPutsNewestFirstAndCapsAtFifty() {

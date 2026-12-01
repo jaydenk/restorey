@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import RestoreyCore
 
 /// The failures spec §10 lists, run against the vendored restic. Each asserts what `classify` makes
@@ -38,7 +39,7 @@ struct ResticUnhappyPathTests {
 
     // MARK: Repository and credentials
 
-    @Test(.timeLimit(.minutes(3))) func wrongPasswordIs12() async throws {
+    @Test(.runsRestic) func wrongPasswordIs12() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try await repo.initialise()
@@ -48,7 +49,7 @@ struct ResticUnhappyPathTests {
         #expect(run.outcome == .wrongPassword)
     }
 
-    @Test(.timeLimit(.minutes(3))) func missingRepositoryIs10() async throws {
+    @Test(.runsRestic) func missingRepositoryIs10() async throws {
         let repo = try TempRepository() // never initialised
         defer { repo.remove() }
 
@@ -59,7 +60,7 @@ struct ResticUnhappyPathTests {
 
     // MARK: Locks
 
-    @Test(.timeLimit(.minutes(3))) func staleLockBlocksCheckThenPlainUnlockClears() async throws {
+    @Test(.runsRestic) func staleLockBlocksCheckThenPlainUnlockClears() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try await repo.writeRandomFiles(count: 6, megabytes: 20)
@@ -82,6 +83,16 @@ struct ResticUnhappyPathTests {
         let blocked = try await repo.run(.check, transform: TempRepository.withoutRetryLock)
         #expect(blocked.termination.exitCode == 11, "check: \(blocked.termination.stderrTail)")
         #expect(blocked.outcome == .locked)
+        // restic's own words for the lock, which decide whether Restorey may run `unlock` (`RepositoryLock`): pinned
+        // here against the vendored restic. This lock is seconds old, so it is not one Restorey would remove.
+        let lock = try #require(
+            blocked.termination.exitErrorMessage.flatMap(RepositoryLock.parse),
+            "restic's locked message has changed: \(blocked.termination.exitErrorMessage ?? "none")")
+        #expect(lock.pid > 0)
+        #expect(!lock.host.isEmpty)
+        #expect(!lock.exclusive)
+        #expect(lock.age >= 0 && lock.age < 120)
+        #expect(!lock.isStale)
 
         let unlock = try await repo.run(.unlock)
         #expect(unlock.termination.exitCode == 0, "unlock: \(unlock.termination.stderrTail)")
@@ -93,7 +104,7 @@ struct ResticUnhappyPathTests {
 
     /// Records what restic does with its lock when it is sent SIGINT during a real backup (the open
     /// item in docs/spike-findings.md). The assertions below are the observed behaviour.
-    @Test(.timeLimit(.minutes(3))) func sigintDuringRealBackupLock() async throws {
+    @Test(.runsRestic) func sigintDuringRealBackupLock() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try await repo.writeRandomFiles(count: 10, megabytes: 30) // 300 MB of random data
@@ -123,7 +134,7 @@ struct ResticUnhappyPathTests {
     /// restic retries a refused connection with growing delays for up to 15 minutes before it gives
     /// up, so this test does not wait for `.failed`. It shows that restic is retrying and says so on
     /// stderr, and that stopping the run then is a cancel, not a failure.
-    @Test(.timeLimit(.minutes(3))) func unreachableRestServerRetriesAndReportsOnStderr() async throws {
+    @Test(.runsRestic) func unreachableRestServerRetriesAndReportsOnStderr() async throws {
         let port = try freeLocalPort() // nothing listens on it
         let repo = try TempRepository(repository: .raw(repository: "rest:http://127.0.0.1:\(port)/", environmentNames: []))
         defer { repo.remove() }
@@ -136,7 +147,7 @@ struct ResticUnhappyPathTests {
     }
 
     /// An answer that is not a retryable error is a prompt `.failed`: here the server refuses access.
-    @Test(.timeLimit(.minutes(3))) func restServerThatRefusesAccessFails() async throws {
+    @Test(.runsRestic) func restServerThatRefusesAccessFails() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-rs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         // An empty .htpasswd turns authentication on and lets nobody in.
@@ -159,7 +170,7 @@ struct ResticUnhappyPathTests {
     /// Kills rest-server after the first status. restic retries each failed request for up to 15
     /// minutes, so the run neither succeeds nor fails promptly. This test shows that it does not
     /// complete as a success or unchanged run while the server is gone, and that restic says why.
-    @Test(.timeLimit(.minutes(3))) func restServerDiesMidBackupIsNeverSuccess() async throws {
+    @Test(.runsRestic) func restServerDiesMidBackupIsNeverSuccess() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-rs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let server = try await RestServer.start(directory: directory)
@@ -187,7 +198,7 @@ struct ResticUnhappyPathTests {
 
     // MARK: Disk and files
 
-    @Test(.timeLimit(.minutes(3))) func fullDiskFails() async throws {
+    @Test(.runsRestic) func fullDiskFails() async throws {
         let disk = try await DiskImage.make(megabytes: 64)
         do {
             try await backUpTooMuch(onto: disk)
@@ -216,7 +227,7 @@ struct ResticUnhappyPathTests {
                 "\(run.termination.stderrTail)")
     }
 
-    @Test(.timeLimit(.minutes(3))) func unreadableFileIsWarning() async throws {
+    @Test(.runsRestic) func unreadableFileIsWarning() async throws {
         let repo = try TempRepository()
         defer { repo.remove() }
         try await repo.writeRandomFiles(count: 3, megabytes: 1)

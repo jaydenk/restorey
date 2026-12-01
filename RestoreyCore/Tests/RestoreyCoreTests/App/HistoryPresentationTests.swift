@@ -50,6 +50,61 @@ struct HistoryPresentationTests {
             locale: Self.locale).count == 1)
     }
 
+    /// A check that also read back part of the stored data (`CheckSubset`) says which part.
+    @Test func aCheckThatReadDataBackSaysSo() {
+        var check = Self.record(.success(snapshotID: nil), .check)
+        #expect(Self.row(check).note == nil)
+        check.readBackGroup = 3
+        let row = Self.row(check)
+        #expect(row.outcome == "Repository checked")
+        #expect(row.note == "Read back and verified part 3 of 12 of the stored data")
+    }
+
+    /// A warning backup much smaller than the last complete one (`BackupShrink`) isn't "Backed up".
+    @Test func aShrunkBackupReadsAsIncomplete() {
+        var shrunk = Self.record(.warning(unreadable: 1))
+        shrunk.shrink = BackupShrink(files: 1, previousFiles: 1_320_000, bytes: 1, previousBytes: 2)
+        let row = Self.row(shrunk)
+        #expect(row.outcome == "Backup incomplete")
+        #expect(row.kind == .warning)
+        #expect(row.note
+            == "Much smaller than the last complete backup: 1 file, down from 1,320,000. A folder may be missing or "
+            + "unreadable · 1 file couldn’t be read")
+
+        let held = Self.row(Self.record(
+            .skipped(.forgetHeldBackShrunk(files: 1, previous: 501)), .forget(dryRun: false), seconds: 0, logFile: ""))
+        #expect(held.operation == "Tidy")
+        #expect(held.kind == .skipped)
+    }
+
+    // MARK: Unusually large folder listings
+
+    @Test func aFlaggedBackupIsAmberWithTheListingsNote() {
+        var flagged = Self.record(.success(snapshotID: "a"))
+        flagged.listingsGrowth = ListingsGrowth(bytes: 1_100_000_000, usual: 18_000_000)
+        let row = Self.row(flagged)
+        #expect(row.kind == .warning)
+        #expect(row.outcome == "Backed up")
+        #expect(row.note == "Folder listings 1.1 GB, about 61 times the usual 18 MB")
+        // Nothing flagged: as before.
+        #expect(Self.row(Self.record(.success(snapshotID: "a"))).kind == .success)
+        // Shown among the problems.
+        #expect(HistoryPresentation.rows(
+            [flagged], plan: nil, filter: .problems, planNames: Self.names, now: Self.now, calendar: Self.calendar,
+            locale: Self.locale).count == 1)
+    }
+
+    @Test func aShrunkAndFlaggedBackupSaysTheShrinkFirst() {
+        var both = Self.record(.warning(unreadable: 1))
+        both.shrink = BackupShrink(files: 1, previousFiles: 1_320_000, bytes: 1, previousBytes: 2)
+        both.listingsGrowth = ListingsGrowth(bytes: 1_100_000_000, usual: nil)
+        let note = Self.row(both).note ?? ""
+        let shrink = note.range(of: "Much smaller than the last complete backup")
+        let listings = note.range(of: "Folder listings 1.1 GB, unusually large for this plan")
+        #expect(shrink != nil && listings != nil)
+        if let shrink, let listings { #expect(shrink.lowerBound < listings.lowerBound) }
+    }
+
     // MARK: Task 16b: the files that couldn't be read
 
     @Test func aWarningRowWithItemsCarriesThemForTheSheet() {

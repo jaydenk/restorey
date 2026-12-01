@@ -52,6 +52,10 @@ public struct AlertContent: Sendable, Equatable {
     /// Both are quiet (`playsSound` false): an hourly backup shouldn’t chime.
     public static func backupFinished(plan: Plan, record: RunRecord, calendar: Calendar, locale: Locale) -> AlertContent? {
         let body: String
+        // Much smaller than the last complete backup (`BackupShrink`): said as that, never as "Backed up".
+        if let shrink = record.shrink {
+            return event(plan: plan, title: "Backup incomplete — \(plan.name)", body: shrink.sentence(locale: locale))
+        }
         switch record.outcome {
         case .success(snapshotID: .some):
             body = "Finished at \(DisplayFormat.time(record.endedAt, calendar: calendar, locale: locale))"
@@ -60,6 +64,15 @@ public struct AlertContent: Sendable, Equatable {
         default: return nil
         }
         return event(plan: plan, title: "Backed up — \(plan.name)", body: body)
+    }
+
+    /// "Unusually large backups — Home": a backup stored folder listings far beyond the plan's usual. A problem, so it
+    /// plays the sound, and in the plan's thread beside its other alerts under the condition's identifier.
+    public static func listingsGrowth(plan: Plan, growth: ListingsGrowth, locale: Locale) -> AlertContent {
+        AlertContent(
+            identifier: "alert.\(plan.id.uuidString).\(AlertCondition.listingsGrowth.rawValue)",
+            threadIdentifier: "plan.\(plan.id.uuidString)", title: "Unusually large backups — \(plan.name)",
+            body: ListingsGrowthText.alertBody(growth, locale: locale))
     }
 
     /// The identifier a plan's started and finished notifications share.
@@ -81,8 +94,10 @@ public struct AlertContent: Sendable, Equatable {
 
     /// Nil for `notificationsOff`, which can't be delivered as a notification.
     /// - Parameter checkInStatus: the HTTP status that raised `checkInRejected`, if the agent still knows it.
+    /// - Parameter locale: how `listingsGrowth` writes its sizes. Nil for it too when history holds no flagged backup.
     public init?(
-        condition: AlertCondition, plan: Plan, history: PlanRunHistory, now: Date, checkInStatus: Int? = nil
+        condition: AlertCondition, plan: Plan, history: PlanRunHistory, now: Date, checkInStatus: Int? = nil,
+        locale: Locale = .current
     ) {
         let name = plan.name
         var agentWide = false
@@ -112,6 +127,10 @@ public struct AlertContent: Sendable, Equatable {
             body = history.lastSuccessAt == nil
                 ? "This plan hasn’t finished a backup since it was set up. Open Restorey to see why."
                 : "This plan hasn’t finished a backup for \(span). Open Restorey to see why."
+        case .listingsGrowth:
+            guard let growth = history.newestListingsGrowth else { return nil }
+            self = .listingsGrowth(plan: plan, growth: growth, locale: locale)
+            return
         case .notificationsOff:
             return nil
         }

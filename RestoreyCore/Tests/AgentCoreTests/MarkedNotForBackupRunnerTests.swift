@@ -1,36 +1,27 @@
 import Foundation
-import Synchronization
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
-/// Task 15c in the runner: items apps mark as not for backup are looked for before each backup, passed to real restic
-/// 0.19.1 as an exclude file that is removed however the step ends, and counted in the record. Spotlight is faked.
-@Suite(.timeLimit(.minutes(3)))
+/// Items apps mark as not for backup in the runner (spec 2026-11-27-marked-items-in-restic): the vendored restic skips
+/// them as it walks, told by `RESTIC_BACKUP_SKIP_MARKED=1`, keeps the plan's "Back up anyway" entries from a file the
+/// agent writes, and reports each item it skipped to a second file the agent reads back for the record's count. Both
+/// files go however the step ends. The source's items are marked with the real attribute, and real restic runs.
+@Suite(.runsRestic)
 struct MarkedNotForBackupRunnerTests {
-    /// Answers with `paths` and says each in `stillMarked` still carries the attribute.
-    final class FakeIndex: MarkedItemsFinding, Sendable {
-        let answer: MarkedItemsQuery
-        let stillMarked: Set<String>
-        let asked = Mutex(0)
-        let gate = OneOutstandingGate()
-
-        init(_ answer: MarkedItemsQuery, stillMarked: Set<String>) {
-            self.answer = answer
-            self.stillMarked = stillMarked
+    /// Time Machine's mark, `com.apple.backupd` as a binary property list, as `tmutil addexclusion` writes it.
+    private static func mark(_ path: String) throws {
+        let value = [UInt8](try PropertyListSerialization.data(fromPropertyList: "com.apple.backupd", format: .binary, options: 0))
+        let result = value.withUnsafeBytes {
+            setxattr(path, MarkedNotForBackup.attributeName, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
         }
-
-        func query(scopes: [String], limit: Int) -> MarkedItemsQuery {
-            asked.withLock { $0 += 1 }
-            return answer
-        }
-
-        func isMarked(_ path: String) -> Bool { stillMarked.contains(path) }
+        if result != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
-    /// A source with `keep/a.txt`, `cache/b.txt` and `cache/inner/c.txt`, and an index that marks `cache`,
-    /// `cache/inner` and a stale `gone`.
-    private static func index(for f: RunnerFixture) throws -> FakeIndex {
+    /// A source with `keep/a.txt`, `cache/b.txt` and `cache/inner/c.txt`, with `cache` marked. Returns `cache`'s path.
+    @discardableResult
+    private static func markedSource(_ f: RunnerFixture) throws -> String {
         for name in ["keep", "cache/inner"] {
             try FileManager.default.createDirectory(
                 at: f.source.appendingPathComponent(name), withIntermediateDirectories: true)
@@ -39,9 +30,8 @@ struct MarkedNotForBackupRunnerTests {
         try f.write("cache/b.txt", "b")
         try f.write("cache/inner/c.txt", "c")
         let cache = f.source.appendingPathComponent("cache").path
-        return FakeIndex(
-            .found([cache, cache + "/inner", f.source.appendingPathComponent("gone").path]),
-            stillMarked: [cache, cache + "/inner"])
+        try mark(cache)
+        return cache
     }
 
     /// Paths in the latest snapshot, relative to the source.
@@ -75,111 +65,127 @@ struct MarkedNotForBackupRunnerTests {
         })
     }
 
-    private static func listFiles(_ f: RunnerFixture) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: f.dependencies.notForBackupDirectory.path)) ?? []
+    private static func filesLeft(_ f: RunnerFixture) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: f.dependencies.notForBackupDirectory.path)) ?? []).sorted()
     }
 
-    @Test func markedItemsAreSkippedCountedAndTheirListRemoved() async throws {
-        let box = Locked<FakeIndex?>(nil)
-        let f = try await RunnerFixture.make(markedItems: Forward(box))
+    private static func runLog(_ f: RunnerFixture, _ record: RunRecord) throws -> String {
+        try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
+    }
+
+    @Test func markedItemsAreSkippedCountedAndTheirFilesRemoved() async throws {
+        let f = try await RunnerFixture.make()
         defer { f.remove() }
-        box.set(try Self.index(for: f))
+        let cache = try Self.markedSource(f)
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         guard case .success = record.outcome else {
             Issue.record("expected success, got \(record.outcome)")
             return
         }
-        // `cache/inner` collapses into `cache`; the stale `gone` is dropped.
+        // restic reports `cache` only: a skipped folder's contents are never reached.
         #expect(record.markedNotForBackupSkipped == 1)
+        #expect(await f.history().recent.first { $0.id == record.id }?.markedNotForBackupSkipped == 1)
         let paths = try await Self.latestPaths(f)
         #expect(paths.contains("keep/a.txt"))
         #expect(!paths.contains("cache"))
         #expect(!paths.contains { $0.hasPrefix("cache/") })
-        #expect(Self.listFiles(f).isEmpty, "the list is removed after the run")
-        let log = try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
-        #expect(log.contains("--exclude-file="))
-        // The record keeps the count.
-        #expect(await f.history().recent.first { $0.id == record.id }?.markedNotForBackupSkipped == 1)
+        #expect(Self.filesLeft(f).isEmpty, "both files are removed after the run")
+        let log = try Self.runLog(f, record)
+        #expect(log.contains("Skipped 1 item apps mark as not for backup: \(cache)"))
+        #expect(log.contains("RESTIC_BACKUP_SKIP_MARKED=1"))
+        #expect(!log.contains("--exclude-file"))
+
+        // The first backup ran restic's scanner, which skips the item too but never reports it; the second, with the
+        // first to go by, runs with `--no-scan`. Both count the one item.
+        try f.write("keep/d.txt", "d")
+        let second = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        #expect(try Self.runLog(f, second).contains("--no-scan"))
+        #expect(second.markedNotForBackupSkipped == 1)
+        #expect(try await Self.latestPaths(f).contains("keep/d.txt"))
     }
 
-    @Test func aPlanThatIncludesThemAsksNothingAndRecordsNothing() async throws {
-        let box = Locked<FakeIndex?>(nil)
-        let f = try await RunnerFixture.make(change: { $0.skipsItemsMarkedNotForBackup = false }, markedItems: Forward(box))
+    @Test func aPlanThatIncludesThemPassesNothingAndRecordsNothing() async throws {
+        let f = try await RunnerFixture.make(change: { $0.skipsItemsMarkedNotForBackup = false })
         defer { f.remove() }
-        let index = try Self.index(for: f)
-        box.set(index)
+        try Self.markedSource(f)
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         #expect(record.markedNotForBackupSkipped == nil)
-        #expect(index.asked.withLock { $0 } == 0)
         #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
+        let log = try Self.runLog(f, record)
+        #expect(!log.contains("RESTIC_BACKUP_SKIP_MARKED"))
+        #expect(!log.contains("apps mark as not for backup"))
+        #expect(Self.filesLeft(f).isEmpty)
     }
 
-    @Test func aFailedLookBacksThemUpAndRecordsNothing() async throws {
-        let f = try await RunnerFixture.make(markedItems: FakeIndex(.failed, stillMarked: []))
+    @Test func aBackUpAnywayEntryIsBackedUpAndTheCountIsZero() async throws {
+        let f = try await RunnerFixture.make()
         defer { f.remove() }
-        _ = try Self.index(for: f)
+        let cache = try Self.markedSource(f)
+        try await f.updatePlan { $0.backUpAnyway = [cache] }
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         guard case .success = record.outcome else {
             Issue.record("expected success, got \(record.outcome)")
             return
         }
-        #expect(record.markedNotForBackupSkipped == nil)
-        #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
-        #expect(f.agentInfo.value.contains { $0.contains("Gave up looking for items apps mark as not for backup") })
-        let log = try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
-        #expect(!log.contains("--exclude-file"))
+        #expect(record.markedNotForBackupSkipped == 0)
+        let paths = try await Self.latestPaths(f)
+        #expect(paths.contains("cache/b.txt"))
+        #expect(paths.contains("cache/inner/c.txt"))
+        let log = try Self.runLog(f, record)
+        #expect(log.contains("RESTIC_BACKUP_SKIP_MARKED=1"))
+        #expect(!log.contains("apps mark as not for backup:"), "no line when nothing was skipped")
+        #expect(Self.filesLeft(f).isEmpty)
     }
 
-    @Test func aBackUpAnywayEntryIsBackedUpAndTheCountIsZero() async throws {
-        let box = Locked<FakeIndex?>(nil)
-        let f = try await RunnerFixture.make(markedItems: Forward(box))
+    /// The first ten skipped items are named, then how many more.
+    @Test func theLogLineNamesTenItemsThenCountsTheRest() async throws {
+        let f = try await RunnerFixture.make()
         defer { f.remove() }
-        let index = try Self.index(for: f)
-        box.set(index)
-        let cache = f.source.appendingPathComponent("cache").path
-        try await f.updatePlan { $0.backUpAnyway = [cache] }
+        for index in 0..<12 {
+            let name = String(format: "m%02d.txt", index)
+            try f.write(name, name)
+            try Self.mark(f.source.appendingPathComponent(name).path)
+        }
+        try f.write("plain.txt", "p")
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-        #expect(record.markedNotForBackupSkipped == 0)
-        #expect(try await Self.latestPaths(f).contains("cache/inner/c.txt"))
-        let log = try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
-        #expect(!log.contains("--exclude-file"), "no flag for an empty list")
+        #expect(record.markedNotForBackupSkipped == 12)
+        let line = try #require(try Self.runLog(f, record).split(separator: "\n").first { $0.contains("Skipped 12 items") })
+        #expect(line.contains("Skipped 12 items apps mark as not for backup: "))
+        #expect(line.hasSuffix(", and 2 more"))
+        #expect(line.components(separatedBy: f.source.path + "/m").count - 1 == 10, "ten paths are named")
     }
 
-    @Test func theListIsRemovedAfterAFailure() async throws {
-        let box = Locked<FakeIndex?>(nil)
-        let f = try await RunnerFixture.make(markedItems: Forward(box))
+    @Test func theFilesAreRemovedAfterAFailure() async throws {
+        let f = try await RunnerFixture.make()
         defer { f.remove() }
-        box.set(try Self.index(for: f))
+        try Self.markedSource(f)
         try "not-the-password".write(to: f.passwordFile, atomically: true, encoding: .utf8)
 
         let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
         #expect(record.outcome == .wrongPassword)
         #expect(record.markedNotForBackupSkipped == nil)
-        let log = try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
-        #expect(log.contains("--exclude-file="), "the list was passed")
-        #expect(Self.listFiles(f).isEmpty)
+        #expect(try Self.runLog(f, record).contains("RESTIC_BACKUP_SKIP_MARKED=1"), "the files were passed")
+        #expect(Self.filesLeft(f).isEmpty)
     }
 
-    /// The backup is paused while restic runs (a stand-in that copies the list it was given, then sleeps): the list
-    /// existed while restic ran, and is gone once the step has ended.
-    @Test func theListIsRemovedAfterAnInterruption() async throws {
+    /// The backup is paused while restic runs (a stand-in that copies the keep file it was given, then sleeps): both
+    /// files existed while restic ran, and are gone once the step has ended.
+    @Test func theFilesAreRemovedAfterAnInterruption() async throws {
         let restic = try ResticBinary.require()
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("restorey-marked-stub-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        let seen = scratch.appendingPathComponent("seen.txt")
+        let seen = scratch.appendingPathComponent("seen")
         let wrapper = scratch.appendingPathComponent("restic.sh")
         try """
             #!/bin/sh
             if [ "$1" = backup ]; then
-              for arg in "$@"; do
-                case "$arg" in --exclude-file=*) cp "${arg#--exclude-file=}" '\(seen.path)' ;; esac
-              done
+              cp "$RESTIC_BACKUP_MARKED_KEEP_FILE" '\(seen.path)'
               echo '{"message_type":"status","percent_done":0.1,"total_files":1,"files_done":0,"total_bytes":1,"bytes_done":0}'
               exec /bin/sleep 30
             fi
@@ -188,72 +194,110 @@ struct MarkedNotForBackupRunnerTests {
             """.write(to: wrapper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
 
-        let box = Locked<FakeIndex?>(nil)
-        let f = try await RunnerFixture.make(executable: wrapper, gracePeriod: .seconds(2), markedItems: Forward(box))
+        let f = try await RunnerFixture.make(executable: wrapper, gracePeriod: .seconds(2))
         defer { f.remove() }
-        box.set(try Self.index(for: f))
+        let cache = try Self.markedSource(f)
+        try await f.updatePlan { $0.backUpAnyway = [cache + "/inner"] }
 
         let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .scheduled) }
         try await f.waitForPhase { $0.progress != nil }
-        #expect(Self.listFiles(f) == ["\(f.planID.uuidString).txt"], "the list exists while restic runs")
+        let id = f.planID.uuidString
+        #expect(Self.filesLeft(f) == ["\(id)-keep", "\(id)-report"], "both files exist while restic runs")
+        // Each file is this user's alone, in a folder that is too.
+        let folder = f.dependencies.notForBackupDirectory
+        let folderMode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions]
+        #expect((folderMode as? Int) == 0o700)
+        for name in ["\(id)-keep", "\(id)-report"] {
+            let mode = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.posixPermissions]
+            #expect((mode as? Int) == 0o600, "\(name)")
+        }
         _ = try await f.state.pause(f.planID, for: .oneHour)
         let record = try await run.value
         #expect(record.outcome == .paused)
-        #expect(Self.listFiles(f).isEmpty)
-        #expect(try String(contentsOf: seen, encoding: .utf8) == f.source.appendingPathComponent("cache").path + "\n")
-        // The list's folder is this user's alone (the list itself is written 0600 by `PrivateFile`).
-        let mode = try FileManager.default.attributesOfItem(atPath: f.dependencies.notForBackupDirectory.path)[.posixPermissions]
-        #expect((mode as? Int) == 0o700)
+        #expect(record.markedNotForBackupSkipped == nil)
+        #expect(Self.filesLeft(f).isEmpty)
+        #expect(try Data(contentsOf: seen) == MarkedNotForBackup.keepFileData([cache + "/inner"]))
     }
 
-    /// Review I2: with Spotlight hung, the first backup's look times out (logged), later backups give up at once
-    /// without another query, logged once for the episode, and nothing is recorded or skipped.
-    @Test func aHungSpotlightIsLoggedOnceAndNeverQueriedAgain() async throws {
-        final class Hung: MarkedItemsFinding, Sendable {
-            let gate = OneOutstandingGate()
-            let release = DispatchSemaphore(value: 0)
-            let asked = Mutex(0)
-            func query(scopes: [String], limit: Int) -> MarkedItemsQuery {
-                asked.withLock { $0 += 1 }
-                release.wait()
-                return .found([])
-            }
-            func isMarked(_ path: String) -> Bool { true }
-        }
-        let hung = Hung()
-        defer { hung.release.signal() }
-        let f = try await RunnerFixture.make(markedItems: hung, markedItemsDeadline: 0.2)
+    /// A report that can't be read after restic finishes leaves the count unknown (nil, not zero) and says why in the
+    /// agent's log; the backup itself still succeeds, with the marked item skipped. The stub runs the real restic, then
+    /// removes the report before it exits.
+    @Test func aReportThatCantBeReadLeavesTheCountUnknown() async throws {
+        let restic = try ResticBinary.require()
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-marked-stub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let wrapper = scratch.appendingPathComponent("restic.sh")
+        try """
+            #!/bin/sh
+            if [ "$1" = backup ]; then
+              '\(restic.path)' "$@"
+              status=$?
+              rm -f "$RESTIC_BACKUP_MARKED_REPORT_FILE"
+              exit $status
+            fi
+            exec '\(restic.path)' "$@"
+
+            """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+
+        let f = try await RunnerFixture.make(executable: wrapper)
         defer { f.remove() }
-        try f.write("a.txt", "a")
+        try Self.markedSource(f)
 
-        for _ in 0..<3 {
-            let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
-            #expect(record.markedNotForBackupSkipped == nil)
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = record.outcome else {
+            Issue.record("expected success, got \(record.outcome)")
+            return
         }
-        #expect(hung.asked.withLock { $0 } == 1, "no second query while the first is outstanding")
-        let lines = f.agentInfo.value
-        #expect(lines.filter { $0.contains("Gave up looking for items apps mark as not for backup") }.count == 1)
-        #expect(lines.filter { $0.contains("still waiting for Spotlight") }.count == 1)
+        #expect(record.markedNotForBackupSkipped == nil)
+        #expect(!(try await Self.latestPaths(f)).contains("cache"))
+        #expect(!(try Self.runLog(f, record)).contains("apps mark as not for backup:"))
+        let prefix = "Couldn’t read restic’s report of the items apps mark as not for backup for plan "
+            + "\(f.planID.uuidString), so this backup doesn’t count them: "
+        #expect(f.agentLog.value.contains { $0.hasPrefix(prefix) }, "\(f.agentLog.value)")
+        #expect(Self.filesLeft(f).isEmpty)
     }
 
-    @Test func aListLeftByAnAgentThatDiedIsRemovedAtTheNextStart() async throws {
+    /// A keep file that can't be written backs up everything marked, the safe direction, and says why in the agent's
+    /// log. The folder is under one that is read-only (0500), so it can't be made.
+    @Test func aKeepFileThatCantBeWrittenBacksUpEverything() async throws {
+        let locked = FileManager.default.temporaryDirectory
+            .appendingPathComponent("restorey-marked-locked-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: locked)
+        }
+        let f = try await RunnerFixture.make(notForBackupDirectory: locked.appendingPathComponent("not-for-backup"))
+        defer { f.remove() }
+        try Self.markedSource(f)
+
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = record.outcome else {
+            Issue.record("expected success, got \(record.outcome)")
+            return
+        }
+        #expect(record.markedNotForBackupSkipped == nil)
+        #expect(try await Self.latestPaths(f).contains("cache/b.txt"))
+        #expect(!(try Self.runLog(f, record)).contains("RESTIC_BACKUP_SKIP_MARKED"))
+        let suffix = "so this backup of plan \(f.planID.uuidString) includes the items apps mark as not for backup"
+        #expect(f.agentLog.value.contains { $0.hasSuffix(suffix) })
+    }
+
+    @Test func filesLeftByAnAgentThatDiedAreRemovedAtTheNextStart() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }
         let folder = f.dependencies.notForBackupDirectory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try "/x\n".write(to: folder.appendingPathComponent("\(f.planID.uuidString).txt"), atomically: true, encoding: .utf8)
+        let id = f.planID.uuidString
+        try Data("/x\0".utf8).write(to: folder.appendingPathComponent("\(id)-keep"))
+        try Data().write(to: folder.appendingPathComponent("\(id)-report"))
 
         let (_, runner) = await f.reloaded()
         await runner.recoverAfterStart()
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
-}
-
-/// Forwards to an index set after the fixture exists (its source folder is only known then).
-private struct Forward: MarkedItemsFinding {
-    let box: Locked<MarkedNotForBackupRunnerTests.FakeIndex?>
-    let gate = OneOutstandingGate()
-    init(_ box: Locked<MarkedNotForBackupRunnerTests.FakeIndex?>) { self.box = box }
-    func query(scopes: [String], limit: Int) -> MarkedItemsQuery { box.value?.query(scopes: scopes, limit: limit) ?? .found([]) }
-    func isMarked(_ path: String) -> Bool { box.value?.isMarked(path) ?? false }
 }

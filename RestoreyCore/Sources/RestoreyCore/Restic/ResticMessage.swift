@@ -2,7 +2,7 @@ import Foundation
 
 /// One line of restic's `--json` output, as the process supervisor sees it.
 ///
-/// Which stream carries which message (captured from restic 0.19.1, see the fixtures):
+/// Which stream carries which message (captured from restic 0.19.1, see the fixtures; unchanged in 0.20.0):
 /// `status`, `summary` (backup and check) and `verbose_status` arrive on stdout; `error` and
 /// `exit_error` arrive on stderr. The parser does not care which stream a line came from.
 public enum ResticMessage: Sendable, Equatable {
@@ -43,11 +43,14 @@ public struct BackupStatus: Codable, Sendable, Equatable {
     /// from the scan's own line. False when no such line has arrived (an agent from before it, or restic told to
     /// print less).
     public var scanFinished: Bool
+    /// restic's own seconds since the backup started (`seconds_elapsed`), which the run log's five-minute lines go by
+    /// (`BackupTimeline`). Nil when restic leaves it out (its first status can).
+    public var secondsElapsed: Int?
 
     public init(
         percentDone: Double = 0, totalFiles: Int = 0, filesDone: Int = 0, totalBytes: Int = 0,
         bytesDone: Int = 0, secondsRemaining: Int? = nil, errorCount: Int = 0, currentFiles: [String] = [],
-        scanFinished: Bool = false
+        scanFinished: Bool = false, secondsElapsed: Int? = nil
     ) {
         self.percentDone = percentDone
         self.totalFiles = totalFiles
@@ -58,14 +61,15 @@ public struct BackupStatus: Codable, Sendable, Equatable {
         self.errorCount = errorCount
         self.currentFiles = currentFiles
         self.scanFinished = scanFinished
+        self.secondsElapsed = secondsElapsed
     }
 
     private enum CodingKeys: String, CodingKey {
         case percentDone, totalFiles, filesDone, totalBytes, bytesDone, secondsRemaining, errorCount, currentFiles
-        case scanFinished
+        case scanFinished, secondsElapsed
     }
 
-    /// Spelled out only so `scanFinished` may be missing: an agent from before it sends none.
+    /// Spelled out only so `scanFinished` and `secondsElapsed` may be missing: an agent from before them sends none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -75,7 +79,33 @@ public struct BackupStatus: Codable, Sendable, Equatable {
             secondsRemaining: try c.decodeIfPresent(Int.self, forKey: .secondsRemaining),
             errorCount: try c.decode(Int.self, forKey: .errorCount),
             currentFiles: try c.decode([String].self, forKey: .currentFiles),
-            scanFinished: try c.decodeIfPresent(Bool.self, forKey: .scanFinished) ?? false)
+            scanFinished: try c.decodeIfPresent(Bool.self, forKey: .scanFinished) ?? false,
+            secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed))
+    }
+}
+
+extension BackupStatus {
+    /// This status with its totals, percentage and time left worked out from `estimate`, what the plan's last
+    /// complete backup held, for a backup run with `--no-scan` (`ResticContext.backupEstimate`): restic then reports
+    /// only what it has done so far (`percent_done` 0, no totals). `elapsed` is the seconds since the backup started.
+    ///
+    /// Marked `scanFinished`, since the totals are as final as they will get. Once the backup has done more than the
+    /// estimate (folders were added since), the estimate says nothing: the status goes back to no totals and
+    /// `scanFinished` false, so the app shows the count so far rather than a bar stuck at 100%.
+    public func estimated(against estimate: BackupSize, elapsed: TimeInterval) -> BackupStatus {
+        var status = self
+        guard estimate.files > 0, estimate.bytes > 0, filesDone <= estimate.files, bytesDone <= estimate.bytes else {
+            status.scanFinished = false
+            return status
+        }
+        status.totalFiles = estimate.files
+        status.totalBytes = estimate.bytes
+        status.percentDone = Double(bytesDone) / Double(estimate.bytes)
+        status.scanFinished = true
+        if bytesDone > 0, elapsed > 0 {
+            status.secondsRemaining = Int((elapsed * Double(estimate.bytes - bytesDone) / Double(bytesDone)).rounded())
+        }
+        return status
     }
 }
 
@@ -91,6 +121,8 @@ public struct BackupSummary: Codable, Sendable, Equatable {
     public var dataAddedPacked: Int
     public var totalFilesProcessed: Int
     public var totalBytesProcessed: Int
+    /// Tree blobs (folder listings) restic wrote for this backup (`tree_blobs`); 0 when the summary has none.
+    public var treeBlobs: Int
     /// Seconds.
     public var totalDuration: Double
     public var backupStart: Date?
@@ -100,7 +132,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
     public init(
         filesNew: Int = 0, filesChanged: Int = 0, filesUnmodified: Int = 0, dataAdded: Int = 0,
         dataAddedPacked: Int = 0, totalFilesProcessed: Int = 0, totalBytesProcessed: Int = 0,
-        totalDuration: Double = 0, backupStart: Date? = nil, backupEnd: Date? = nil, snapshotID: String? = nil
+        treeBlobs: Int = 0, totalDuration: Double = 0, backupStart: Date? = nil, backupEnd: Date? = nil, snapshotID: String? = nil
     ) {
         self.filesNew = filesNew
         self.filesChanged = filesChanged
@@ -109,6 +141,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         self.dataAddedPacked = dataAddedPacked
         self.totalFilesProcessed = totalFilesProcessed
         self.totalBytesProcessed = totalBytesProcessed
+        self.treeBlobs = treeBlobs
         self.totalDuration = totalDuration
         self.backupStart = backupStart
         self.backupEnd = backupEnd
@@ -123,6 +156,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         case dataAddedPacked = "data_added_packed"
         case totalFilesProcessed = "total_files_processed"
         case totalBytesProcessed = "total_bytes_processed"
+        case treeBlobs = "tree_blobs"
         case totalDuration = "total_duration"
         case backupStart = "backup_start"
         case backupEnd = "backup_end"
@@ -138,6 +172,7 @@ public struct BackupSummary: Codable, Sendable, Equatable {
         dataAddedPacked = try c.decodeIfPresent(Int.self, forKey: .dataAddedPacked) ?? 0
         totalFilesProcessed = try c.decodeIfPresent(Int.self, forKey: .totalFilesProcessed) ?? 0
         totalBytesProcessed = try c.decodeIfPresent(Int.self, forKey: .totalBytesProcessed) ?? 0
+        treeBlobs = try c.decodeIfPresent(Int.self, forKey: .treeBlobs) ?? 0
         totalDuration = try c.decodeIfPresent(Double.self, forKey: .totalDuration) ?? 0
         // A malformed timestamp must not discard the counts and snapshot ID.
         backupStart = try? c.decodeIfPresent(Date.self, forKey: .backupStart)
@@ -163,7 +198,7 @@ public struct CheckSummary: Sendable, Equatable {
     }
 }
 
-/// The result of `stats --mode raw-data --json` (Ruling P2-9). restic 0.19.1 prints one object with no
+/// The result of `stats --mode raw-data --json` (Ruling P2-9). restic 0.20.0 prints one object with no
 /// `message_type`: `{"total_size":62620,"total_uncompressed_size":65889,"compression_ratio":1.05,
 /// "compression_progress":100,"compression_space_saving":4.96,"total_blob_count":12,"snapshots_count":3}`.
 /// `total_size` is the stored (compressed) size of the blobs the snapshots reference. It leaves out packs
@@ -194,7 +229,7 @@ public struct StatsSummary: Sendable, Equatable {
     }
 }
 
-/// One group of `forget --json`'s reply, reduced to what a run log needs. restic 0.19.1 prints the whole
+/// One group of `forget --json`'s reply, reduced to what a run log needs. restic 0.20.0 prints the whole
 /// reply as one JSON array, each group carrying every kept and removed snapshot in full and a reason per
 /// kept one (about 2.35 KB per kept snapshot), which a run log kept 400 days doesn't need.
 public struct ForgetGroup: Sendable, Equatable {
@@ -259,7 +294,7 @@ public enum ForgetReport {
 }
 
 /// One `verbose_status` line of `backup --json --verbose` (Task 16d), reduced to what the biggest additions need.
-/// restic 0.19.1 (`internal/ui/backup/json.go`, `CompleteItem`) prints one per file and folder it finishes, every
+/// restic 0.20.0 (`internal/ui/backup/json.go`, `CompleteItem`) prints one per file and folder it finishes, every
 /// field always present (no `omitempty`), in this order: `{"message_type":"verbose_status","action":"new",
 /// "item":"/a/b","duration":0.1,"data_size":5,"data_size_in_repo":90,"metadata_size":0,"metadata_size_in_repo":0,
 /// "total_files":0}`. `action` is `new`, `modified` or `unchanged`, and `scan_finished` once (with an empty item); a
@@ -274,12 +309,17 @@ public struct VerboseItem: Sendable, Equatable {
     /// Bytes a new or modified folder's own new tree took in the repository, after compression and encryption
     /// (Task 16f); 0 for a file.
     public var metadataSizeInRepo: Int64
+    /// What restic counted, on its `scan_finished` line only; nil on every other.
+    public var scan: ScanTotals?
 
-    public init(action: String, item: String, dataSizeInRepo: Int64, metadataSizeInRepo: Int64 = 0) {
+    public init(
+        action: String, item: String, dataSizeInRepo: Int64, metadataSizeInRepo: Int64 = 0, scan: ScanTotals? = nil
+    ) {
         self.action = action
         self.item = item
         self.dataSizeInRepo = dataSizeInRepo
         self.metadataSizeInRepo = metadataSizeInRepo
+        self.scan = scan
     }
 
     /// restic has finished counting what there is to back up (`ReportTotal`: action `scan_finished`, an empty item).
@@ -297,6 +337,20 @@ public struct VerboseItem: Sendable, Equatable {
     }
 
     private var isNewOrModified: Bool { action == "new" || action == "modified" }
+}
+
+/// What restic's scanner counted before it finished (`ReportTotal`, `internal/ui/backup/json.go`, restic 0.20.0):
+/// `seconds` is its `duration` from the backup's start, `files` its `total_files`, `bytes` its `data_size`.
+public struct ScanTotals: Sendable, Equatable {
+    public var seconds: Double
+    public var files: Int
+    public var bytes: Int64
+
+    public init(seconds: Double, files: Int, bytes: Int64) {
+        self.seconds = seconds
+        self.files = files
+        self.bytes = bytes
+    }
 }
 
 /// A non-fatal problem reported on stderr. During a backup it names the file (`during` and `item`
@@ -326,6 +380,8 @@ public enum ResticMessageParser {
         // A backup at verbosity 2 prints one of these per file, millions on a home folder, so they skip the decoder.
         if line.utf8.starts(with: verbosePrefix) {
             switch VerboseLineReader.read(line) {
+            // restic's one `scan_finished` line goes through the decoder too, for the totals the fast reader skips.
+            case .item(let item) where item.isScanFinished: return .verboseStatus(verboseItemDecoded(Data(line.utf8)) ?? item)
             case .item(let item): return .verboseStatus(item)
             case .malformed: return .verboseStatus(nil)
             case .otherLayout: return .verboseStatus(verboseItemDecoded(Data(line.utf8)))
@@ -362,7 +418,7 @@ public enum ResticMessageParser {
 
     // MARK: Verbose lines
 
-    /// How restic 0.19.1 starts every verbose line (Go's encoder writes a struct's fields in order).
+    /// How restic 0.19.1 and 0.20.0 start every verbose line (Go's encoder writes a struct's fields in order).
     static let verbosePrefix = Array(#"{"message_type":"verbose_status","#.utf8)
     /// How it starts an unchanged item's line: the comma ends the action, so `"unchangedish"` doesn't match.
     static let unchangedPrefix = Array(#"{"message_type":"verbose_status","action":"unchanged","#.utf8)
@@ -371,11 +427,22 @@ public enum ResticMessageParser {
     /// verbose lines are these, and they say nothing about what was added (Task 16d). A line in another layout
     /// isn't matched; it is parsed instead, and the collector ignores it all the same.
     public static func isUnchangedVerboseLine(_ bytes: ArraySlice<UInt8>) -> Bool {
-        guard bytes.count >= unchangedPrefix.count else { return false }
+        hasPrefix(bytes, unchangedPrefix)
+    }
+
+    /// How restic 0.20.0 starts the line for an item a backup leaves out (`VerboseExclude`, `internal/ui/backup/json.go`).
+    static let excludedItemPrefix = Array(#"{"message_type":"excluded_item","#.utf8)
+
+    /// True for a line `ResticProcess` drops before decoding: an unchanged item's, or an excluded item's (restic 0.20.0
+    /// prints one for everything a backup leaves out, at verbosity 2). Neither says anything the app keeps.
+    public static func isDroppedLine(_ bytes: ArraySlice<UInt8>) -> Bool {
+        isUnchangedVerboseLine(bytes) || hasPrefix(bytes, excludedItemPrefix)
+    }
+
+    private static func hasPrefix(_ bytes: ArraySlice<UInt8>, _ prefix: [UInt8]) -> Bool {
+        guard bytes.count >= prefix.count else { return false }
         return bytes.withUnsafeBytes { line in
-            unchangedPrefix.withUnsafeBytes { prefix in
-                memcmp(line.baseAddress!, prefix.baseAddress!, prefix.count) == 0
-            }
+            prefix.withUnsafeBytes { memcmp(line.baseAddress!, $0.baseAddress!, prefix.count) == 0 }
         }
     }
 
@@ -384,9 +451,15 @@ public enum ResticMessageParser {
         guard let wire = try? decoder.decode(VerboseWire.self, from: data), wire.dataSizeInRepo >= 0,
             (wire.metadataSizeInRepo ?? 0) >= 0
         else { return nil }
+        var scan: ScanTotals?
+        if wire.action == "scan_finished", let seconds = wire.duration, let files = wire.totalFiles,
+            let bytes = wire.dataSize, seconds >= 0, files >= 0, bytes >= 0
+        {
+            scan = ScanTotals(seconds: seconds, files: files, bytes: bytes)
+        }
         return VerboseItem(
             action: wire.action, item: wire.item, dataSizeInRepo: wire.dataSizeInRepo,
-            metadataSizeInRepo: wire.metadataSizeInRepo ?? 0)
+            metadataSizeInRepo: wire.metadataSizeInRepo ?? 0, scan: scan)
     }
 
     private struct VerboseWire: Decodable {
@@ -394,8 +467,12 @@ public enum ResticMessageParser {
         let item: String
         let dataSizeInRepo: Int64
         let metadataSizeInRepo: Int64?
+        let duration: Double?
+        let totalFiles: Int?
+        let dataSize: Int64?
         private enum CodingKeys: String, CodingKey {
             case action, item, dataSizeInRepo = "data_size_in_repo", metadataSizeInRepo = "metadata_size_in_repo"
+            case duration, totalFiles = "total_files", dataSize = "data_size"
         }
     }
 
@@ -425,7 +502,7 @@ public enum ResticMessageParser {
         private enum CodingKeys: String, CodingKey {
             case percentDone = "percent_done", totalFiles = "total_files", filesDone = "files_done"
             case totalBytes = "total_bytes", bytesDone = "bytes_done", secondsRemaining = "seconds_remaining"
-            case errorCount = "error_count", currentFiles = "current_files"
+            case errorCount = "error_count", currentFiles = "current_files", secondsElapsed = "seconds_elapsed"
         }
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -437,7 +514,8 @@ public enum ResticMessageParser {
                 bytesDone: try c.decodeIfPresent(Int.self, forKey: .bytesDone) ?? 0,
                 secondsRemaining: try c.decodeIfPresent(Int.self, forKey: .secondsRemaining),
                 errorCount: try c.decodeIfPresent(Int.self, forKey: .errorCount) ?? 0,
-                currentFiles: try c.decodeIfPresent([String].self, forKey: .currentFiles) ?? []
+                currentFiles: try c.decodeIfPresent([String].self, forKey: .currentFiles) ?? [],
+                secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed)
             )
         }
     }

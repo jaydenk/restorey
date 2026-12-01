@@ -16,6 +16,17 @@ public protocol CheckInSending: Sendable {
     func send(_ ping: CheckInPing, planID: UUID) async
 }
 
+/// The ping for a backup's record: `pingAtEnd(outcome:…)`, except that a warning backup flagged as much smaller than
+/// the last complete one (`RunRecord.shrink`) is a `/fail` saying so, not a success: most of what it should hold may
+/// be missing, and a dead-man's switch that heard "success" would say nothing.
+public func pingAtEnd(record: RunRecord, logTail: [String], redactor: Redactor) -> CheckInPing? {
+    guard let shrink = record.shrink else {
+        return pingAtEnd(outcome: record.outcome, logTail: logTail, redactor: redactor)
+    }
+    // A log reads the same on every Mac (as the run log's own lines do), so no locale's grouping.
+    return .fail(body: "incomplete backup\n" + redactor.redact(shrink.sentence(locale: Locale(identifier: "en_AU"))))
+}
+
 /// The ping to send when a run ends, or nil for none.
 ///
 /// A missing ping is what trips the dead-man's switch, so nil is only for runs that did not really

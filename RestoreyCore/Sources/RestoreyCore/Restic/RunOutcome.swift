@@ -4,7 +4,8 @@ import Foundation
 /// that an agent being replaced won't start (`agentUpdating`, Ruling R55).
 /// JSON: `{"type":"onBattery"}`, `{"type":"batteryBelow","percent":20}`,
 /// `{"type":"volumeNotMounted","volume":"Backup"}`, `{"type":"agentUpdating"}`,
-/// `{"type":"skippedWiFi","name":"Home"}`, `{"type":"forgetHeldBack","unreadable":412,"previous":3}`.
+/// `{"type":"skippedWiFi","name":"Home"}`, `{"type":"forgetHeldBack","unreadable":412,"previous":3}`,
+/// `{"type":"forgetHeldBackShrunk","files":1,"previous":501}`.
 public enum SkipReason: Codable, Sendable, Equatable {
     case onBattery
     case batteryBelow(Int)
@@ -22,6 +23,10 @@ public enum SkipReason: Codable, Sendable, Equatable {
     /// thin out the good snapshots (`PlanRunner.forgetHeldBack`). Carries this backup's unreadable count and the
     /// previous one's. Recorded on the skipped `forget`, never on a backup.
     case forgetHeldBack(unreadable: Int, previous: Int)
+    /// A backup that couldn't read everything holds less than half of the last complete one (`BackupShrink`), so the
+    /// `forget` (and the prune after it) that would have followed was not run. Carries this backup's file count and
+    /// the last complete one's. Recorded on the skipped `forget`, never on a backup.
+    case forgetHeldBackShrunk(files: Int, previous: Int)
 
     /// The sentence shown for a skipped run, in the menu, run logs and alerts.
     public var summary: String {
@@ -36,10 +41,30 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case .skippedWiFi(let name): "Skipped on Wi-Fi “\(name)”"
         case .forgetHeldBack(let unreadable, let previous):
             "Old snapshots weren’t removed: \(unreadable) files couldn’t be read, up from \(previous) last time."
+        case .forgetHeldBackShrunk(let files, let previous):
+            "Old snapshots weren’t removed: the last backup is much smaller than the complete one before it "
+                + "(\(files) \(files == 1 ? "file" : "files"), down from \(previous))."
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case type, percent, volume, name, unreadable, previous }
+    /// A skip for the network: none, a low data one, or a Wi-Fi network in the skip list. The scheduler runs such a
+    /// plan again when the network comes back or changes.
+    public var isForNetwork: Bool {
+        switch self {
+        case .noNetwork, .constrainedNetwork, .skippedWiFi: true
+        default: false
+        }
+    }
+
+    /// A skip for the battery. The scheduler runs such a plan again when mains power comes back.
+    public var isForPower: Bool {
+        switch self {
+        case .onBattery, .batteryBelow: true
+        default: false
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case type, percent, volume, name, unreadable, previous, files }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +79,9 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case "forgetHeldBack":
             self = .forgetHeldBack(
                 unreadable: try c.decode(Int.self, forKey: .unreadable), previous: try c.decode(Int.self, forKey: .previous))
+        case "forgetHeldBackShrunk":
+            self = .forgetHeldBackShrunk(
+                files: try c.decode(Int.self, forKey: .files), previous: try c.decode(Int.self, forKey: .previous))
         case let other: throw UnknownCase.error(kind: "skip reason", name: other, in: c, forKey: .type)
         }
     }
@@ -77,6 +105,10 @@ public enum SkipReason: Codable, Sendable, Equatable {
         case .forgetHeldBack(let unreadable, let previous):
             try c.encode("forgetHeldBack", forKey: .type)
             try c.encode(unreadable, forKey: .unreadable)
+            try c.encode(previous, forKey: .previous)
+        case .forgetHeldBackShrunk(let files, let previous):
+            try c.encode("forgetHeldBackShrunk", forKey: .type)
+            try c.encode(files, forKey: .files)
             try c.encode(previous, forKey: .previous)
         }
     }
@@ -246,13 +278,32 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
     /// other run, when restic printed no verbose lines, and for records written before it existed. Omitted from JSON
     /// when nil.
     public var biggestAdditions: BiggestAdditions?
+    /// Set on a warning backup that holds less than half of the last complete one (`BackupShrink`): it is incomplete,
+    /// not a success with a footnote. Nil for every other run and for records written before it existed. Omitted from
+    /// JSON when nil.
+    public var shrink: BackupShrink?
+    /// The group of `CheckSubset.groups` whose stored data this check also read back and verified
+    /// (`--read-data-subset`). Nil for a check of the structure alone, for every other run and for records written
+    /// before it existed. Omitted from JSON when nil.
+    public var readBackGroup: Int?
+    /// The bytes of folder listings (restic's tree packs in the local cache) this backup stored, from
+    /// `CachePacks`; nil when not measured, for every other run and for records written before it existed. Omitted
+    /// from JSON when nil.
+    public var listingsStored: Int64?
+    /// Set on a backup whose listings came out unusually large for the plan (`ListingsGrowth`). Nil for every other
+    /// run and for records written before it existed. Omitted from JSON when nil.
+    public var listingsGrowth: ListingsGrowth?
+    /// True for the first backup of a plan's repository, whose listings are as large as they will ever be and are never
+    /// flagged or used as a baseline. Omitted from JSON when false, and false for records written before it existed.
+    public var isFirstBackup: Bool
 
     public init(
         id: UUID, planID: UUID, operation: ResticOperation, trigger: RunTrigger,
         startedAt: Date, endedAt: Date, outcome: RunOutcome, summary: BackupSummary?, logFile: String,
         droppedLogLines: Int = 0, cloudOnlySkipped: CloudOnlyCount? = nil,
         markedNotForBackupSkipped: Int? = nil, unreadableItems: [UnreadableItem]? = nil,
-        biggestAdditions: BiggestAdditions? = nil
+        biggestAdditions: BiggestAdditions? = nil, shrink: BackupShrink? = nil, readBackGroup: Int? = nil,
+        listingsStored: Int64? = nil, listingsGrowth: ListingsGrowth? = nil, isFirstBackup: Bool = false
     ) {
         self.id = id
         self.planID = planID
@@ -268,18 +319,27 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         self.markedNotForBackupSkipped = markedNotForBackupSkipped
         self.unreadableItems = unreadableItems
         self.biggestAdditions = biggestAdditions
+        self.shrink = shrink
+        self.readBackGroup = readBackGroup
+        self.listingsStored = listingsStored
+        self.listingsGrowth = listingsGrowth
+        self.isFirstBackup = isFirstBackup
     }
 
     /// True for the record of a `forget` that wasn't run because many more files couldn't be read than last time
-    /// (`SkipReason.forgetHeldBack`): a note on the tidy, not a skipped backup.
+    /// (`SkipReason.forgetHeldBack`) or the backup came out much smaller than the last complete one
+    /// (`SkipReason.forgetHeldBackShrunk`): a note on the tidy, not a skipped backup.
     public var isForgetHeldBack: Bool {
-        if case .skipped(.forgetHeldBack) = outcome { return true }
-        return false
+        switch outcome {
+        case .skipped(.forgetHeldBack), .skipped(.forgetHeldBackShrunk): true
+        default: false
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, planID, operation, trigger, startedAt, endedAt, outcome, summary, logFile, droppedLogLines, cloudOnlySkipped
-        case markedNotForBackupSkipped, unreadableItems, biggestAdditions
+        case markedNotForBackupSkipped, unreadableItems, biggestAdditions, shrink, readBackGroup
+        case listingsStored, listingsGrowth, isFirstBackup
     }
 
     public init(from decoder: any Decoder) throws {
@@ -298,6 +358,11 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         markedNotForBackupSkipped = try c.decodeIfPresent(Int.self, forKey: .markedNotForBackupSkipped)
         unreadableItems = try c.decodeIfPresent([UnreadableItem].self, forKey: .unreadableItems)
         biggestAdditions = try c.decodeIfPresent(BiggestAdditions.self, forKey: .biggestAdditions)
+        shrink = try c.decodeIfPresent(BackupShrink.self, forKey: .shrink)
+        readBackGroup = try c.decodeIfPresent(Int.self, forKey: .readBackGroup)
+        listingsStored = try c.decodeIfPresent(Int64.self, forKey: .listingsStored)
+        listingsGrowth = try c.decodeIfPresent(ListingsGrowth.self, forKey: .listingsGrowth)
+        isFirstBackup = try c.decodeIfPresent(Bool.self, forKey: .isFirstBackup) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -316,6 +381,11 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(markedNotForBackupSkipped, forKey: .markedNotForBackupSkipped)
         try c.encodeIfPresent(unreadableItems, forKey: .unreadableItems)
         try c.encodeIfPresent(biggestAdditions, forKey: .biggestAdditions)
+        try c.encodeIfPresent(shrink, forKey: .shrink)
+        try c.encodeIfPresent(readBackGroup, forKey: .readBackGroup)
+        try c.encodeIfPresent(listingsStored, forKey: .listingsStored)
+        try c.encodeIfPresent(listingsGrowth, forKey: .listingsGrowth)
+        if isFirstBackup { try c.encode(isFirstBackup, forKey: .isFirstBackup) }
     }
 }
 
@@ -357,7 +427,7 @@ public func classify(
         return .unchanged
     case 3:
         // Exit 3 means "some source data couldn't be read" only for a backup. For `forget` it means a
-        // snapshot couldn't be removed (restic 0.19.1's documented exit codes), which is a failure of that
+        // snapshot couldn't be removed (restic 0.20.0's documented exit codes), which is a failure of that
         // step, not unreadable files (final review M9). Any other operation has no documented 3.
         switch operation {
         case .backup: return .warning(unreadable: unreadableFileCount(errors, droppedArchival: droppedArchivalErrors))
@@ -370,17 +440,69 @@ public func classify(
     case 11: return .locked
     case 12: return .wrongPassword
     case 130:
-        // restic exits 130 for SIGINT and SIGTERM alike (0.19.1 cmd/restic/cleanup.go cancels its
+        // restic exits 130 for SIGINT and SIGTERM alike (0.20.0 cmd/restic/cleanup.go cancels its
         // context on either; main.go maps context.Canceled to 130), so a restic the system signalled
         // directly while we were stopping it for the system reads the same.
         if let interruptedByUs { return interruptedByUs.outcome }
     case 1:
         if exitErrorMessage?.contains(missingCredentialsMessage) == true { return .credentialsUnavailable }
+        if let short = unreadableSnapshot(in: exitErrorMessage) {
+            return .failed(exitCode: 1, reason: unreadableSnapshotSentence(short, operation: operation))
+        }
+        if case .check = operation, let damaged = damagedSnapshots(in: errors) {
+            return .failed(exitCode: 1, reason: damagedSnapshotsSentence(damaged))
+        }
     default:
         break
     }
     let reason = exitErrorMessage.map(errorSentence) ?? errors.first?.message ?? "restic exited with status \(exitCode)."
     return .failed(exitCode: exitCode, reason: reason)
+}
+
+/// The short ID of the snapshot restic couldn't load, when that is why it stopped: restic 0.20.0's own words
+/// (`internal/data/snapshot.go` `LoadSnapshot`, "failed to load snapshot <short ID>: <cause>"), whatever the backend.
+/// `snapshots`, `forget` and `stats` stop at any snapshot file that can't be loaded, from any client sharing the
+/// repository (0.19.1 skipped it).
+public func unreadableSnapshot(in exitErrorMessage: String?) -> String? {
+    let prefix = "failed to load snapshot "
+    guard let message = exitErrorMessage, message.hasPrefix(prefix) else { return nil }
+    let id = message.dropFirst(prefix.count).prefix { $0 != ":" }
+    guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return nil }
+    return String(id)
+}
+
+/// Said plainly, as the owner chose (25 Nov 2026): what can't be read and what that stops. Only the tidy-up is followed
+/// by a check at once (`PlanRunner.runMaintenance`); anything else leaves it to the weekly one.
+private func unreadableSnapshotSentence(_ short: String, operation: ResticOperation) -> String {
+    let base = "Snapshot \(short) in this repository can’t be read"
+    if case .forget(dryRun: false) = operation {
+        return base + ", so old backups aren’t being tidied away. Restorey checks the repository next to find out more"
+    }
+    return base + ". The weekly repository check names any damaged snapshot"
+}
+
+/// The full IDs of the snapshots a check found damaged: restic 0.20.0 prints `snapshot error <ID>: <cause>` for each
+/// (`cmd/restic/cmd_check.go`, `checker.SnapshotError`). Nil when there are none.
+func damagedSnapshots(in errors: [ResticItemError]) -> [String]? {
+    let prefix = "snapshot error "
+    let ids = errors.compactMap { error -> String? in
+        guard error.message.hasPrefix(prefix) else { return nil }
+        let id = error.message.dropFirst(prefix.count).prefix { $0 != ":" }
+        return id.count == 64 && id.allSatisfy(\.isHexDigit) ? String(id) : nil
+    }
+    return ids.isEmpty ? nil : ids
+}
+
+/// Names the damaged snapshots and restic's own repair (`restic repair snapshots --forget <IDs>`, which removes only
+/// those snapshot files), which Restorey never runs by itself: removing snapshots is the user's call.
+private func damagedSnapshotsSentence(_ ids: [String]) -> String {
+    let shorts = ids.map { String($0.prefix(8)) }
+    let names = shorts.count == 1 ? shorts[0] : shorts.dropLast().joined(separator: ", ") + " and " + shorts.last!
+    let one = ids.count == 1
+    return (one ? "Snapshot \(names) in this repository is damaged" : "Snapshots \(names) in this repository are damaged")
+        + ", and old backups aren’t tidied away until \(one ? "it’s" : "they’re") removed. "
+        + "restic removes \(one ? "it" : "them") with “restic repair snapshots --forget \(ids.joined(separator: " "))”, "
+        + "which deletes only \(one ? "that snapshot" : "those snapshots"); Restorey doesn’t run it for you"
 }
 
 /// restic's `exit_error` text as a failure's one-line reason: its first line. restic adds lines of its own after
@@ -392,7 +514,7 @@ func errorSentence(_ exitErrorMessage: String) -> String {
 }
 
 /// How many files a backup left out of its snapshot: the distinct `item`s of the errors restic raised
-/// while archiving (`"during":"archival"`). Final review I1. restic 0.19.1's scanner (`"during":"scan"`) only
+/// while archiving (`"during":"archival"`). Final review I1. restic 0.20.0's scanner (`"during":"scan"`) only
 /// estimates totals for progress, so its errors (files deleted before the archiver reached them, say) never
 /// change the snapshot or the exit code (`internal/ui/backup/json.go`: `ScannerError` vs `Error`; only the
 /// archiver's error callback makes the backup exit 3). A directory both phases failed on is counted once.

@@ -6,10 +6,15 @@ import Synchronization
 /// rebuildable, constantly rewritten data (`tmutil addexclusion` writes the same). Time Machine, Arq and Backblaze
 /// honour it, and so does Restorey, per plan (`Plan.skipsItemsMarkedNotForBackup`, `Plan.backUpAnyway`).
 ///
-/// restic 0.19.1 knows nothing of the attribute, so before each backup the agent asks Spotlight for the items carrying
-/// it within the plan's sources (`MarkedItemsScan`), checks each still has it, collapses the list (`collapse`) and
-/// passes it to restic as literal patterns in a file (`excludeFile`, `--exclude-file`). Anything Spotlight can't see
-/// (indexing off, a volume not indexed, a folder on Spotlight's privacy list) is simply backed up: the safe direction.
+/// Upstream restic 0.20.0 knows nothing of the attribute, but Restorey's build does (`patches/restic-0.20.0-restorey.2.patch`):
+/// with `RESTIC_BACKUP_SKIP_MARKED=1` it checks every item it walks and rejects one marked `com.apple.backupd`, and
+/// never skips a backup's own sources. The "Back up anyway" entries reach it as a NUL-terminated file
+/// (`keepFileData`, `RESTIC_BACKUP_MARKED_KEEP_FILE`): an item is kept when an entry is it, is inside it, or is held
+/// by it. Each skipped path is appended to a report file (`RESTIC_BACKUP_MARKED_REPORT_FILE`, read back by
+/// `reportedPaths`), the top-most items only, as a skipped folder's contents are never reached. Spotlight
+/// (`MarkedItemsScan`) is no longer what a backup skips by, so an item it can't see (indexing off, a volume not indexed,
+/// a folder on its privacy list) is skipped like any other; it still lists the items for the Folders tab's sheet and
+/// count, which `collapse` folds into the outer items.
 public enum MarkedNotForBackup {
     /// The extended attribute's name, as `getxattr(2)` takes it.
     public static let attributeName = "com.apple.metadata:com_apple_backup_excludeItem"
@@ -17,18 +22,14 @@ public enum MarkedNotForBackup {
     /// macOS 27: 1,145 items in a home folder, the same as `=`). Items with another value (`com.apple.MobileBackup`, set
     /// inside simulator devices for iOS backups) are not Time Machine's flag and are left alone.
     public static let spotlightQuery = #"com_apple_backup_excludeItem == "com.apple.backupd""#
-    /// Results after which the scan gives up for that run: restic matches every pattern against every path
-    /// (`internal/filter/filter.go` `list()`), so a huge list would cost more than it saves.
+    /// Results after which the Folders tab's scan gives up: a list that long is no use to read.
     public static let resultLimit = 100_000
-    /// Seconds after which the scan gives up for that run.
+    /// Seconds after which the Folders tab's scan gives up.
     public static let timeLimit: TimeInterval = 10
-    /// The longest line restic can read: `bufio.Scanner`'s 64 KiB token limit, with room to spare. A longer line would
-    /// fail the whole backup ("token too long").
-    static let maxLineBytes = 60_000
-
     // MARK: Collapse
 
-    /// The marked items to pass to restic, sorted, with no item inside another. Dropped:
+    /// The marked items a backup skips, as the Folders tab lists and counts them, sorted, with no item inside another
+    /// (restic decides for itself as it walks; this is the same rule, worked out from Spotlight's list). Dropped:
     /// - anything not strictly inside one of `sources` (a source itself, or a folder holding one, is the person's own
     ///   choice and is never skipped whole);
     /// - anything that is, or sits under, a literal path in `exclusions` (globs are ignored: they say nothing exact);
@@ -72,59 +73,34 @@ public enum MarkedNotForBackup {
         return path
     }
 
-    // MARK: The exclude file
-
-    /// What `excludeFile` writes, and which paths it could and couldn't write.
-    public struct ExcludeFile: Sendable, Equatable {
-        /// One pattern per line, each ending in a newline; empty for no paths.
-        public var text: String
-        /// The paths the text excludes, in order.
-        public var written: [String]
-        /// The paths left out because no line could mean exactly them: they are backed up.
-        public var unrepresentable: [String]
+    /// The "Back up anyway" file restic reads (`RESTIC_BACKUP_MARKED_KEEP_FILE`): each entry trimmed of trailing slashes,
+    /// followed by a NUL, in the given order. NUL-terminated because it is the one byte a path can't hold, so a name
+    /// with a newline needs no escaping and nothing is a pattern. Entries must be absolute: the sheet adds only
+    /// absolute paths, and restic fails the backup on an entry that isn't, as a malformed file, rather than guess (it
+    /// could never match an item, so it would silently keep nothing). An empty entry is a bare NUL, which restic
+    /// ignores.
+    public static func keepFileData(_ backUpAnyway: [String]) -> Data {
+        var data = Data()
+        for path in backUpAnyway.map(trimmed) {
+            data.append(contentsOf: path.utf8)
+            data.append(0)
+        }
+        return data
     }
 
-    /// The file for `--exclude-file`, one literal pattern per path (`excludeLine`).
-    public static func excludeFile(_ paths: [String]) -> ExcludeFile {
-        var file = ExcludeFile(text: "", written: [], unrepresentable: [])
-        for path in paths {
-            if let line = excludeLine(for: path) {
-                file.text += line + "\n"
-                file.written.append(path)
-            } else {
-                file.unrepresentable.append(path)
-            }
+    /// The paths restic reports skipping (`RESTIC_BACKUP_MARKED_REPORT_FILE`), in the order reported: split at each
+    /// NUL, empty entries dropped. A last entry with no NUL after it is dropped too: restic appends each path and its
+    /// NUL together, so a partial one is a write cut short (the process was killed), and half a path names something
+    /// else. Each skipped item is reported once: restic's scanner (the second walk, only for the progress totals, left
+    /// out with `--no-scan`) skips the same items but writes nothing, so nothing here needs de-duplicating.
+    public static func reportedPaths(_ data: Data) -> [String] {
+        var paths: [String] = []
+        var start = data.startIndex
+        for index in data.indices where data[index] == 0 {
+            if index > start { paths.append(String(decoding: data[start..<index], as: UTF8.self)) }
+            start = data.index(after: index)
         }
-        return file
-    }
-
-    /// The exclude-file line that matches exactly `path`, or nil when there is none. restic 0.19.1 reads the file with
-    /// `readPatternsFromFiles` (`internal/filter/exclude.go`): split into lines by `bufio.Scanner` (`\n`, and a `\r`
-    /// before it dropped), `strings.TrimSpace`, a line starting with `#` skipped, then `os.Expand` with `$$` meaning `$`;
-    /// the pattern is then `filepath.Clean`ed and matched with `filepath.Match` per component (`internal/filter/filter.go`).
-    /// So:
-    /// - glob characters and the backslash are escaped (`DefaultExclusions.escapedGlob`), and every `$` is doubled;
-    /// - the path must be absolute (so no line starts with `#` or `!`) and already clean (no empty, `.` or `..`
-    ///   component), or `filepath.Clean` would change what it names;
-    /// - a newline or carriage return, or white space at the end (which `TrimSpace` would remove: the Unicode
-    ///   White_Space property, checked on the last scalar as Go does per rune), can't be written: nil;
-    /// - a line too long for the scanner would fail the backup: nil.
-    public static func excludeLine(for path: String) -> String? {
-        guard path.unicodeScalars.first == "/", path.unicodeScalars.count > 1,
-            !path.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }),
-            let last = path.unicodeScalars.last, !last.properties.isWhitespace,
-            // Split by scalar, as Go does: a "/" followed by a combining mark is one Character but still a separator.
-            path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-                .allSatisfy({ !$0.isEmpty && !$0.elementsEqual(".".unicodeScalars) && !$0.elementsEqual("..".unicodeScalars) })
-        else { return nil }
-        // `$` doubled per scalar too (`String.replacing` matches whole Characters, so it would miss "$" + a mark).
-        var doubled = String.UnicodeScalarView()
-        for scalar in DefaultExclusions.escapedGlob(path).unicodeScalars {
-            if scalar == "$" { doubled.append(scalar) }
-            doubled.append(scalar)
-        }
-        let line = String(doubled)
-        return line.utf8.count <= maxLineBytes ? line : nil
+        return paths
     }
 }
 
@@ -149,17 +125,28 @@ public protocol MarkedItemsFinding: Sendable {
     var gate: OneOutstandingGate { get }
 }
 
-/// One look for marked items within a plan's sources, within a bound: Spotlight's candidates, each checked to still
-/// carry the attribute (a stale index entry is dropped). The caller collapses the result for the plan.
+/// One look for marked items within a plan's sources, within a bound, for the Folders tab and its sheet: Spotlight's
+/// candidates, each checked to still carry the attribute (a stale index entry is dropped). The caller collapses the
+/// result for the plan. Backups don't use it: restic checks the attribute itself as it walks.
 public struct MarkedItemsScan: Sendable {
     public enum Result: Sendable, Equatable {
         /// The verified items, in Spotlight's order; empty is none (or none Spotlight could see).
         case found([String])
-        /// Too many results, too slow, or the query failed: nothing extra is skipped and nothing is recorded.
-        case gaveUp
+        /// Too many results, too slow, or the query failed: the Folders tab shows its line without a count.
+        case gaveUp(GiveUp)
         /// An earlier look is still outstanding past its deadline (Spotlight seems hung), so none was started: treated
-        /// like `gaveUp`, but the agent logs it once per episode rather than at every backup.
+        /// like `gaveUp`.
         case busy
+    }
+
+    /// Why a look gave up.
+    public enum GiveUp: Sendable, Equatable {
+        /// Spotlight couldn't make or run the query.
+        case queryFailed
+        /// More than the limit (`MarkedNotForBackup.resultLimit`).
+        case tooMany
+        /// The time limit passed, in the query or while checking what it found.
+        case outOfTime
     }
 
     public var finder: any MarkedItemsFinding
@@ -178,19 +165,18 @@ public struct MarkedItemsScan: Sendable {
         var seen = Set<String>()
         let scopes = sources.map(MarkedNotForBackup.trimmed).filter { seen.insert($0).inserted }
         guard !scopes.isEmpty else { return .found([]) }
-        guard case .found(let candidates) = finder.query(scopes: scopes, limit: limit), candidates.count <= limit else {
-            return .gaveUp
-        }
+        guard case .found(let candidates) = finder.query(scopes: scopes, limit: limit) else { return .gaveUp(.queryFailed) }
+        guard candidates.count <= limit else { return .gaveUp(.tooMany) }
         var verified: [String] = []
         for (index, path) in candidates.enumerated() {
-            if index % 256 == 0, isOutOfTime() { return .gaveUp }
+            if index % 256 == 0, isOutOfTime() { return .gaveUp(.outOfTime) }
             if finder.isMarked(path) { verified.append(path) }
         }
         return .found(verified)
     }
 
     /// Runs the scan on a thread of its own (the synchronous Spotlight query blocks it, so it stays off the
-    /// cooperative pool) and returns its result, or `.gaveUp` at `deadline` seconds, whichever comes first. A
+    /// cooperative pool) and returns its result, or `.gaveUp(.outOfTime)` at `deadline` seconds, whichever comes first. A
     /// synchronous `MDQueryExecute` can't be cut short from outside (an `MDQueryStop` from a run-loop timer on its own
     /// thread didn't end it early, tested on macOS 27), so a query still running at the deadline finishes on its own
     /// thread later and its result is discarded; it touches nothing but its own locals.
@@ -210,7 +196,7 @@ public struct MarkedItemsScan: Sendable {
         // The deadline has a thread of its own too (`OwnThread`): one on a GCD global queue waited for a free thread,
         // so on a busy few-core Mac it didn't bound the query at all (task 18).
         return await OwnThread.run(
-            named: "Restorey marked-items scan", qualityOfService: .utility, deadline: remaining, orElse: .gaveUp
+            named: "Restorey marked-items scan", qualityOfService: .utility, deadline: remaining, orElse: .gaveUp(.outOfTime)
         ) {
             let result = scan.run(sources: sources)
             // Only when the query has really returned: a timed-out look keeps the gate until then.
@@ -220,8 +206,8 @@ public struct MarkedItemsScan: Sendable {
     }
 }
 
-/// The Folders tab's sheet: each outer marked item with a "Back up anyway" checkbox, and the count its line shows. The same
-/// collapse as the agent's, so the sheet lists what a backup would skip.
+/// The Folders tab's sheet: each outer marked item with a "Back up anyway" checkbox, and the count its line shows. The
+/// same rule restic applies as it walks (`MarkedNotForBackup.collapse`), so the sheet lists what a backup would skip.
 public enum MarkedItemsList {
     public struct Row: Sendable, Equatable, Identifiable {
         public var path: String
@@ -258,7 +244,7 @@ public enum MarkedItemsList {
         }
     }
 
-    /// How many items a backup would skip: the count the agent records.
+    /// How many items a backup would skip: what restic reports, and the agent records, for the items Spotlight can see.
     public static func skippedCount(verified: [String], sources: [String], exclusions: [String], backUpAnyway: [String]) -> Int {
         MarkedNotForBackup.collapse(verified, sources: sources, exclusions: exclusions, backUpAnyway: backUpAnyway).count
     }
@@ -275,9 +261,24 @@ public enum MarkedItemsList {
     }
 }
 
-/// The words for items apps mark as not for backup, in the Folders tab and its sheet. Information, never a warning.
+/// The words for items apps mark as not for backup, in the Folders tab, its sheet and a backup's run log. Information,
+/// never a warning.
 public enum MarkedNotForBackupText {
     static let items = "items apps mark as not for backup"
+    /// Paths `skippedLogLine` names before it only counts the rest.
+    static let loggedPathLimit = 10
+
+    /// The run log's line for the items restic reported skipping: "Skipped 3 items apps mark as not for backup:
+    /// ~/Library/Caches/x, …" ("1 item"), the first ten paths with the home folder as `~`, then ", and N more". Nil
+    /// when none were skipped.
+    public static func skippedLogLine(_ paths: [String], home: URL) -> String? {
+        guard !paths.isEmpty else { return nil }
+        let what = paths.count == 1 ? "1 item apps mark as not for backup" : "\(paths.count) \(items)"
+        var line = "Skipped \(what): "
+            + paths.prefix(loggedPathLimit).map { displayPath($0, home: home) }.joined(separator: ", ")
+        if paths.count > loggedPathLimit { line += ", and \(paths.count - loggedPathLimit) more" }
+        return line
+    }
 
     /// "Also skipped: 1,145 items apps mark as not for backup" ("1 item"), the count grouped for `locale`; without a
     /// count (still checking, or the look gave up) or with none found, the same words without a number. When the plan

@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 @testable import RestoreyCore
 
@@ -36,7 +37,7 @@ struct BiggestAdditionsMeasurement {
         }
     }
 
-    @Test(.enabled(if: environment["RESTOREY_MEASURE_16D"] == "1"), .timeLimit(.minutes(30)))
+    @Test(.runsRestic(timeLimit: .seconds(1800)), .enabled(if: environment["RESTOREY_MEASURE_16D"] == "1"))
     func measureTheCostOfVerboseBackups() async throws {
         let restic = try ResticBinary.require()
         let root = URL(fileURLWithPath: try #require(Self.environment["RESTOREY_MEASURE_DIR"]), isDirectory: true)

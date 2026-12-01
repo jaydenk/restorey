@@ -2,7 +2,7 @@ import Darwin
 
 /// Other file systems mounted inside a plan's folders (fix, 23 Nov 2026).
 ///
-/// restic 0.19.1's `--one-file-system` skips everything inside another file system mounted under a source, but keeps
+/// restic 0.20.0's `--one-file-system` skips everything inside another file system mounted under a source, but keeps
 /// the mount-point folder itself (`RejectByDevice` in `internal/archiver/exclude.go`: "make sure we keep mountpoints").
 /// Saving that folder reads its metadata and extended attributes, which come from the mounted file system, and that
 /// read can fail: CoreDevice's DeviceFS (`~/Library/Developer/CoreDevice/DeviceFS`) lists a resource fork it then

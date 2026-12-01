@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import AgentCore
 import RestoreyCore
 
@@ -263,7 +264,7 @@ struct AgentStateAlertTests {
 
     /// A run that finds Full Disk Access missing raises it (and the failed backup) through the runner;
     /// the status change posts both, and the scheduler's tick re-notifies an hour later.
-    @Test func aRunWithoutFullDiskAccessIsPostedAndTheTickRepeatsIt() async throws {
+    @Test(.runsRestic) func aRunWithoutFullDiskAccessIsPostedAndTheTickRepeatsIt() async throws {
         let fixture = try await RunnerFixture.make()
         defer { fixture.remove() }
         fixture.fda.set(.missing)
@@ -295,7 +296,7 @@ struct AgentStateAlertTests {
     /// real backup and its maintenance, which take 30 to 65 s on a busy runner, so it matches the other real-restic
     /// fixture suites (3 minutes). The restic work stays real: the test's claim is that the backup and its
     /// maintenance complete, not only that the notifier is bypassed.
-    @Test(.timeLimit(.minutes(3)))
+    @Test(.runsRestic)
     func aHungNotifierHoldsNothingUp() async throws {
         let fixture = try await RunnerFixture.make()
         defer { fixture.remove() }
@@ -365,11 +366,12 @@ struct AgentStateAlertTests {
         #expect(!FileManager.default.fileExists(atPath: dir.state.path))
     }
 
-    /// With only state.json unreadable the plans are listed, stopped, but none of their alerts is posted.
+    /// With only state.json unreadable (a newer Restorey's: a corrupt one is set aside and backups carry on) the plans
+    /// are listed, stopped, but none of their alerts is posted.
     @Test func unreadableStatePostsNoPlanAlerts() async throws {
         let world = try await world()
         try await recordBackup(.failed(exitCode: 1, reason: "x"), in: world)
-        try Data("not json".utf8).write(to: world.dir.state)
+        try Data(#"{"schemaVersion": 99, "payload": {"plans": {}}}"#.utf8).write(to: world.dir.state)
         let state = await AgentState(directory: world.dir.url, secrets: InMemorySecretStore(), now: world.clock.function)
         #expect(await state.status().plans.first?.alerts == [.configurationError])
         await state.attach(notifier: world.notifier, log: { _ in })
