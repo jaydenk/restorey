@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import TestSupport
 @testable import AgentCore
-import RestoreyCore
+@testable import RestoreyCore
 
 /// Clearing restic's cache from Settings ▸ General (release design, "Clear restic's cache"): the agent empties the
 /// fixture's temporary cache folder only when no restic is running or waiting anywhere, holding every repository's
@@ -170,11 +170,12 @@ struct CacheClearRunnerTests {
             }
         }
         await started.wait()
+        let callsBefore = held.calls
 
         let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .scheduled) }
-        try await f.waitForPhase { $0.isRunning }
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(!held.calls.contains { $0.hasPrefix("backup") }, "restic hasn’t started")
+        // The backup's turn is queued behind the hold.
+        #expect(await eventually { await queues.pendingKeyCount == 1 })
+        #expect(held.calls == callsBefore, "no restic call at all while the hold lasts")
 
         release.open()
         #expect(await clear.value != nil)
@@ -182,7 +183,52 @@ struct CacheClearRunnerTests {
             Issue.record("expected the backup to run once the hold ended")
             return
         }
-        #expect(held.calls.contains { $0.hasPrefix("backup") })
+        #expect(held.calls.dropFirst(callsBefore.count).first?.hasPrefix("backup") == true)
+    }
+
+    /// A turn queued or running with no restic in it (nothing supervised) is enough to refuse.
+    @Test func aQueuedTurnWithNoProcessRefusesIt() async throws {
+        let f = try await RunnerFixture.make(createRepository: false)
+        defer { f.remove() }
+        let marker = try Self.marker(f)
+        let started = Gate(), release = Gate()
+        let turn = await f.dependencies.queues.enqueue(repository: "elsewhere") {
+            started.open()
+            await release.wait()
+        }
+        await started.wait()
+        #expect(await f.supervisor.all().isEmpty)
+
+        #expect(await Self.error { _ = try await f.state.clearResticCache() } == .cacheBusy)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        release.open()
+        await turn.value()
+        _ = try await f.state.clearResticCache()
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    /// An entry that can't be removed: the rest goes, the size is measured again, the agent log says what was freed and
+    /// how many items stayed, and the caller gets the failure naming them.
+    @Test func aPartialClearLogsWhatWasFreed() async throws {
+        let f = try await RunnerFixture.make(createRepository: false)
+        defer { f.remove() }
+        _ = try Self.marker(f)
+        let sealed = f.cache.appendingPathComponent("sealed", isDirectory: true)
+        try FileManager.default.createDirectory(at: sealed, withIntermediateDirectories: true)
+        try Data(count: 40).write(to: sealed.appendingPathComponent("inside"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sealed.path) }
+
+        let error = await Self.error { _ = try await f.state.clearResticCache() }
+        guard case .operationFailed(let sentence)? = error else {
+            Issue.record("expected the partial failure, got \(String(describing: error))")
+            return
+        }
+        #expect(sentence.contains("sealed"))
+        #expect(try Self.contents(f.cache) == ["sealed"])
+        let freed = DisplayFormat.size(10, locale: Locale(identifier: "en_AU"))
+        #expect(f.agentLog.value.contains("Cleared part of restic’s cache: freed \(freed); 1 item couldn’t be removed"))
+        #expect(await f.state.status().resticCacheBytes != nil, "measured again")
     }
 
     @Test func aConfigErrorOrADrainRefusesIt() async throws {

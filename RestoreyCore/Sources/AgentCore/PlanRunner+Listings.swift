@@ -75,7 +75,8 @@ extension PlanRunner {
     /// can start in between. Every restic the runner starts runs inside such a turn; inside the hold the clear also refuses
     /// when `SupervisedProcesses` still has a live restic, for restic started any other way. An upload speed test runs
     /// `networkQuality`, never restic, so one in flight doesn't refuse it. An entry that can't be removed fails the call
-    /// with its name (`CacheClear.Incomplete`), having removed the rest and measured again.
+    /// with its name (`CacheClear.Incomplete`), having removed the rest and measured again; the agent log then says what
+    /// was freed and how many items stayed.
     public func clearResticCache() async throws {
         let directory = deps.cacheDirectory
         let supervisor = deps.supervisor
@@ -93,7 +94,13 @@ extension PlanRunner {
         case .success(let freed):
             deps.agentInfo("Cleared restic’s cache: freed \(DisplayFormat.size(freed, locale: Self.listingsLogLocale))")
         case .failure(let error):
-            // Logged with the refusal by the XPC service (`respond`).
+            if let incomplete = error as? CacheClear.Incomplete {
+                let count = incomplete.paths.count
+                let freed = DisplayFormat.size(incomplete.freed, locale: Self.listingsLogLocale)
+                deps.agentLog(
+                    "Cleared part of restic’s cache: freed \(freed); \(count) \(count == 1 ? "item" : "items") couldn’t be removed")
+            }
+            // The sentence itself is logged with the refusal by the XPC service (`respond`).
             throw AgentError.operationFailed("\(error)")
         }
     }

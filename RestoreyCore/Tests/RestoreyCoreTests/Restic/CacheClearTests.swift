@@ -97,4 +97,39 @@ struct CacheClearTests {
         #expect(try contents(cache) == ["locked"], "the rest is removed")
         #expect(try contents(locked) == ["stuck"])
     }
+
+    /// A sub-folder that can't be opened is reported as not removed, never counted as removed.
+    @Test func aSubfolderThatCannotBeListedIsReported() throws {
+        let (root, cache, _) = try makeRoot()
+        let sealed = cache.appendingPathComponent("sealed", isDirectory: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sealed.path)
+            try? fm.removeItem(at: root)
+        }
+        try write(40, to: "sealed/inside", in: cache)
+        try write(9, to: "other/gone", in: cache)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
+
+        #expect {
+            try CacheClear.clear(cache)
+        } throws: { error in
+            guard let incomplete = error as? CacheClear.Incomplete else { return false }
+            return incomplete.freed == 9 && incomplete.paths == ["sealed"] && "\(incomplete)".contains("sealed")
+        }
+        #expect(try contents(cache) == ["sealed"], "the rest is removed")
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sealed.path)
+        #expect(try contents(sealed) == ["inside"], "what it holds is untouched")
+    }
+
+    /// The folder itself a link: refused, and neither the link nor what it points to is touched.
+    @Test func aFolderThatIsALinkIsRefused() throws {
+        let (root, cache, outside) = try makeRoot()
+        defer { try? fm.removeItem(at: root) }
+        try write(5, to: "keep", in: outside)
+        try fm.removeItem(at: cache)
+        try fm.createSymbolicLink(at: cache, withDestinationURL: outside)
+
+        #expect(throws: CacheClear.Unreadable.self) { try CacheClear.clear(cache) }
+        #expect(try contents(outside) == ["keep"])
+    }
 }
