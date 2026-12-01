@@ -30,7 +30,7 @@ GitHub environment that only `main` and release tags can read.
 2. Enter your email address and a common name (for example `Restorey Developer ID`), leave the CA email blank, choose
    "Saved to disk" and save the request file. This also creates the private key in your login keychain, so do the
    rest of this step on the same Mac.
-3. Sign in at developer.apple.com and go to Certificates, Identifiers & Profiles ▸ Certificates ▸ + .
+3. Sign in at developer.apple.com and go to Certificates, Identifiers & Profiles ▸ Certificates ▸ +.
 4. Choose the Developer ID Application certificate type, using the G2 Sub-CA option, and continue.
 5. Upload the request file from step 2, continue, then download the `.cer` file.
 6. Open the `.cer` file (double-click it) so it is added to your login keychain.
@@ -39,8 +39,9 @@ GitHub environment that only `main` and release tags can read.
 8. In Keychain Access, select the login keychain and the My Certificates category. Expand the Developer ID
    Application certificate so its private key shows underneath, select the certificate, and choose File ▸ Export
    Items. Save it as `DeveloperID.p12`, in the .p12 format.
-9. When asked for a password, use a new random one, for example the output of `openssl rand -base64 24`. Store the
-   password in your password manager straight away. CI needs it later as `DEVELOPER_ID_P12_PASSWORD`.
+9. When asked for a password, use a new random one: run `openssl rand -base64 24 | pbcopy`, which puts it on the
+   clipboard without printing it, then paste it into Keychain Access's export dialog and into your password manager
+   straight away. CI needs it later as `DEVELOPER_ID_P12_PASSWORD`.
 
 ### b. The App IDs
 
@@ -52,7 +53,7 @@ GitHub environment that only `main` and release tags can read.
 
 ### c. The two provisioning profiles
 
-1. Go to Certificates, Identifiers & Profiles ▸ Profiles ▸ + .
+1. Go to Certificates, Identifiers & Profiles ▸ Profiles ▸ +.
 2. Choose the Developer ID distribution type for macOS, and continue.
 3. Select the App ID `com.jaydenkerr.restorey`, continue, and select the Developer ID Application certificate from
    (a). Name the profile exactly `Restorey Developer ID`, then generate and download it.
@@ -81,8 +82,9 @@ The environment is what stops a workflow on any other branch, or in a pull reque
 material.
 
 1. On GitHub, open `jaydenk/restorey` and go to Settings ▸ Environments ▸ New environment. Name it `release`.
-2. In the environment, under Deployment branches and tags, choose the selected branches and tags option, then add a branch rule
-   `main` and a tag rule `v*`. `main` is allowed because a manually started run (a dry run) runs from a branch.
+2. In the environment, under Deployment branches and tags, choose the selected branches and tags option, then add a
+   branch rule `main` and a tag rule `v*`. `main` is allowed because a manually started run (a dry run) runs from a
+   branch.
 3. Add these seven environment secrets, one at a time. For the three files, put the file's base64 on the clipboard
    with `base64 -i <file> | pbcopy`, then paste it into the secret's value. Don't paste any secret into a terminal
    command line, a chat or a document.
@@ -101,8 +103,8 @@ material.
 
 ### f. Clean up
 
-1. Delete `DeveloperID.p12` and the `.p8` file from Downloads and anywhere else you saved them. The certificate and
-   its private key stay in your login keychain, which is what local runs use.
+1. Delete `DeveloperID.p12` and the `.p8` file from Downloads and anywhere else you saved them, and empty the Trash.
+   The certificate and its private key stay in your login keychain, which is what local runs use.
 2. Keep the `.p12` password and the `.p8` file (or an encrypted copy of it) in your password manager, so a lost
    secret can be replaced without issuing a new certificate or key. Apple will not show the `.p8` again.
 3. Run `security find-identity -v -p codesigning` and confirm the Developer ID identity is still listed, and check
@@ -148,7 +150,8 @@ identity in your keychain and the profiles in `~/Library/Developer/Xcode/UserDat
 the notary key from three environment variables.
 
 1. Have the `.p8` file somewhere on this Mac. Use the copy from your password manager and delete it afterwards.
-2. In the repository, with a clean working tree, set the variables in your shell. The script takes no secret as an argument:
+2. In the repository, with a clean working tree, set the variables in your shell. The script
+   takes no secret as an argument:
 
    ```sh
    export NOTARY_KEY_PATH=/path/to/AuthKey_XXXXXXXXXX.p8
@@ -182,9 +185,9 @@ Act on the part that leaked, then replace its secrets. Don't wait to find out wh
 - **The certificate or its `.p12` (or the `.p12` password together with the file):** at developer.apple.com, go to
   Certificates ▸ the Developer ID Application certificate ▸ Revoke. Then do the whole of setup (a), (c), (e) and (f)
   again, and run a dry run.
-- **The notary API key (the `.p8` file):** in App Store Connect, go to Users and Access ▸ Integrations ▸ Team Keys and
-  revoke `restorey-notary`. Then repeat (d), replace `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`
-  in the environment, and run a dry run.
+- **The notary API key (the `.p8` file):** in App Store Connect, go to Users and Access ▸ Integrations ▸ Team Keys
+  and revoke `restorey-notary`. Then repeat (d), replace `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and
+  `NOTARY_ISSUER_ID` in the environment, and run a dry run.
 - **A provisioning profile:** a profile on its own can't sign anything. Regenerate it as in (c) and replace its secret
   if you want it out of circulation.
 
