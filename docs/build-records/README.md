@@ -22,3 +22,10 @@ Per-task briefs, reports, review diffs, CI logs and screenshots were working fil
   atomic first backup, CI test log, the 30-minute hung-backup cap, new defaults for existing plans).
   - `progress.md`: the ledger, every `Ruling:`, the deferred minors and the final review.
   - `constraints.md`: the rules every task followed.
+- `2026-11-21-upload-limit/`: the upload limit redesign (Mac-wide percentage of the measured upload, the window, the
+  daily speed test). `progress.md`: the ledger, rebuilt from the session transcript (1 Dec 2026).
+- `2026-11-23-visual-polish/`: the visual polish pass.
+  - `rulings-and-deferred-minors.md`: every `Ruling:` and deferred minor from the ledger.
+  - `live-check.md`: the owner's live look.
+- `2026-11-27-backup-robustness/`: backup robustness, the marked-items restic patch, the folder-listings check and the
+  test-suite fix (PR #5). `README.md` lists the parts; the two ledgers were rebuilt from the session transcript.
