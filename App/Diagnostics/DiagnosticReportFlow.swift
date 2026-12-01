@@ -32,18 +32,21 @@ enum DiagnosticReportFlow {
 
         // The plans and the history from the agent; any failure leaves them out (`plans.json` says so).
         let history = try? await supervisor.connection.history(nil, timeout: historyTimeLimit).get()
-        let plans = DiagnosticReport.PlansExtract(
-            status: supervisor.status ?? supervisor.lastKnownStatus, history: history)
+        let status = supervisor.status ?? supervisor.lastKnownStatus
+        let plans = DiagnosticReport.PlansExtract(status: status, history: history)
+        let unavailable = DiagnosticReport.PlansUnavailable(status: status)
+        // `hostName`, not `Host.current()`, which can wait on name resolution on the main actor.
         let summary = DiagnosticReport.summary(
             diagnostics: StatusItemController.diagnosticsText(supervisor), model: macModel(),
-            macName: Host.current().localizedName ?? "unknown")
+            macName: ProcessInfo.processInfo.hostName)
         let logs = supervisor.identity.logsDirectory()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
         do {
             try await Task.detached {
                 try await write(
-                    try DiagnosticReport.entries(logs: logs, summary: summary, plans: plans, now: now, home: home),
+                    try DiagnosticReport.entries(
+                        logs: logs, summary: summary, plans: plans, unavailable: unavailable, now: now, home: home),
                     to: destination)
             }.value
         } catch {
@@ -75,16 +78,18 @@ enum DiagnosticReportFlow {
         return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    /// Writes `entries` into a folder named as the zip, under a new 0700 folder in the temporary directory, zips it with
-    /// `ditto` and moves the zip to `destination` (the save panel has already asked about replacing a file there). The
-    /// staging folder is removed whatever happens, and `destination` is only touched by that last move, so a failure
-    /// leaves no partial file.
+    /// Writes `entries` into a folder named as the zip, under a staging folder (0700) on `destination`'s volume
+    /// (`itemReplacementDirectory`), zips it with `ditto` and renames the zip to `destination` (the save panel has
+    /// already asked about replacing a file there). The staging folder is removed whatever happens. `destination` is
+    /// only touched by that last step, a rename within one volume, so a failure before or during it leaves no partial
+    /// file there; a file being replaced stays as it was until then.
     nonisolated private static func write(_ entries: [DiagnosticReport.Entry], to destination: URL) async throws {
         let fm = FileManager.default
-        let staging = fm.temporaryDirectory
-            .appendingPathComponent("Restorey-report-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let staging = try fm.url(
+            for: .itemReplacementDirectory, in: .userDomainMask,
+            appropriateFor: destination.deletingLastPathComponent(), create: true)
         defer { try? fm.removeItem(at: staging) }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staging.path)
 
         let name = destination.deletingPathExtension().lastPathComponent
         let folder = staging.appendingPathComponent(name.isEmpty ? "Restorey Diagnostics" : name, isDirectory: true)
@@ -102,7 +107,8 @@ enum DiagnosticReportFlow {
         }
     }
 
-    /// `/usr/bin/ditto -c -k --keepParent <folder> <zip>`, run directly (no shell). Its error output goes to a file, so a
+    /// `/usr/bin/ditto -c -k --norsrc --noextattr --keepParent <folder> <zip>`, run directly (no shell): no resource
+    /// forks or extended attributes, so no AppleDouble (`._`) entries go into the zip (`man ditto`). Its error output goes to a file, so a
     /// long message can't fill a pipe and stall it, and becomes the error's reason when it fails.
     nonisolated private static func ditto(_ folder: URL, to zip: URL, errors: URL) async throws {
         guard FileManager.default.createFile(atPath: errors.path, contents: nil) else {
@@ -112,7 +118,7 @@ enum DiagnosticReportFlow {
         defer { try? errorFile.close() }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-c", "-k", "--keepParent", folder.path, zip.path]
+        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", folder.path, zip.path]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = errorFile

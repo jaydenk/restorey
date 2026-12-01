@@ -156,13 +156,14 @@ Those include the names and paths of files and folders the logs mention, your re
 the Wi-Fi names in your network settings and this Mac’s name. It never holds passwords, access keys or check-in URLs.
 Read the file before you post it anywhere public." Then a save panel (Downloads, `Restorey Diagnostics <date>.zip`),
 then the file shown in Finder and an alert with Open GitHub Issues. In the zip: `summary.txt` (what Copy Diagnostics
-copies, with the Mac's model and name), `agent.log` and `app.log` with their rotated files, the run logs started in the
-last 14 days (by the time in each file's name), the MetricKit crash and hang reports (`diagnostics/*.json`), and
-`plans.json`, made for the report: the plans, the network settings and the last 14 days of run history, from the
-background process. If it doesn't answer within 5 seconds, `plans.json` says so and the logs are saved anyway. In
-every file your home folder is written `~` and the user name and password in any address are removed; passwords, keys
-and check-in URLs are absent because the logs are never written with them (a test builds a report from logs written
-with each kind and fails if one is there). A link in the logs folder is never followed.
+copies, with the Mac's model and name), `agent.log` and `app.log` with those of their rotated files changed in the last
+14 days, the run logs started in the last 14 days (by the time in each file's name), the MetricKit crash and hang
+reports (`diagnostics/*.json`), and `plans.json`, made for the report: the plans, the network settings and the last 14
+days of run history, from the background process. If it doesn't answer within 5 seconds, or can't read its settings,
+`plans.json` says which and the logs are saved anyway. In every file your home folder is written `~` and the user name
+and password in any address are removed; passwords, keys and check-in URLs are absent because the logs are never
+written with them (a test builds a report from logs written with each kind and fails if one is there). A link in the
+logs folder is never followed.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
 

@@ -31,8 +31,6 @@ public enum DiagnosticReport {
     public static let savedTitle = "The report is saved."
     public static let openIssuesButtonTitle = "Open GitHub Issues"
     public static let failedTitle = "Restorey couldn’t create the report."
-    /// `plans.json` when the agent didn't answer.
-    static let plansUnavailable = "Restorey’s background process didn’t answer, so the plans aren’t included."
 
     /// "Restorey Diagnostics 2026-12-01.zip", the date where the person is.
     public static func defaultFileName(now: Date, timeZone: TimeZone) -> String {
@@ -117,15 +115,37 @@ public enum DiagnosticReport {
         }
     }
 
-    /// Everything that goes in the zip, already redacted. `plans` nil: the agent didn't answer.
+    /// Why `plans.json` holds no plans, and the sentence it says instead.
+    public enum PlansUnavailable: Sendable, Equatable {
+        /// No status, or no history within the time limit.
+        case noAnswer
+        /// The agent answered, but `config.json` couldn't be read (its status has no network settings).
+        case settingsUnreadable
+
+        /// From the status the app has, when no extract could be made.
+        public init(status: AgentStatus?) {
+            self = status != nil && status?.network == nil ? .settingsUnreadable : .noAnswer
+        }
+
+        var sentence: String {
+            switch self {
+            case .noAnswer: "Restorey’s background process didn’t answer, so the plans aren’t included."
+            case .settingsUnreadable: "Restorey’s settings couldn’t be read, so the plans aren’t included."
+            }
+        }
+    }
+
+    /// Everything that goes in the zip, already redacted. `plans` nil: `plans.json` says `unavailable`'s sentence.
     ///
-    /// `summary.txt`; `agent.log`, `app.log` and their rotated files (`agent.log.1`…); `runs/<plan>/<stamp>-<op>.log`
-    /// whose UTC stamp is within `days` of `now` (the name's stamp, not the file's modification date); every
+    /// `summary.txt`; `agent.log`, `app.log` and those of their rotated files (`agent.log.1`…) last changed within `days`
+    /// of `now`; `runs/<plan>/<stamp>-<op>.log` whose UTC stamp is within `days` of `now` (the name's stamp, not the
+    /// file's modification date); every
     /// `diagnostics/*.json`; `plans.json`. Plain files and folders only: a symbolic link anywhere in the logs folder is
     /// never followed. Bytes that aren't UTF-8 are replaced, not a reason to leave a file out. A file that can't be
     /// read (removed by a rotation meanwhile) is left out.
     public static func entries(
-        logs: URL, summary: String, plans: PlansExtract?, now: Date, home: String
+        logs: URL, summary: String, plans: PlansExtract?, unavailable: PlansUnavailable = .noAnswer, now: Date,
+        home: String
     ) throws -> [Entry] {
         let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
         func entry(_ path: String, _ text: String) -> Entry {
@@ -137,7 +157,11 @@ public enum DiagnosticReport {
 
         var out = [entry("summary.txt", summary)]
         let top = plainNames(in: logs, kind: S_IFREG).filter { name in
-            ["agent.log", "app.log"].contains { name == $0 || name.hasPrefix("\($0).") }
+            ["agent.log", "app.log"].contains { current in
+                // A rotated file last written before the cutoff holds nothing from the last `days`.
+                name == current || name.hasPrefix("\(current).")
+                    && (modificationDate(logs.appendingPathComponent(name)) ?? .distantPast) >= cutoff
+            }
         }
         out += top.compactMap(file)
 
@@ -154,11 +178,11 @@ public enum DiagnosticReport {
         out += plainNames(in: diagnostics, kind: S_IFREG).filter { $0.hasSuffix(".json") }
             .compactMap { file("diagnostics/\($0)") }
 
-        out.append(entry("plans.json", try plansJSON(plans, cutoff: cutoff)))
+        out.append(entry("plans.json", try plansJSON(plans, unavailable: unavailable, cutoff: cutoff)))
         return out
     }
 
-    private static func plansJSON(_ plans: PlansExtract?, cutoff: Date) throws -> String {
+    private static func plansJSON(_ plans: PlansExtract?, unavailable: PlansUnavailable, cutoff: Date) throws -> String {
         let encoder = JSONEncoder()
         // Slashes as they are, so `redact` sees every `://`.
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -168,7 +192,7 @@ public enum DiagnosticReport {
             plans.history = plans.history.filter { $0.startedAt >= cutoff }
             data = try encoder.encode(plans)
         } else {
-            data = try encoder.encode(["unavailable": plansUnavailable])
+            data = try encoder.encode(["unavailable": unavailable.sentence])
         }
         return String(decoding: data, as: UTF8.self)
     }
@@ -190,6 +214,14 @@ public enum DiagnosticReport {
               let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         else { return [] }
         return names.filter { isPlain(folder.appendingPathComponent($0), kind: kind) }.sorted()
+    }
+
+    /// When the file itself (not a link's target) last changed.
+    private static func modificationDate(_ url: URL) -> Date? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        let time = info.st_mtimespec
+        return Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_nsec) / 1_000_000_000)
     }
 
     private static func isPlain(_ url: URL, kind: mode_t) -> Bool {

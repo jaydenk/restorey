@@ -51,9 +51,10 @@ import Testing
 
     static func entries(
         _ logs: URL, summary: String = "Restorey 0.1.0 (1)", plans: DiagnosticReport.PlansExtract? = extract(),
-        now: Date = now
+        unavailable: DiagnosticReport.PlansUnavailable = .noAnswer, now: Date = now
     ) throws -> [String: String] {
-        let entries = try DiagnosticReport.entries(logs: logs, summary: summary, plans: plans, now: now, home: home)
+        let entries = try DiagnosticReport.entries(
+            logs: logs, summary: summary, plans: plans, unavailable: unavailable, now: now, home: home)
         #expect(Set(entries.map(\.path)).count == entries.count, "no path twice")
         return Dictionary(uniqueKeysWithValues: entries.map { ($0.path, String(decoding: $0.data, as: UTF8.self)) })
     }
@@ -222,9 +223,17 @@ import Testing
                 origin: .created, hostLabel: "pepper", sources: ["\(Self.home)"], exclusions: [], now: Self.now),
         ])
         let entries = try Self.entries(logs, plans: plans)
-        #expect(entries.keys.contains("agent.log"))
-        #expect(entries.keys.contains("app.log"))
-        #expect(entries.keys.contains { $0.hasPrefix("runs/") })
+        // The careless lines did reach each file (their non-secret parts), so an empty file can't pass.
+        let run = try #require(entries.first { $0.key.hasPrefix("runs/") }?.value)
+        for text in [try #require(entries["agent.log"]), run] {
+            for marker in ["password=", "AWS_ACCESS_KEY_ID=", "AWS_SECRET_ACCESS_KEY=", "B2_ACCOUNT_KEY=",
+                           "pinging https://hc-ping.com/", "opening rest:https://host/repo"] {
+                #expect(text.contains(marker), "\(marker)")
+            }
+        }
+        let app = try #require(entries["app.log"])
+        #expect(app.contains("pinging https://hc-ping.com/"))
+        #expect(app.contains("opening rest:https://host/repo"))
         for (path, text) in entries {
             for secret in secrets {
                 #expect(!text.contains(secret), "\(path) holds a secret")
@@ -241,6 +250,54 @@ import Testing
         #expect(Set(entries.keys) == ["summary.txt", "agent.log", "app.log", "plans.json"])
         let plans = try JSONDecoder().decode([String: String].self, from: Data(try #require(entries["plans.json"]).utf8))
         #expect(plans == ["unavailable": "Restorey’s background process didn’t answer, so the plans aren’t included."])
+    }
+
+    /// The agent answered, but its status has no settings: `config.json` couldn't be read, which is a different reason.
+    @Test func withUnreadableSettingsThePlansSaySo() throws {
+        let logs = try Self.logsFolder()
+        defer { try? FileManager.default.removeItem(at: logs) }
+        try Self.write("agent.log", to: logs.appendingPathComponent("agent.log"))
+
+        let entries = try Self.entries(logs, plans: nil, unavailable: .settingsUnreadable)
+        #expect(Set(entries.keys) == ["summary.txt", "agent.log", "plans.json"])
+        let plans = try JSONDecoder().decode([String: String].self, from: Data(try #require(entries["plans.json"]).utf8))
+        #expect(plans == ["unavailable": "Restorey’s settings couldn’t be read, so the plans aren’t included."])
+    }
+
+    /// Why the plans are missing, from what the app has: no status is no answer; a status without network settings is
+    /// unreadable settings; a status with them (the history didn't come) is no answer.
+    @Test func whyThePlansAreMissingComesFromTheStatus() {
+        let readable = AgentStatus(
+            plans: [], configError: nil, fdaMissing: nil, generatedAt: Self.now, network: .defaults)
+        let unreadable = AgentStatus(
+            plans: [], configError: "config.json is damaged", fdaMissing: nil, generatedAt: Self.now, network: nil)
+        #expect(DiagnosticReport.PlansUnavailable(status: nil) == .noAnswer)
+        #expect(DiagnosticReport.PlansUnavailable(status: unreadable) == .settingsUnreadable)
+        #expect(DiagnosticReport.PlansUnavailable(status: readable) == .noAnswer)
+    }
+
+    /// The current `agent.log` and `app.log` always go in; a rotated one last changed before the 14 days is left out,
+    /// as the alert says the logs are the last 14 days'.
+    @Test func aRotatedLogOlderThanFourteenDaysIsLeftOut() throws {
+        let logs = try Self.logsFolder()
+        defer { try? FileManager.default.removeItem(at: logs) }
+        let fm = FileManager.default
+        let dates: [String: Date] = [
+            "agent.log": Self.now.addingTimeInterval(-30 * Self.day),
+            "app.log": Self.now.addingTimeInterval(-30 * Self.day),
+            "agent.log.1": Self.now.addingTimeInterval(-2 * Self.day),
+            "agent.log.2": Self.now.addingTimeInterval(-15 * Self.day),
+            "app.log.1": Self.now.addingTimeInterval(-14 * Self.day + 60),
+            "app.log.2": Self.now.addingTimeInterval(-20 * Self.day),
+        ]
+        for (name, date) in dates {
+            let url = logs.appendingPathComponent(name)
+            try Self.write(name, to: url)
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+
+        let entries = try Self.entries(logs)
+        #expect(Set(entries.keys) == ["summary.txt", "agent.log", "app.log", "agent.log.1", "app.log.1", "plans.json"])
     }
 
     @Test func aLinkInTheLogsFolderIsNeverFollowed() throws {
