@@ -202,9 +202,9 @@ final class AgentConnection {
         return await statusCall(timeout: .seconds(60)) { $0.removeEarlierSnapshotsAfterNextBackup(data, withReply: $1) }
     }
 
-    /// One plan's run records, or every plan's when `planID` is nil, newest first.
-    func history(_ planID: UUID?) async -> Result<[RunRecord], AgentCallError> {
-        await call([RunRecord].self, timeout: .seconds(10)) { $0.history(planID?.uuidString, withReply: $1) }
+    /// One plan's run records, or every plan's when `planID` is nil, newest first. The diagnostic report waits less.
+    func history(_ planID: UUID?, timeout: Duration = .seconds(10)) async -> Result<[RunRecord], AgentCallError> {
+        await call([RunRecord].self, timeout: timeout) { $0.history(planID?.uuidString, withReply: $1) }
     }
 
     /// The plan's secrets for the recovery kit. Hold the reply only while the kit is shown.

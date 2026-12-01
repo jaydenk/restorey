@@ -3,8 +3,9 @@ import RestoreyCore
 import SwiftUI
 
 /// Settings → General (UI design §6.1, mockup `v0.1-settings.html`): open at login and Full Disk Access with their
-/// fixes, the background agent and its version, the logs folder, and the note shown while the menu bar icon is
-/// hidden. The words are `SettingsGeneral`'s. The notifications permission is in Settings → Notifications.
+/// fixes, the background agent and its version, the logs folder with Create Diagnostic Report…, and the note shown while
+/// the menu bar icon is hidden. The words are `SettingsGeneral`'s. The notifications permission is in Settings →
+/// Notifications.
 ///
 /// What the user can change elsewhere (Login Items, Full Disk Access in System Settings) is read again whenever
 /// Restorey comes back to the front.
@@ -40,8 +41,11 @@ struct GeneralPane: View {
                              perform: perform)
                 }
                 LabeledContent("Logs") {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([supervisor.identity.logsDirectory()])
+                    HStack {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([supervisor.identity.logsDirectory()])
+                        }
+                        Button(GeneralAction.createDiagnosticReport.buttonTitle) { perform(.createDiagnosticReport) }
                     }
                 }
             }
@@ -126,6 +130,8 @@ enum GeneralActionRunner {
             supervisor.restartAgent()
         case .openLoginItems:
             supervisor.openLoginItems()
+        case .createDiagnosticReport:
+            await DiagnosticReportFlow.run(supervisor: supervisor)
         }
     }
 }

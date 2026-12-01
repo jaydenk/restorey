@@ -61,6 +61,11 @@ struct SettingsGeneralTests {
         #expect(GeneralAction.openLoginItems.buttonTitle == "Open System Settings")
     }
 
+    /// The Logs row's second button, named as the Help menu's item (release design, "Diagnostic report").
+    @Test func theLogsRowCreatesADiagnosticReport() {
+        #expect(GeneralAction.createDiagnosticReport.buttonTitle == "Create Diagnostic Report…")
+    }
+
     /// `requiresApproval`: the user switched Restorey off in Login Items, and only they can switch it back on.
     @Test func openAtLogin() {
         #expect(SettingsGeneral.openAtLogin(.enabled) == .init(isOn: true, note: nil))

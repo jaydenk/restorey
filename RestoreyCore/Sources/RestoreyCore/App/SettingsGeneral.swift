@@ -9,6 +9,8 @@ public enum GeneralAction: Sendable, Equatable {
     case openNotificationSettings
     case restartAgent
     case openLoginItems
+    /// The Logs row's second button: the Help menu's "Create Diagnostic Report…" (`DiagnosticReport`).
+    case createDiagnosticReport
 
     /// The menu's words for the same fixes (`BannerAction.buttonTitle`).
     public var buttonTitle: String {
@@ -18,6 +20,7 @@ public enum GeneralAction: Sendable, Equatable {
         case .openNotificationSettings: BannerAction.turnOnNotifications.buttonTitle
         case .restartAgent: BannerAction.restartAgent.buttonTitle
         case .openLoginItems: BannerAction.openLoginItems.buttonTitle
+        case .createDiagnosticReport: DiagnosticReport.menuItemTitle
         }
     }
 }

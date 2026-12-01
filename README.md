@@ -116,7 +116,7 @@ The main window:
 Settings:
 
 - **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, and the logs
-  folder. While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
+  folder, with Show in Finder and Create Diagnostic Report… (below). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
   Restorey's icon and name and "Drag this into the list, then switch it on.", and Open System Settings; once it is on,
   it is one row with a green tick and "Full Disk Access is on".
 - **Notifications**: switches for Backup started, Backup finished and Problems with backups (each applies as it is
@@ -148,6 +148,21 @@ output. No secret is copied, so no Touch ID is asked: the password is
 repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
 apps mark as not for backup, a comment says the copied command doesn't (that needs files Restorey makes for each
 backup). Only the backup is copied, not `forget`, `prune` or `check`.
+
+**Create Diagnostic Report…**, in the Help menu and beside Logs in Settings → General, saves a zip file for you to
+attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.
+Nothing is sent anywhere. It holds Restorey’s logs from the last 14 days, crash reports and your plans’ settings.
+Those include the names and paths of files and folders the logs mention, your repository addresses and bucket names,
+the Wi-Fi names in your network settings and this Mac’s name. It never holds passwords, access keys or check-in URLs.
+Read the file before you post it anywhere public." Then a save panel (Downloads, `Restorey Diagnostics <date>.zip`),
+then the file shown in Finder and an alert with Open GitHub Issues. In the zip: `summary.txt` (what Copy Diagnostics
+copies, with the Mac's model and name), `agent.log` and `app.log` with their rotated files, the run logs started in the
+last 14 days (by the time in each file's name), the MetricKit crash and hang reports (`diagnostics/*.json`), and
+`plans.json`, made for the report: the plans, the network settings and the last 14 days of run history, from the
+background process. If it doesn't answer within 5 seconds, `plans.json` says so and the logs are saved anyway. In
+every file your home folder is written `~` and the user name and password in any address are removed; passwords, keys
+and check-in URLs are absent because the logs are never written with them (a test builds a report from logs written
+with each kind and fails if one is there). A link in the logs folder is never followed.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
 
@@ -374,7 +389,9 @@ Style, Delete, Select All), a Window menu (Minimise, Zoom, Close, Bring All to F
 window that doesn't allow them, and there are no tab items: every window opts out of tabbing and full screen) and a
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
 the README's "Using Restorey" section on GitHub (<https://github.com/jaydenk/restorey#using-restorey>): Restorey has
-no Help Book, and the repository is public. The About panel shows the copyright line and `App/Credits.rtf`, which
+no Help Book, and the repository is public. "Create Diagnostic Report…" under it makes the report described in
+"Using Restorey" (`DiagnosticReport`, `DiagnosticReportFlow`); it is dimmed in a copy outside `/Applications`, which
+has no background process to ask. The About panel shows the copyright line and `App/Credits.rtf`, which
 carries restic's BSD 2-Clause licence (verbatim from its v0.20.0 LICENSE), a line saying restic is Restorey's own
 build with one change, and the EFF word list's attribution;
 `scripts/verify-bundle.sh` checks both are in every build, Release included. Each kind of window (setup, the main

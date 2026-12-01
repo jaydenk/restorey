@@ -1,4 +1,5 @@
 import AppKit
+import RestoreyCore
 
 /// The app's main menu. A menu bar (`LSUIElement`) app gets none by default, so without it ⌘C, ⌘V, ⌘X, ⌘A,
 /// ⌘Z and ⌘W do nothing in its windows (UI design §8): key equivalents reach the first responder only
@@ -17,9 +18,17 @@ import AppKit
 enum MainMenu {
     /// `showSettings` opens the Settings window (General, Notifications, Network), never the plans; `canShowSettings`
     /// says whether this copy has one (a copy outside /Applications has none, so the item is dimmed).
-    static func install(canShowSettings: @escaping @MainActor () -> Bool, showSettings: @escaping @MainActor () -> Void) {
+    /// `createDiagnosticReport` runs `DiagnosticReportFlow`; `canCreateDiagnosticReport` says whether this copy can (one
+    /// with no agent to ask can't, so the item is dimmed).
+    static func install(
+        canShowSettings: @escaping @MainActor () -> Bool, showSettings: @escaping @MainActor () -> Void,
+        canCreateDiagnosticReport: @escaping @MainActor () -> Bool,
+        createDiagnosticReport: @escaping @MainActor () -> Void
+    ) {
         MenuActions.shared.canShowSettings = canShowSettings
         MenuActions.shared.openSettings = showSettings
+        MenuActions.shared.canCreateDiagnosticReport = canCreateDiagnosticReport
+        MenuActions.shared.runDiagnosticReport = createDiagnosticReport
         // One window is one task: no "Show Tab Bar" or "Merge All Windows" in the Window menu (each window also
         // opts out, `WindowRouter.makeWindow`).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -104,6 +113,9 @@ enum MainMenu {
         let help = item("\(appName) Help", #selector(MenuActions.showHelp(_:)), "?")
         help.target = MenuActions.shared
         menu.addItem(help)
+        let report = item(DiagnosticReport.menuItemTitle, #selector(MenuActions.createDiagnosticReport(_:)))
+        report.target = MenuActions.shared
+        menu.addItem(report)
         return menu
     }
 
@@ -122,12 +134,15 @@ enum MainMenu {
     }
 }
 
-/// The target of the items that aren't a standard responder-chain selector: About, Settings… and Help.
+/// The target of the items that aren't a standard responder-chain selector: About, Settings…, Help and Create Diagnostic
+/// Report….
 @MainActor
 private final class MenuActions: NSObject, NSMenuItemValidation {
     static let shared = MenuActions()
     var canShowSettings: @MainActor () -> Bool = { false }
     var openSettings: @MainActor () -> Void = {}
+    var canCreateDiagnosticReport: @MainActor () -> Bool = { false }
+    var runDiagnosticReport: @MainActor () -> Void = {}
 
     /// The standard panel, shown through `WindowActivation` so it counts as one of Restorey's windows while it is up
     /// (review M2).
@@ -143,7 +158,15 @@ private final class MenuActions: NSObject, NSMenuItemValidation {
         NSWorkspace.shared.open(MainMenu.helpURL)
     }
 
+    @objc func createDiagnosticReport(_ sender: Any?) {
+        runDiagnosticReport()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.action == #selector(showSettings(_:)) ? canShowSettings() : true
+        switch menuItem.action {
+        case #selector(showSettings(_:)): canShowSettings()
+        case #selector(createDiagnosticReport(_:)): canCreateDiagnosticReport()
+        default: true
+        }
     }
 }
