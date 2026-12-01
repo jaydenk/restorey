@@ -64,6 +64,21 @@ struct BiggestAdditionsRunnerTests {
         try String(contentsOf: f.logs.appendingPathComponent(record.logFile), encoding: .utf8)
     }
 
+    /// Each runner takes its look-up gate from its dependencies, so one test's look-ups never wait on, or get refused
+    /// by, another test's backup in the same process. (The agent has one runner and `FilesReadGate.shared`.) CI
+    /// failed the test below twice on 1 Dec 2026 while a neighbouring backup held the shared gate.
+    @Test(.runsRestic) func aRunnersLookUpsDontWaitOnAnotherRunners() async throws {
+        let s = try await fixture { source in [Self.verbose("new", "\(source)/gone.txt", 10), Self.summary] }
+        defer { s.remove() }
+        // Held as a look-up thread stuck on a disk would hold it, elsewhere in the process.
+        #expect(FilesReadGate.shared.enter())
+        defer { FilesReadGate.shared.leave() }
+
+        let record = try await s.f.runner.runBackup(planID: s.f.planID, trigger: .manual)
+        let text = try log(s.f, record)
+        #expect(text.contains("Files read whole (new or changed): 0 B in 0 files, by their size as restic read them (1 no longer there)"))
+    }
+
     @Test(.runsRestic) func aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine() async throws {
         let s = try await fixture { source in
             [

@@ -53,11 +53,12 @@ struct FilesRead: Sendable, Equatable {
 
 /// Lets at most one look-up thread in the process be stuck (review I2's rule for blocking work that can hang and
 /// can't be stopped): a backup's look-ups start only when no earlier backup's thread is still running.
-final class FilesReadGate: Sendable {
-    static let shared = FilesReadGate()
+public final class FilesReadGate: Sendable {
+    /// The agent's: it has one runner, and so one gate.
+    public static let shared = FilesReadGate()
     private let held = Mutex(false)
 
-    init() {}
+    public init() {}
 
     func enter() -> Bool {
         held.withLock { held in

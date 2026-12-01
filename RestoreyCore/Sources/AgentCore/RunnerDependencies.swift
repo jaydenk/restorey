@@ -70,6 +70,9 @@ public struct RunnerDependencies: Sendable {
     /// The lines for an unusually large backup of folder listings (`ListingsGrowth`): `standard` in the agent; tests
     /// lower them to flag the small backups they make.
     public var listingsThresholds: ListingsGrowth.Thresholds
+    /// Lets at most one look-up of backed-up files' sizes be stuck at a time (`FilesReadGate`): `shared` in the agent;
+    /// each test fixture has its own, so one test's backup never holds up another's look-ups.
+    public var filesReadGate: FilesReadGate
 
     public init(
         state: AgentState, secrets: any SecretStore, queues: RepositoryQueues, supervisor: SupervisedProcesses,
@@ -91,7 +94,8 @@ public struct RunnerDependencies: Sendable {
         linkResolver: LinkResolver = .live,
         otherFileSystems: @escaping @Sendable ([String]) -> [String] = OtherFileSystems.current,
         speedTester: SpeedTester? = nil,
-        listingsThresholds: ListingsGrowth.Thresholds = .standard
+        listingsThresholds: ListingsGrowth.Thresholds = .standard,
+        filesReadGate: FilesReadGate = .shared
     ) {
         self.state = state
         self.secrets = secrets
@@ -123,5 +127,6 @@ public struct RunnerDependencies: Sendable {
         self.otherFileSystems = otherFileSystems
         self.speedTester = speedTester
         self.listingsThresholds = listingsThresholds
+        self.filesReadGate = filesReadGate
     }
 }

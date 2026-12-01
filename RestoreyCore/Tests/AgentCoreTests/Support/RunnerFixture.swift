@@ -294,7 +294,7 @@ final class RunnerFixture: Sendable {
             cloudOnlySkipped: cloudOnlySkipped, cloudOnlyDeadline: cloudOnlyDeadline,
             notForBackupDirectory: notForBackupDirectory,
             maintenanceRetryLock: retryLock, linkResolver: linkResolver, otherFileSystems: otherFileSystems,
-            speedTester: speedTester, listingsThresholds: listingsThresholds)
+            speedTester: speedTester, listingsThresholds: listingsThresholds, filesReadGate: FilesReadGate())
         let runner = PlanRunner(dependencies: dependencies)
         await runner.recoverAfterStart()
         // The launch's cache measurement pushes a status of its own: waited for here, so a test counting pushes starts

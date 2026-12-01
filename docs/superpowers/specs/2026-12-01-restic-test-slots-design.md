@@ -70,6 +70,16 @@ now install it unsafe (`POSIX::sigaction` with `safe(0)`, exiting with `POSIX::_
 signal handler itself and leaves no window; 40 runs of both, 0 failures. Real restic is Go, which handles signals
 on a thread of its own, so the product is not affected.
 
+## Found on the way: one look-up gate for every runner in the test process
+
+CI on the change above (1 Dec 2026) failed one test in both runs: `aBackupThatMadeASnapshotRecordsItsBiggestAdditionsAndLogsOneLine`
+found its "Files read whole" line, but not the measured wording. `FilesReadGate.shared` lets one look-up thread run in
+the whole process (in the agent, so at most one can be stuck on a disk), and each runner's backups took it. A
+backup's look-up thread holds the gate for as long as restic runs, so a neighbouring test's backup was refused and
+logged "not measured". Now `RunnerDependencies.filesReadGate` carries the gate: `.shared` in the agent, as before,
+and a gate of its own for each `RunnerFixture`. `aRunnersLookUpsDontWaitOnAnotherRunners` holds the shared gate and
+checks that a fixture's backup still measures (it failed before the change).
+
 ## Tests
 
 - `ResticSlots`: the limit holds (the next acquire waits until a release); waiters are served in order; a cancelled

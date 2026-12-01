@@ -111,7 +111,7 @@ extension PlanRunner {
             : nil
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
         let timeline = op == .backup ? BackupTimeline() : nil
-        let filesRead = op == .backup ? FilesReadCollector() : nil
+        let filesRead = op == .backup ? FilesReadCollector(gate: deps.filesReadGate) : nil
 
         var outcome: RunOutcome
         var termination: ResticTermination?
