@@ -1164,7 +1164,11 @@ a line says what restic used: "restic used 12 min 3 s of processor time (9 min 5
 means restic was mostly waiting, and the disk figures (real disk transfers, not reads the file cache answered) say how
 much of that was the disk. `Process` reaps restic the moment it exits, which discards its usage, so the agent reads it
 while restic runs, at most once a second from its progress lines and always at the summary, the last line restic
-prints; a reading whose process start time differs from the first is another process given the pid, and is ignored. A
+prints; a reading whose process start time differs from the first is another process given the pid, and is ignored.
+If restic has exited by the time its summary is read (likelier when the Mac is busy), the summary's reading can't
+be made: the line then gives the last earlier reading as a lower bound ("restic used at least …: it exited before its
+last reading"), or says it wasn't measured when there was none but the one at start-up, so a missed reading never
+passes for a measured one. A
 backup that made a snapshot also says what it read whole: "Files read whole (new or changed): 14 GB in 17789 files, by
 their size as restic read them; biggest: …" (`FilesRead`, up to 10 named). restic reads every new or changed file from
 start to end, one whose date changed but whose bytes didn't included, and its per-file line gives neither the size nor

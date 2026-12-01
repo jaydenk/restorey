@@ -87,8 +87,54 @@ struct ProcessUsageTests {
         try await repo.initialise()
         let run = try await repo.run(.backup)
         #expect(run.termination.exitCode == 0, "\(run.termination.stderrTail)")
-        let used = try #require(run.termination.usage)
-        #expect(used.processorSeconds > 0)
+        // Read by its summary, unless restic exited before the drain thread got there (likelier under load): then an
+        // earlier reading marked incomplete, or none. Never a complete 0, which is what this test once caught.
+        if let reading = run.termination.usage, reading.complete {
+            #expect(reading.usage.processorSeconds > 0)
+        }
+    }
+
+    /// The reading at spawn is taken before restic has done anything: alone, it is no figure.
+    @Test func theStartReadingAloneIsNoFigure() {
+        let readings = Mutex<[ProcessUsage?]>([usage(start: 1, user: 0.001), nil])
+        let sampler = ProcessUsageSampler(pid: 42, read: { _ in readings.withLock { $0.removeFirst() } }, now: { 0 })
+        sampler.sampleStart()
+        sampler.sample(force: true)
+        #expect(sampler.result == nil)
+    }
+
+    @Test func aReadingAtTheSummaryIsComplete() {
+        let readings = Mutex<[ProcessUsage?]>([usage(start: 1, user: 0.001), usage(start: 1, user: 3)])
+        let sampler = ProcessUsageSampler(pid: 42, read: { _ in readings.withLock { $0.removeFirst() } }, now: { 0 })
+        sampler.sampleStart()
+        sampler.sample(force: true)
+        #expect(sampler.result == .init(usage: usage(start: 1, user: 3), complete: true))
+    }
+
+    /// restic gone by its summary: the last status line's reading stands, marked incomplete.
+    @Test func aMissedSummaryLeavesTheLastStatusReadingIncomplete() {
+        let readings = Mutex<[ProcessUsage?]>([usage(start: 1, user: 0.001), usage(start: 1, user: 2), nil])
+        let clock = Mutex(0.0)
+        let sampler = ProcessUsageSampler(
+            pid: 42, read: { _ in readings.withLock { $0.removeFirst() } }, now: { clock.withLock { $0 } })
+        sampler.sampleStart()
+        clock.withLock { $0 = 1 }
+        sampler.sample(force: false)
+        sampler.sample(force: true)
+        #expect(sampler.result == .init(usage: usage(start: 1, user: 2), complete: false))
+    }
+
+    /// The other drain thread's status reading arriving after the summary's doesn't undo it.
+    @Test func aLateStatusReadingKeepsTheSummarysComplete() {
+        let readings = Mutex<[ProcessUsage?]>([usage(start: 1, user: 0.001), usage(start: 1, user: 3), usage(start: 1, user: 3)])
+        let clock = Mutex(0.0)
+        let sampler = ProcessUsageSampler(
+            pid: 42, read: { _ in readings.withLock { $0.removeFirst() } }, now: { clock.withLock { $0 } })
+        sampler.sampleStart()
+        sampler.sample(force: true)
+        clock.withLock { $0 = 2 }
+        sampler.sample(force: false)
+        #expect(sampler.result == .init(usage: usage(start: 1, user: 3), complete: true))
     }
 
     private static func usage(start: UInt64, user: Double) -> ProcessUsage {

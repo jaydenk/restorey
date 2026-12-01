@@ -77,8 +77,25 @@ struct BackupTimelineTests {
         let used = ProcessUsage(
             userSeconds: 598.7, systemSeconds: 125.2, diskBytesRead: 4_200_000_000, diskBytesWritten: 12_000_000,
             processStart: 1)
-        #expect(BackupTimeline.usageLine(used)
+        #expect(BackupTimeline.usageLine(.init(usage: used, complete: true))
             == "restic used 12 min 3 s of processor time (9 min 58 s user, 2 min 5 s system), "
                 + "read 4.2 GB from disk and wrote 12 MB")
+    }
+
+    /// When restic exited before its summary could be read, the last reading is from earlier: a lower bound, never
+    /// passed off as the whole.
+    @Test func aReadingFromBeforeTheSummaryIsALowerBound() {
+        let used = ProcessUsage(
+            userSeconds: 598.7, systemSeconds: 125.2, diskBytesRead: 4_200_000_000, diskBytesWritten: 12_000_000,
+            processStart: 1)
+        #expect(BackupTimeline.usageLine(.init(usage: used, complete: false))
+            == "restic used at least 12 min 3 s of processor time (9 min 58 s user, 2 min 5 s system), "
+                + "read at least 4.2 GB from disk and wrote at least 12 MB: it exited before its last reading")
+    }
+
+    /// No reading but the one at start-up: no figure, rather than a 0 that looks measured.
+    @Test func noReadingSaysSo() {
+        #expect(BackupTimeline.usageLine(nil)
+            == "What restic used wasn’t measured: it exited before it could be read")
     }
 }

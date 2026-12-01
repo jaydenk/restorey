@@ -186,7 +186,7 @@ extension PlanRunner {
         if let listings { log.line(Self.listingsLogLine(listings)) }
         // Only a backup: its summary is the reading's last moment. Other commands print no summary, so their last
         // reading could be long before they ended.
-        if op == .backup, termination?.summary != nil, let used = termination?.usage { log.line(BackupTimeline.usageLine(used)) }
+        if op == .backup, let termination, termination.summary != nil { log.line(BackupTimeline.usageLine(termination.usage)) }
         log.line("Finished: \(Self.explain(outcome, stoppedReason: stoppedReason))")
         log.close()
 

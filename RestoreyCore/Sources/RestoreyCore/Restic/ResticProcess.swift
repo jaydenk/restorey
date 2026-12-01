@@ -29,16 +29,17 @@ public struct ResticTermination: Sendable, Equatable {
     public var droppedArchivalErrorCount: Int
     public var summary: BackupSummary?
     public var pid: pid_t
-    /// What restic used, as last read while it ran (`ProcessUsageSampler`): at the latest when it printed its summary.
-    /// Nil when it was never read (restic never started, or exited before the agent could confirm it was its child).
-    public var usage: ProcessUsage?
+    /// What restic used, as last read while it ran (`ProcessUsageSampler`): complete when read at its summary, else a
+    /// lower bound. Nil when it was never read after spawn (restic never started, exited before the agent could confirm
+    /// it was its child, or exited before any reading but the first).
+    public var usage: ProcessUsageReading?
 
     public init(
         exitCode: Int32, terminatedBySignal: Int32? = nil, killedByUs: Bool = false,
         neverStarted: Bool = false, interruptIntent: InterruptIntent? = nil,
         exitErrorMessage: String? = nil, stderrTail: [String] = [], messages: [ResticItemError] = [],
         droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t,
-        usage: ProcessUsage? = nil
+        usage: ProcessUsageReading? = nil
     ) {
         self.exitCode = exitCode
         self.terminatedBySignal = terminatedBySignal
@@ -164,7 +165,7 @@ public actor ResticProcess {
         if let info = processInfo(pid: pid), info.parentPID == getpid() {
             // The same check makes the pid safe to read usage from: the first reading fixes restic's start time.
             sampler = ProcessUsageSampler(pid: pid)
-            sampler?.sample(force: true)
+            sampler?.sampleStart()
             await supervisor.insert(pid: pid, planID: planID, startTime: info.startTime)
             supervisedSince = info.startTime
         }
@@ -217,7 +218,7 @@ public actor ResticProcess {
             stderrTail: stderrResult.tail,
             messages: messages, droppedErrorCount: droppedErrors, droppedArchivalErrorCount: droppedArchival,
             summary: stdoutResult.summary ?? stderrResult.summary,
-            pid: pid, usage: sampler?.latest
+            pid: pid, usage: sampler?.result
         )
     }
 

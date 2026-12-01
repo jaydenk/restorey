@@ -46,12 +46,17 @@ final class BackupTimeline: Sendable {
 
     /// What restic used over the whole backup (`ResticTermination.usage`): processor time against the summary's
     /// "took" says whether the time went on work or on waiting, and the disk reads say how much of the waiting was
-    /// for the disk (reads the file cache answered aren't counted).
-    static func usageLine(_ used: ProcessUsage) -> String {
-        "restic used \(elapsed(used.processorSeconds)) of processor time "
+    /// for the disk (reads the file cache answered aren't counted). A reading from before the summary is said to be a
+    /// lower bound, and no reading is said to be none, so a missed reading never passes for a measured one.
+    static func usageLine(_ reading: ProcessUsageReading?) -> String {
+        guard let reading else { return "What restic used wasn’t measured: it exited before it could be read" }
+        let used = reading.usage
+        let atLeast = reading.complete ? "" : "at least "
+        return "restic used \(atLeast)\(elapsed(used.processorSeconds)) of processor time "
             + "(\(elapsed(used.userSeconds)) user, \(elapsed(used.systemSeconds)) system), "
-            + "read \(DisplayFormat.size(Int64(clamping: used.diskBytesRead), locale: locale)) from disk "
-            + "and wrote \(DisplayFormat.size(Int64(clamping: used.diskBytesWritten), locale: locale))"
+            + "read \(atLeast)\(DisplayFormat.size(Int64(clamping: used.diskBytesRead), locale: locale)) from disk "
+            + "and wrote \(atLeast)\(DisplayFormat.size(Int64(clamping: used.diskBytesWritten), locale: locale))"
+            + (reading.complete ? "" : ": it exited before its last reading")
     }
 
     /// "45 s", "5 min", "24 min 10 s", "1 h 2 min 5 s": to the second, since these lines are for working out where
