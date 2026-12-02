@@ -47,7 +47,7 @@ expect 1 "hardened runtime" "Invalid with exit 1 fails, every issue printed" not
 expect 1 "status 'In Progress'" "a wait that ran out (In Progress, no log) fails" notary_verdict "$in_progress" "" 1
 expect 1 "status 'none'" "a reply with an id but no status fails" notary_verdict "$no_status" "" 0
 expect 1 "Unable to authenticate" "a reply that isn't JSON fails and is shown" notary_verdict "$malformed" "" 69
-expect 1 "has no submission id" "an empty reply fails" notary_verdict "$empty" "" 0
+expect 1 "gave no reply and no submission id" "an empty reply fails" notary_verdict "$empty" "" 0
 expect 1 "couldn't be fetched" "Accepted without its log fails: the log is always kept" notary_verdict "$accepted" "" 0
 expect 1 "isn't submission $ID's Accepted log" "Accepted with another submission's log fails" notary_verdict "$accepted" "$log_other_job" 0
 

@@ -166,8 +166,12 @@ notary_verdict() {
   id=$(json_value "$reply" id)
   status=$(json_value "$reply" status)
   if [[ -z "$id" ]]; then
-    echo "error: notarytool's reply has no submission id (exit $exit_status), so nothing can be said about notarisation; its reply:"
-    sed 's/^/  /' "$reply"
+    if [[ -s "$reply" ]]; then
+      echo "error: notarytool's reply has no submission id (exit $exit_status), so nothing was notarised; its reply:"
+      sed 's/^/  /' "$reply"
+    else
+      echo "error: notarytool gave no reply and no submission id (exit $exit_status), so nothing was notarised; its messages, if any, are above"
+    fi
     return 1
   fi
   if [[ "$status" != "Accepted" ]]; then
