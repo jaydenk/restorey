@@ -100,6 +100,19 @@ import TestSupport
         #expect(displayQuoted(#"a\b"#) == #"'a'\\'b'"#)
     }
 
+    /// zsh expands `=word` after a `:` in an assignment's value too (`export R=sftp:nas:=backups` looks up a command
+    /// called backups and leaves R empty; `rclone:remote:=ls` becomes `rclone:remote:/bin/ls`): a word holding `:`
+    /// immediately followed by `=` is quoted. A `:` or `=` alone, or the two the other way round, leave it bare.
+    @Test func displayQuotingQuotesAColonFollowedByEquals() {
+        #expect(displayQuoted("sftp:nas:=backups") == "'sftp:nas:=backups'")
+        #expect(displayQuoted("rclone:remote:=ls") == "'rclone:remote:=ls'")
+        #expect(displayQuoted("a:=") == "'a:='")
+        #expect(displayQuoted("sftp:nas:/backups") == "sftp:nas:/backups")
+        #expect(displayQuoted("--exclude=a:b") == "--exclude=a:b")
+        #expect(displayQuoted("a=:b") == "a=:b")
+        #expect(displayQuoted("a:b=c") == "a:b=c")
+    }
+
     // MARK: The commands
 
     @Test func s3CommandsSetTheRepositoryAndKeysThenListAndRestoreThisMacsLatest() throws {

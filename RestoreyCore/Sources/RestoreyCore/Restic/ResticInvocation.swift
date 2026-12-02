@@ -435,12 +435,14 @@ func shellQuoted(_ s: String) -> String {
     return String(out)
 }
 
-/// Quoted unless every Unicode scalar is in a safe ASCII set (so a letter with a combining mark is quoted), and when the
+/// Quoted unless every Unicode scalar is in a safe ASCII set (so a letter with a combining mark is quoted), when the
 /// text starts with `=`, which interactive zsh expands to a command's path (`=ls` is `/bin/ls`, in an assignment's
-/// value too). Shared with `RestoreCommands`.
+/// value too), and when it holds `:` immediately followed by `=`, since zsh expands `=word` after a `:` in an
+/// assignment's value as well (`export R=rclone:remote:=ls` is `rclone:remote:/bin/ls`). Shared with `RestoreCommands`.
 func displayQuoted(_ s: String) -> String {
     let scalars = s.unicodeScalars
-    let bare = !scalars.isEmpty && scalars.first != "=" && scalars.allSatisfy(displaySafeScalars.contains)
+    let colonEquals = zip(scalars, scalars.dropFirst()).contains { $0 == ":" && $1 == "=" }
+    let bare = !scalars.isEmpty && scalars.first != "=" && !colonEquals && scalars.allSatisfy(displaySafeScalars.contains)
     return bare ? s : shellQuoted(s)
 }
 

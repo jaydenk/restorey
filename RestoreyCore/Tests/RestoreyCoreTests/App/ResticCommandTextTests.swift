@@ -341,7 +341,9 @@ import TestSupport
     /// The text for each hostile name, pasted into `shell`: the stand-in ran once, with the arguments and variables
     /// the backup has, the line after the command ran too, and nothing else did.
     static func expectPastesRunOnlyTheCommand(in shell: [String]) async throws {
-        for plan in hostileNames.map({ rawPlan(name: $0) }) + [hostileArgumentsPlan()] {
+        // zsh expands `=word` after a `:` in an assignment's value, so these addresses must arrive exactly.
+        let colonEquals = ["sftp:nas:=x", "rclone:remote:=ls"].map { rawPlan(repository: $0) }
+        for plan in hostileNames.map({ rawPlan(name: $0) }) + [hostileArgumentsPlan()] + colonEquals {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-standin-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
             let (standIn, record) = try standIn(in: folder)
@@ -382,6 +384,23 @@ import TestSupport
             standIn: standIn, record: record)
         #expect(hash.output.stderr.contains("zsh: parse error near `)'"), "\(hash.output.text)")
         #expect(!hash.leftInFolder.isEmpty, "the name's command ran: \(hash.output.text)")
+    }
+
+    /// A folder name that ends the restic line early when pasted: U+0015 is readline's "discard line" (^U) in bash and
+    /// sh, which macOS's bash 3.2 reads as a keystroke even inside quotes, since it has no bracketed paste.
+    static let keystrokeFolder = "/Users/me/x\u{15}touch injected-h\n"
+
+    /// The harness sees a control character read as a keystroke: text shaped like what Copy as restic Command gave
+    /// before it refused such names (the folder single-quoted, as `shellQuoted` still does), pasted into bash and sh,
+    /// runs the folder name's command. Otherwise the refusal below could be tested against a harness blind to it.
+    @Test(arguments: [interactiveShells[1], interactiveShells[2]])
+    func aControlCharacterInAQuotedFolderRunsACommandInBashAndSh(_ shell: [String]) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-standin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (standIn, record) = try Self.standIn(in: folder)
+        let text = "\(shellQuoted(standIn.path)) backup --host=pepper -- \(shellQuoted(Self.keystrokeFolder))"
+        let pasted = try await Self.paste(text, into: shell, standIn: standIn, record: record)
+        #expect(pasted.leftInFolder == ["injected-h"], "\(shell.joined(separator: " ")): \(pasted.output.text)")
     }
 
     @Test(arguments: interactiveShells)
