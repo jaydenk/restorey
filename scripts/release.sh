@@ -8,6 +8,7 @@
 #   NOTARY_PROFILE       the keychain profile's name (default restorey-notary)
 #   NOTARY_KEYCHAIN      a keychain file holding it, passed to notarytool as --keychain (unset: the default keychains)
 #   TAG_VERSION          when set (0.1.0 form), the run is refused unless it equals project.yml's MARKETING_VERSION
+#                        and CHANGELOG.md's heading for it carries the release date (## [0.1.0] - 2026-12-02)
 #   RELEASE_SKIP_NOTARY  1 skips the notary profile check, both submissions and both staples, and stops once the DMG
 #                        is signed: for trying the build without uploading anything. Such a DMG is not a release, and
 #                        is named Restorey-<version>-unnotarised.dmg. Refused when CI or GITHUB_ACTIONS is set.
@@ -122,6 +123,22 @@ refuse_unless_tag_matches() {
   local version="$1"
   if [[ -n "${TAG_VERSION:-}" && "$TAG_VERSION" != "$version" ]]; then
     die "the tag says $TAG_VERSION but project.yml's MARKETING_VERSION is $version"
+  fi
+}
+
+# refuse_unless_changelog_dated <version> [changelog]: with TAG_VERSION set, the version's heading must carry the
+# release date in YYYY-MM-DD form, as Keep a Changelog writes it, not "Unreleased": the tagged commit is the release.
+# Without TAG_VERSION (a desk run, a dry run) it checks nothing. The section itself is changelog-section.sh's to check.
+refuse_unless_changelog_dated() {
+  local version="$1" file="${2:-CHANGELOG.md}" heading date
+  [[ -n "${TAG_VERSION:-}" ]] || return 0
+  heading=$(awk -v heading="## [$version]" 'index($0, heading) == 1 { print; exit }' "$file")
+  if [[ "$heading" == *Unreleased* ]]; then
+    die "$(basename "$file")'s heading for $version still says Unreleased; put the release date in it and tag that commit"
+  fi
+  date="${heading#"## [$version] - "}"
+  if [[ "$date" == "$heading" || ! "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+    die "$(basename "$file")'s heading for $version isn't dated YYYY-MM-DD ('$heading'); put the release date in it and tag that commit"
   fi
 }
 
@@ -268,8 +285,9 @@ notarise() {
   local file="$1" suffix="$2" submit_status=0 id
   local reply="$OUT/notary-submit$suffix.json" log="$OUT/notary-log$suffix.json"
   local said="$OUT/notary-submit$suffix.log" fetch_said="$OUT/notary-log-fetch$suffix.log"
-  step "Notarise $(basename "$file"): uploads it to Apple's notary service and waits up to 60 minutes"
-  xcrun notarytool submit "$file" "${notary_auth[@]}" --wait --timeout 60m -f json \
+  # 25 minutes each: two waits must fit the workflow's 90-minute job beside the tests and the archive (release.yml).
+  step "Notarise $(basename "$file"): uploads it to Apple's notary service and waits up to 25 minutes"
+  xcrun notarytool submit "$file" "${notary_auth[@]}" --wait --timeout 25m -f json \
     >"$reply" 2>"$said" || submit_status=$?
   [[ ! -s "$said" ]] || sed 's/^/  notarytool: /' "$said"
   id=$(json_value "$reply" id)
@@ -423,6 +441,7 @@ main() {
   version=$(marketing_version)
   refuse_unless_tag_matches "$version"
   notes=$(scripts/changelog-section.sh "$version")
+  refuse_unless_changelog_dated "$version"
   if (( skip_notary == 0 )); then refuse_unless_notary_profile; fi
   identity=$(developer_id_identity)
   build_number=$(git rev-list --count HEAD)

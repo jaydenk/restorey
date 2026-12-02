@@ -25,8 +25,9 @@ build() {
 step "Fetch vendored binaries (cached)"
 scripts/fetch-binaries.sh
 
-# release.sh's notary verdict, its reading of syspolicy_check and its archive time limit first run for real on a
-# release, so they are tried here on canned input (seconds; no Apple, keychain or build).
+# release.sh's notary verdict, its reading of syspolicy_check, its version, tag and changelog refusals and its archive
+# time limit first run for real on a release, so they are tried here on canned input (seconds; no Apple, keychain or
+# build).
 step "Release script checks (canned input)"
 scripts/test-release.sh
 
