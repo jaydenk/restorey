@@ -1754,8 +1754,9 @@ address and host label are quoted only when they hold characters the shell would
 
 A command is not offered for pasting when a value in it holds a control character (a Tab, a line break, an escape,
 U+0015 and the like) or a line or paragraph separator: a terminal reads those as keystrokes even inside quotes, and no
-quoting stops that in every shell. Restorey's forms refuse them in a new host label, repository location or bucket
-folder, but a value saved before, or a password or key, may hold one. The command is still listed, with each such
+quoting stops that in every shell. Restorey's forms refuse them in a new or changed host label, repository location
+or bucket folder (a label saved before never blocks saving something else), but a value saved before, or a password
+or key, may hold one. The command is still listed, with each such
 character shown as �, but its copy button is turned off and a sentence names the value at fault (for a password or
 key, which kind, never the value): "Restorey doesn’t offer this command for pasting: the host label “…” has a
 character that a terminal would read as a keystroke. Type it into Terminal yourself instead." The recovery kit prints

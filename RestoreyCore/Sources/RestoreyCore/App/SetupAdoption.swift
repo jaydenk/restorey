@@ -15,13 +15,14 @@ public enum SetupAdoption {
 
     /// The names this Mac may have recorded snapshots under, most likely first: restic's default host is the
     /// Unix host name (which on macOS can come from the network), and people also type the computer name.
-    /// `computerName` is also the label a new plan starts with.
+    /// `computerName` is also the label a new plan starts with. A name holding a control character (`PasteSafety`) is
+    /// passed over for the next: a label can't hold one (`FormValidation.hostLabel`), since the restore commands pass it.
     public static func thisMacNames(computerName: String?, localHostName: String?, hostName: String?) -> [String] {
         var names: [String] = []
         let hostShort = hostName.flatMap { $0.split(separator: ".").first.map(String.init) }
         for name in [computerName, localHostName, hostName, hostShort, localHostName.map { $0 + ".local" }] {
             guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
-                !names.contains(name)
+                PasteSafety.unsafeScalar(in: name) == nil, !names.contains(name)
             else { continue }
             names.append(name)
         }
