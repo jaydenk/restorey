@@ -4,8 +4,10 @@ name: Release
 # logs, the SHA-256 and the signing report (docs/releasing.md, "A dry run").
 #
 # The signing material lives in the environment "release", which admits only main and v* tags, so no other branch and
-# no pull request can reach it. Every secret is passed to its step through env: and used as a shell variable, never
-# written into a script with an expression, and no step traces its commands.
+# no pull request can reach it. A v* tag on any commit satisfies that rule and runs that commit's copy of this file, so
+# whoever can push tags (today the owner alone) can run a modified workflow with the secrets; the ancestry check below
+# stops an accidental tag off main, not that. Every secret is passed to its step through env: and used as a shell
+# variable, never written into a script with an expression, and no step traces its commands.
 on:
   push:
     tags: ['v*']
@@ -36,7 +38,9 @@ jobs:
           persist-credentials: false
 
       # Before any tool is installed or any secret used: a tag must be vX.Y.Z on main's history, and a manual run must
-      # be on main. TAG_VERSION is set only for a tag; release.sh refuses it unless it equals MARKETING_VERSION.
+      # be on main. This guards against a mistaken tag; a tag on a commit whose copy of this file was changed would
+      # skip it, which only someone who can push tags can do. TAG_VERSION is set only for a tag; release.sh refuses it
+      # unless it equals MARKETING_VERSION.
       - name: Check the tag or branch
         run: |
           fail() { echo "::error::$*"; exit 1; }
@@ -129,7 +133,10 @@ jobs:
         if: always()
         env:
           KEYCHAIN_PATH: ${{ runner.temp }}/release.keychain-db
-        run: .github/scripts/signing-material.sh remove
+        run: |
+          if [[ -x .github/scripts/signing-material.sh ]]; then
+            .github/scripts/signing-material.sh remove
+          fi
 
       # On a tag only, and only ever a draft: it is published by hand once the release checklist has passed on it.
       - name: Create the draft release

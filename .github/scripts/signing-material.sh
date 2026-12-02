@@ -27,7 +27,10 @@ AGENT_PROFILE_NAME="Restorey Agent Developer ID"
 WORK="$RUNNER_TEMP/signing-material"
 SEARCH_LIST="$WORK/search-list.txt"
 INSTALLED="$WORK/installed-profiles.txt"
-PROFILE_DIRS=("$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles")
+PROFILE_DIRS=(
+  "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+  "$HOME/Library/MobileDevice/Provisioning Profiles"
+)
 
 fail() { echo "::error::$*"; exit 1; }
 
@@ -61,9 +64,10 @@ install_profile() {
   name=$(security cms -D -i "$file" | plutil -extract Name raw -o - -)
   [[ "$name" == "$expected" ]] || fail "$variable holds the profile '$name', not '$expected'"
   for dir in "${PROFILE_DIRS[@]}"; do
+    # Noted before the copy, so remove deletes a partly written copy too.
+    echo "$dir/$uuid.provisionprofile" >>"$INSTALLED"
     mkdir -p "$dir"
     cp "$file" "$dir/$uuid.provisionprofile"
-    echo "$dir/$uuid.provisionprofile" >>"$INSTALLED"
   done
   rm -f "$file"
   echo "Installed the profile '$name' ($uuid)"
@@ -85,7 +89,8 @@ install() {
   security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
   security unlock-keychain -p "$password" "$KEYCHAIN_PATH"
   certificate="$WORK/developer-id.p12"
-  printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 --decode >"$certificate" || fail "DEVELOPER_ID_P12_BASE64 isn't valid base64"
+  printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 --decode >"$certificate" \
+    || fail "DEVELOPER_ID_P12_BASE64 isn't valid base64"
   # The private key can't be exported again (-x) and only codesign may use it (-T), not any application (-A).
   if ! security import "$certificate" -P "$DEVELOPER_ID_P12_PASSWORD" -x -t cert -f pkcs12 -k "$KEYCHAIN_PATH" \
       -T /usr/bin/codesign; then
@@ -101,8 +106,12 @@ install() {
   security list-keychains -d user -s "$KEYCHAIN_PATH" ${listed[@]+"${listed[@]}"}
 
   identities=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH")
-  grep -E "\"Developer ID Application: .+ \\($TEAM\\)\"" <<<"$identities" \
-    || fail "no valid Developer ID Application identity for $TEAM in the imported certificate (found: $identities)"
+  if ! grep -E "\"Developer ID Application: .+ \\($TEAM\\)\"" <<<"$identities"; then
+    echo "$identities"
+    fail "no valid Developer ID Application identity for $TEAM in the imported certificate (above)." \
+      "With \"0 valid identities found\", the runner may lack Apple's Developer ID G2 intermediate:" \
+      "docs/releasing.md, \"If a dry run fails\""
+  fi
 
   install_profile PROFILE_APP_BASE64 "$APP_PROFILE_NAME"
   install_profile PROFILE_AGENT_BASE64 "$AGENT_PROFILE_NAME"
@@ -138,7 +147,10 @@ remove() {
     done <"$INSTALLED"
   fi
   rm -rf "$WORK"
-  if search_list | grep -qxF "$KEYCHAIN_PATH"; then fail "$KEYCHAIN_PATH is still in the keychain search list"; fi
+  # Captured first: grep -q exiting early under pipefail could hide a match behind the writer's SIGPIPE.
+  local remaining
+  remaining=$(search_list)
+  if grep -qxF "$KEYCHAIN_PATH" <<<"$remaining"; then fail "$KEYCHAIN_PATH is still in the keychain search list"; fi
 }
 
 case "${1:-}" in

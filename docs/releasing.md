@@ -88,7 +88,10 @@ password that can do nothing but this and can be revoked on its own.
 ### e. The GitHub environment and secrets
 
 The environment is what stops a workflow on any other branch, or in a pull request, from reading the signing
-material.
+material. It doesn't stop a `v*` tag on any commit: that tag satisfies the environment's rule and runs that commit's
+copy of `release.yml`, which the workflow's own "the tag is on `main`" check can't guard against if the file was
+changed. So anyone who can push tags can use the signing material; today that is the owner alone. The workflow's check
+catches a tag put on the wrong commit by mistake.
 
 1. On GitHub, open `jaydenk/restorey` and go to Settings ▸ Environments ▸ New environment. Name it `release`.
 2. In the environment, under Deployment branches and tags, choose the selected branches and tags option, then add a
@@ -109,6 +112,13 @@ material.
    | `NOTARY_TEAM_ID` | `X72LEXP4DY` |
 
 4. Check the list under the environment's secrets shows all seven names.
+5. Optional hardening, your choice:
+   - Add yourself as a required reviewer on the `release` environment (Settings ▸ Environments ▸ `release` ▸
+     Required reviewers). Every release and every dry run then waits for your approval before it can read the
+     secrets.
+   - Add a tag ruleset (Settings ▸ Rules ▸ Rulesets ▸ New ruleset ▸ New tag ruleset) targeting tags matching
+     `v*`, with Restrict creations, Restrict updates and Restrict deletions turned on and the Repository admin
+     role in its bypass list, so no one else with write access can push or move a release tag.
 
 ### f. Clean up
 
@@ -155,6 +165,21 @@ tag, or after changing the workflow or the script.
 
 A dry run can only run from `main`, because the `release` environment admits only `main` and `v*` tags.
 
+### If a dry run fails
+
+The step that failed and its message say where to look. Two failures are expected possibilities on a new runner,
+each with a known fix in `.github/scripts/signing-material.sh`:
+
+- **"Check the signing credentials" reports 0 valid identities.** The runner lacks Apple's Developer ID G2
+  intermediate certificate, so the imported certificate doesn't chain to a trusted root. Download `DeveloperIDG2CA.cer`
+  from https://www.apple.com/certificateauthority/ into the repository and import it into the keychain in
+  `signing-material.sh`'s `install`, before the identity check.
+- **The archive stalls until the 20-minute limit, or fails at code signing.** The key's access list is blocking the
+  `codesign` that `xcodebuild` runs. In `signing-material.sh`'s `security import`, replace `-T /usr/bin/codesign`
+  with `-A`.
+
+Change it through a pull request, as for any change to the pipeline, then run the dry run again.
+
 ## Running it at a desk
 
 `scripts/release.sh` is the script the workflow runs, and it works on this Mac too. It finds the Developer ID
@@ -183,9 +208,10 @@ keychain. It needs no exported variables and takes no secret as an argument.
    logs of the app's and the DMG's submissions, kept whatever the verdict) and `signing-report.txt` (the output of
    every signature and Gatekeeper check). It stops with a message at the first check that fails.
 5. Every release is a clean build, with its own derived data under `build/release`, so it takes longer than an
-   incremental build: several minutes, most of it signing each item with a secure timestamp. If the archive hasn't finished after 20 minutes, the script stops: a
-   keychain prompt may be waiting for you to let `codesign` use the Developer ID key. Choose Always Allow, then run
-   the script again from the start (a signature answered that late fails anyway).
+   incremental build: several minutes, most of it signing each item with a secure timestamp. If the archive hasn't
+   finished after 20 minutes, the script stops: a keychain prompt may be waiting for you to let `codesign` use the
+   Developer ID key. Choose Always Allow, then run the script again from the start (a signature answered that late
+   fails anyway).
 6. To try the build without uploading anything to Apple, set `RELEASE_SKIP_NOTARY=1`. The script then skips the
    notary profile check, sends nothing to Apple, staples nothing, and stops once the DMG is signed. That DMG is named
    `Restorey-<version>-unnotarised.dmg`, never the release name, because it isn't a release. The script refuses
