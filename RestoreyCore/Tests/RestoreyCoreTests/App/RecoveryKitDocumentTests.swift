@@ -203,12 +203,54 @@ import Testing
         }
         #expect(Self.field(document, "This Mac", "Host label")?.value == "pep\u{15}per")
         #expect(Self.field(document, "Storage keys", "Secret key")?.value == "sk\u{15}x")
-        // Every other field has nothing to say.
+        // The fields holding those values can't be copied either (`aPlainFieldWithAControlCharacterIsNotCopied`); the
+        // rest have nothing to say.
         let others = document.sections.filter { $0.title != "Restore without Restorey" }.flatMap(\.fields)
-        #expect(others.allSatisfy { $0.pasteProblem == nil })
+        #expect(others.filter { $0.pasteProblem != nil }.map(\.label) == ["Secret key", "Host label"])
         // A kit without such a character is as it was.
         let plain = RecoveryKitDocument.make(Self.s3Kit(checkIn: true), createdAt: Self.created)
         #expect(plain.sections.flatMap(\.fields).allSatisfy { $0.pasteProblem == nil })
+    }
+
+    static func copyProblem(_ what: String) -> String {
+        "Restorey doesn’t offer \(what) for copying: it has a character that a terminal would read as a keystroke if "
+            + "pasted. Type it by hand where it’s needed."
+    }
+
+    /// A plain field (address, password, key, environment value, host label, check-in URL) whose value holds a
+    /// character a terminal would read as a keystroke has no copy either, with a sentence naming it (a secret by kind,
+    /// never its value); the value itself is still shown and printed as stored.
+    @Test func aPlainFieldWithAControlCharacterIsNotCopied() {
+        var plan = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: "/Volumes/Back\u{15}up\n/restic", environmentNames: ["TOKEN"]),
+            origin: .adopted, hostLabel: "pep\tper", sources: ["/Users/me"], exclusions: [], now: Date())
+        plan.hasCheckInURL = true
+        let secrets = [
+            SecretEntry(key: .repositoryPassword(plan.id), value: "pass\u{1B}word"),
+            SecretEntry(key: .environment(plan.id, name: "TOKEN"), value: "tok\u{7F}en"),
+            SecretEntry(key: .checkInURL(plan.id), value: "https://hc-ping.com/a\u{85}b"),
+        ]
+        let document = RecoveryKitDocument.make(RecoveryKitSecrets(plan: plan, secrets: secrets), createdAt: Self.created)
+        let expected = [
+            ("Repository", "Address", Self.copyProblem("the repository address “/Volumes/Back\u{FFFD}up\u{FFFD}/restic”")),
+            ("Repository", "Password", Self.copyProblem("the repository password")),
+            ("Environment variables", "TOKEN", Self.copyProblem("the value of TOKEN")),
+            ("This Mac", "Host label", Self.copyProblem("the host label “pep\u{FFFD}per”")),
+            ("Check-in URL", "Check-in URL", Self.copyProblem("the check-in URL")),
+        ]
+        for (section, label, problem) in expected {
+            #expect(Self.field(document, section, label)?.pasteProblem == problem, "\(label)")
+        }
+        #expect(Self.field(document, "Repository", "Address")?.value == "/Volumes/Back\u{15}up\n/restic")
+        #expect(Self.field(document, "Repository", "Password")?.value == "pass\u{1B}word")
+        for secret in secrets {
+            let all = document.sections.flatMap(\.fields).compactMap(\.pasteProblem).joined(separator: "\n")
+            #expect(!all.contains(secret.value))
+        }
+        // No sentence sends a person to copy a field: the commands' sentence says to type by hand.
+        let commands = document.sections.first { $0.title == "Restore without Restorey" }!.fields
+        #expect(commands.allSatisfy { $0.pasteProblem?.hasSuffix("Type it into Terminal by hand, without pasting any of it.") == true })
+        #expect(document.digest == RecoveryKitDocument.digest(for: plan))
     }
 
     /// The kit's digest is the plan's alone, so the paste problems added to the kit leave it as it was: pinned to the

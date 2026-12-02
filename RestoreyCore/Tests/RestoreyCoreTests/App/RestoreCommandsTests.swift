@@ -225,7 +225,7 @@ import TestSupport
 
     static func pasteProblem(_ what: String) -> String {
         "Restorey doesn’t offer this command for pasting: \(what) has a character that a terminal would read as a "
-            + "keystroke. Type it into Terminal yourself instead."
+            + "keystroke. Type it into Terminal by hand, without pasting any of it."
     }
 
     /// Displayed text never holds a character `PasteSafety` refuses: each is shown as U+FFFD, and the command's line

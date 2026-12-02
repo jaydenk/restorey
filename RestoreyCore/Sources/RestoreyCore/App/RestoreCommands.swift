@@ -124,7 +124,7 @@ public enum RestoreCommands {
     private static func pasteProblem(_ what: String, in value: String) -> String? {
         guard PasteSafety.unsafeScalar(in: value) != nil else { return nil }
         return "Restorey doesn’t offer this command for pasting: \(what) has a character that a terminal would read "
-            + "as a keystroke. Type it into Terminal yourself instead."
+            + "as a keystroke. Type it into Terminal by hand, without pasting any of it."
     }
 
     /// A secret by its kind, never its value.

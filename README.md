@@ -186,8 +186,8 @@ completion; an escape sequence ends zsh's bracketed paste early), and no quoting
 is refused instead, with a sentence under the button naming the item, each such character shown as �: "Restorey
 can’t copy this plan’s command: the folder “…” has a character in its name that a terminal would read as a keystroke.
 Rename the folder, or run the backup from Restorey." Backups from Restorey are unaffected. With those rules the text
-is safe to paste into zsh (Terminal's default, which doesn't treat a pasted `#` line as a comment), bash and sh, and
-into fish: a test pastes it into each (fish when it is installed), and shows its harness running a control character
+is safe to paste, in a UTF-8 locale (Terminal's default), into zsh (Terminal's default shell, which doesn't treat a
+pasted `#` line as a comment), bash and sh, and into fish: a test pastes it into each (fish when it is installed), and shows its harness running a control character
 in a quoted folder name as a keystroke in bash and sh, so the refusal is what keeps such text from being pasted.
 
 **Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
@@ -1756,11 +1756,13 @@ A command is not offered for pasting when a value in it holds a control characte
 U+0015 and the like) or a line or paragraph separator: a terminal reads those as keystrokes even inside quotes, and no
 quoting stops that in every shell. Restorey's forms refuse them in a new or changed host label, repository location
 or bucket folder (a label saved before never blocks saving something else), but a value saved before, or a password
-or key, may hold one. The command is still listed, with each such
-character shown as �, but its copy button is turned off and a sentence names the value at fault (for a password or
-key, which kind, never the value): "Restorey doesn’t offer this command for pasting: the host label “…” has a
-character that a terminal would read as a keystroke. Type it into Terminal yourself instead." The recovery kit prints
-that sentence with the command, and still gives the address, host label, password and keys as stored.
+or key, may hold one. The command is still listed, with each such character shown as �, but its copy button is
+turned off and a sentence names the value at fault (for a password or key, which kind, never the value): "Restorey
+doesn’t offer this command for pasting: the host label “…” has a character that a terminal would read as a keystroke.
+Type it into Terminal by hand, without pasting any of it." The recovery kit prints that sentence with the command, and
+still shows and prints the address, host label, password and keys as stored; a field among them holding such a
+character has no copy button either, and says so: "Restorey doesn’t offer the repository password for copying: it has
+a character that a terminal would read as a keystroke if pasted. Type it by hand where it’s needed."
 
 The password is the one restic knows. Restorey hands restic the stored password through
 `RESTIC_PASSWORD_COMMAND`, and restic trims white space from the ends of what that command prints, while it reads

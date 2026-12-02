@@ -35,8 +35,10 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
         /// What the screen shows before a reveal: the value itself when it isn't secret, a command with its
         /// secrets as dots, or just dots.
         public var concealed: String
-        /// A restore command that isn't offered for pasting (`RestoreCommands.Command.pasteProblem`): the sentence the
-        /// screen shows in place of its copy button and the printed kit prints with it. Nil for every other field.
+        /// Why the field isn't offered for copying, or nil: a restore command that can't be pasted
+        /// (`RestoreCommands.Command.pasteProblem`), or a value holding a character a terminal would read as a
+        /// keystroke (`PasteSafety`), named, a secret by kind only. The screen shows it in place of the copy button
+        /// and the printed kit prints it with the field.
         public var pasteProblem: String?
 
         public init(label: String, value: String, isSecret: Bool, concealed: String? = nil, pasteProblem: String? = nil) {
@@ -83,30 +85,41 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
     public static func make(_ kit: RecoveryKitSecrets, createdAt: Date) -> RecoveryKitDocument {
         let plan = kit.plan
         let values = Dictionary(kit.secrets.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
-        func secret(_ label: String, _ key: SecretKey) -> Field? {
-            values[key].map { Field(label: label, value: $0, isSecret: true) }
+        /// A plain value, named by `what` (shown safely for one that isn't secret).
+        func plain(_ label: String, _ value: String, isSecret: Bool, what: String) -> Field {
+            Field(label: label, value: value, isSecret: isSecret, pasteProblem: copyProblem(what, in: value))
         }
+        func secret(_ label: String, _ key: SecretKey, what: String) -> Field? {
+            values[key].map { plain(label, $0, isSecret: true, what: what) }
+        }
+        let address = plan.repository.resticRepository
 
         var sections = [Section(title: "Repository", fields: [
-            Field(label: "Address", value: plan.repository.resticRepository, isSecret: false),
+            plain("Address", address, isSecret: false, what: "the repository address “\(PasteSafety.shown(address))”"),
         ] + [values[.repositoryPassword(plan.id)].map {
-            Field(label: "Password", value: RestoreCommands.resticPassword($0), isSecret: true)
+            plain("Password", RestoreCommands.resticPassword($0), isSecret: true, what: "the repository password")
         }].compactMap { $0 })]
 
         switch plan.repository {
         case .s3:
-            let keys = [secret("Key ID", .s3AccessKeyID(plan.id)), secret("Secret key", .s3SecretAccessKey(plan.id))]
+            let keys = [
+                secret("Key ID", .s3AccessKeyID(plan.id), what: "the key ID"),
+                secret("Secret key", .s3SecretAccessKey(plan.id), what: "the secret key"),
+            ]
             sections.append(Section(title: "Storage keys", fields: keys.compactMap { $0 }))
         case .raw(_, let names) where !names.isEmpty:
             sections.append(Section(
                 title: "Environment variables",
-                fields: names.compactMap { secret($0, .environment(plan.id, name: $0)) }))
+                fields: names.compactMap {
+                    secret($0, .environment(plan.id, name: $0), what: "the value of \(PasteSafety.shown($0))")
+                }))
         case .raw:
             break
         }
 
+        let label = plan.hostLabel
         sections.append(Section(title: "This Mac", fields: [
-            Field(label: "Host label", value: plan.hostLabel, isSecret: false),
+            plain("Host label", label, isSecret: false, what: "the host label “\(PasteSafety.shown(label))”"),
         ]))
         sections.append(Section(
             title: "Restore without Restorey",
@@ -117,10 +130,18 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
                     label: $0.title, value: $0.pasteProblem == nil ? $0.revealedText : $0.revealedDisplayText,
                     isSecret: $0.needsSecrets, concealed: $0.text, pasteProblem: $0.pasteProblem)
             }))
-        if plan.hasCheckInURL, let url = secret("Check-in URL", .checkInURL(plan.id)) {
+        if plan.hasCheckInURL, let url = secret("Check-in URL", .checkInURL(plan.id), what: "the check-in URL") {
             sections.append(Section(title: "Check-in URL", fields: [url]))
         }
         return RecoveryKitDocument(planName: plan.name, createdAt: createdAt, sections: sections, digest: digest(for: plan))
+    }
+
+    /// The sentence for a field whose `value` would put a keystroke into a terminal when pasted, or nil. `what` names
+    /// it: a secret by kind, never its value.
+    static func copyProblem(_ what: String, in value: String) -> String? {
+        guard PasteSafety.unsafeScalar(in: value) != nil else { return nil }
+        return "Restorey doesn’t offer \(what) for copying: it has a character that a terminal would read as a keystroke "
+            + "if pasted. Type it by hand where it’s needed."
     }
 
     /// What a kit for `plan` stands for, as lower-case hex SHA-256 (Task 9). The app makes it from the plan in the kit
