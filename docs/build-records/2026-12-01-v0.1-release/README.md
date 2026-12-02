@@ -19,3 +19,7 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
   into an interactive shell (found by the last review; the owner to decide whether it is fixed before the tag).
 - Tickets due 16 Dec 2026: zsh expands `:=` in a bare `export` value; rclone connection strings with embedded
   credentials aren't masked; the log redactor's fallback path matches by Character.
+- 2 Dec 2026: fixed before the tag, on the owner's instruction: the control-character item above (Copy as restic
+  Command refuses such a command, naming the item; Restore Files and the recovery kit say a command can't be pasted
+  instead of offering it; new host labels, typed locations and bucket folders refuse control characters: `ba5ed1a`,
+  `505c991`, `d09fc30`) and the `:=` ticket (`0e18220`). The other two tickets stay open.
