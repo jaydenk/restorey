@@ -3,10 +3,13 @@
 A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front end on
 [restic](https://restic.net).
 
-> **Status: v0.1 in testing on the owner's Mac.** There is no app to download yet. The engine (background agent,
-> scheduler, plans, Keychain secrets, check-ins and notifications) and the app (setup, the menu bar, the main window,
-> Settings, the recovery kit and Restore Files) run from a development build; the owner's live checks of the whole app are in
-> [docs/v0.1-measurements.md](docs/v0.1-measurements.md). Nothing here is ready to protect your data yet.
+> **Status: v0.1.0 is an alpha, being released for the owner's own Mac.** The release pipeline builds a Developer
+> ID-signed, notarised DMG from a tag as a draft GitHub Release, and the draft is published as a pre-release only after
+> the [release checklist](docs/release-checklist.md), which includes a real restore, has passed on that DMG.
+> Pre-releases, once published, are on the [Releases page](https://github.com/jaydenk/restorey/releases). The engine
+> (background agent, scheduler, plans, Keychain secrets, check-ins and notifications) and the app (setup, the menu bar,
+> the main window, Settings, the recovery kit and Restore Files) are built; the owner's live checks of the whole app are
+> in [docs/v0.1-measurements.md](docs/v0.1-measurements.md). It is an alpha: don't rely on it as your only backup yet.
 
 ## What it will do
 
@@ -33,6 +36,27 @@ because the App Store sandbox rules out the Full Disk Access a backup tool needs
 - [Platform spike plan](docs/superpowers/plans/2026-11-10-platform-spike.md)
 - [Platform spike findings](docs/spike-findings.md) (throwaway spike code in [`spike/`](spike/))
 - [v0.1 engine plan](docs/superpowers/plans/2026-11-10-v0.1-engine.md), [measurements](docs/v0.1-measurements.md) and [rulings](docs/v0.1-rulings.md) (R1–R78)
+
+## Install
+
+Restorey is an alpha and runs on Apple silicon Macs with macOS 27 or later (the bundled restic is built for
+`darwin_arm64`; there is no Intel build).
+
+1. On the [Releases page](https://github.com/jaydenk/restorey/releases), download `Restorey-<version>.dmg` and
+   `Restorey-<version>.dmg.sha256` into one folder.
+2. In that folder, check the download: `shasum -a 256 -c Restorey-<version>.dmg.sha256` must print `OK`.
+3. Open the DMG and drag Restorey to Applications in Finder, then open it from Applications. Restorey checks where it
+   is running. From the DMG, Downloads or anywhere else outside Applications, or as the read-only copy macOS makes of a
+   downloaded app (app translocation), it won't touch the background agent and offers "Move Restorey to Applications".
+
+The app and the DMG are signed with a Developer ID certificate, notarised by Apple and stapled. The first launch opens
+setup, which asks for Full Disk Access and then where to back up to, the repository password and a recovery kit; it is
+described under "Using Restorey" below. The release app is separate from a development build (`RestoreyDev`), so it
+doesn't see that build's plans: adopt an existing repository through setup's "add an existing repository".
+
+To update for now, download the new DMG, drag Restorey over the old one in Applications and open it; the app and the
+background agent compare versions and the agent restarts on the new build once any backup in progress has finished.
+There is no in-app updater until v1.0. What each release changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Using Restorey
 

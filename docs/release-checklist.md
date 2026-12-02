@@ -1,0 +1,90 @@
+# Release checklist
+
+This is what the owner does with a release's DMG before anyone else can download it. [Releasing](releasing.md) makes the
+DMG as a draft on GitHub; this checklist runs on that exact file, on the owner's Mac beside the development build
+(`RestoreyDev`), including a real restore. Copy it into
+`docs/build-records/<date>-v<version>-release/checklist-<version>.md` as the run starts and record what each step
+showed there (for 0.1.0 that is `docs/build-records/2026-12-01-v0.1-release/checklist-0.1.0.md`), so the result is
+kept with the release.
+
+The release app is `Restorey.app`, bundle ID `com.jaydenkerr.restorey`, with its logs in `~/Library/Logs/Restorey`
+(`agent.log` and `app.log`). It is separate from the development build, which keeps its logs in
+`~/Library/Logs/Restorey-Dev`, so the two sit side by side. The release app doesn't see the development build's plans:
+it takes over an existing repository through setup's "add an existing repository".
+
+The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets the deployment target to 27.0).
+
+- [ ] **1. The download matches.** Download `Restorey-<version>.dmg` and `Restorey-<version>.dmg.sha256` from the draft
+  release into one folder, then run this in that folder:
+
+  ```sh
+  shasum -a 256 -c Restorey-<version>.dmg.sha256
+  ```
+
+  It must print `Restorey-<version>.dmg: OK`.
+
+- [ ] **2. It installs and opens as an ordinary download.** Open the DMG, drag Restorey to Applications in Finder
+  (the DMG holds `Restorey.app` and a link to `/Applications`), eject the DMG and open Restorey from Applications. Check:
+  - macOS shows only its ordinary first-open prompt for a downloaded app, with no warning that the app is damaged or
+    from an unidentified developer.
+  - The quarantine flag is present, which is normal after a download:
+
+    ```sh
+    xattr -p com.apple.quarantine /Applications/Restorey.app
+    ```
+
+  - The app is not translocated. Setup would offer "Move Restorey to Applications" instead of going on if it were
+    (the app refuses a copy that isn't inside `/Applications` or that runs from an `AppTranslocation` folder). To see it
+    for yourself, `ps -ax -o command | grep '[R]estorey.app'` must show a path under `/Applications/Restorey.app/` and
+    none under `/private/var/folders/`, and `~/Library/Logs/Restorey/app.log` must end with a line like
+    `App 0.1.0 (<build>) started at /Applications/Restorey.app`.
+  - The agent registers: `~/Library/Logs/Restorey/agent.log` has an `Agent started` line from the minutes you opened
+    the app, in the form `Agent started, label <label>, pid <pid>`.
+
+- [ ] **3. Setup works end to end.** Go through setup (README, "Using Restorey"): Full Disk Access, add the existing
+  repository (the release app has no plans of its own), save the recovery kit somewhere other than this Mac, then start
+  one backup. The backup must finish with success: the plan's Overview says so and its latest run in History is a
+  success, with a log that opens.
+
+- [ ] **4. A real restore.** Open the menu's "Restore Files…" and run its restic commands in Terminal, restoring into
+  `~/Restored`. Pick three files from the restored tree whose size and modification time haven't changed on this Mac
+  since the snapshot, and compare each with its original:
+
+  ```sh
+  diff -r ~/Restored/<path of the file or folder> /<path of the file or folder>
+  ```
+
+  Each `diff` must print nothing. If no three files qualify, say so in the record rather than passing it. Delete
+  `~/Restored` afterwards.
+
+- [ ] **5. An update keeps working (from the second release on; not applicable to 0.1.0).** With the previous release
+  installed and running, drag the new DMG's `Restorey.app` over it in Finder (Replace), then open it. Check:
+  - `~/Library/Logs/Restorey/agent.log` has the line below (the old agent noticing that its files were replaced),
+    followed by a new `Agent started` line from the new build:
+
+    ```
+    This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+    ```
+
+  - `~/Library/Logs/Restorey/app.log` has the app's side of the version handshake. When the app is the one that
+    restarts the agent, it logs `Asking the agent to finish any run in progress and exit`, then
+    `The agent has finished; waiting for launchd to start it again`, and ends with
+    `The agent restarted and now runs <version> (<build>)`, naming the new version. When the agent restarts itself
+    first (the update was dragged in while the app wasn't running), the `agent.log` lines above are the evidence.
+  - Full Disk Access is still on, no Keychain prompt appears, and the menu shows the plan's status as before.
+
+- [ ] **6. Publish, or don't.** If every step above passed, publish the draft (the workflow already marks it a
+  pre-release) and note the date. If it won't be published, say why in the record.
+
+## When a step fails
+
+Don't publish. Delete the draft and its tag, fix the problem on a branch, merge it and tag again:
+
+```sh
+gh release delete vX.Y.Z --yes
+git push origin :refs/tags/vX.Y.Z
+```
+
+Delete the local tag too (`git tag -d vX.Y.Z`) so it can't be pushed again by mistake. Record the failed run in the
+checklist's record, then follow "Cutting a release" in [Releasing](releasing.md) from the start and run the checklist
+again on the new draft.
