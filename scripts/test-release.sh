@@ -87,6 +87,29 @@ STUB_VERDICT=Invalid
 expect 1 "status 'Invalid'" "an Invalid verdict on the app stops the run" notarise "$WORK/Restorey-app-for-notary.zip" "-app"
 unset -f xcrun
 
+echo "Config refusals:"
+cfg() { printf "$2" >"$WORK/$1"; echo "$WORK/$1"; }
+expect 0 "" "no Local.xcconfig passes" local_config_is_team_only "$WORK/absent.xcconfig"
+expect 0 "" "the team alone passes" local_config_is_team_only "$(cfg team.xcconfig 'DEVELOPMENT_TEAM = X72LEXP4DY\n')"
+expect 0 "" "comments, blank lines and free spacing pass" \
+  local_config_is_team_only "$(cfg commented.xcconfig '// mine\n\n  DEVELOPMENT_TEAM=X72LEXP4DY  \n   // more\n')"
+expect 0 "" "a team line with no final newline passes" local_config_is_team_only "$(cfg nonl.xcconfig 'DEVELOPMENT_TEAM = X72LEXP4DY')"
+expect 1 "" "another setting fails" \
+  local_config_is_team_only "$(cfg extra.xcconfig 'DEVELOPMENT_TEAM = X72LEXP4DY\nSWIFT_ACTIVE_COMPILATION_CONDITIONS = FAST\n')"
+expect 1 "" "another team fails" local_config_is_team_only "$(cfg other.xcconfig 'DEVELOPMENT_TEAM = AAAAAAAAAA\n')"
+expect 1 "" "the team set twice fails" \
+  local_config_is_team_only "$(cfg twice.xcconfig 'DEVELOPMENT_TEAM = X72LEXP4DY\nDEVELOPMENT_TEAM = X72LEXP4DY\n')"
+expect 1 "" "an #include fails" local_config_is_team_only "$(cfg include.xcconfig '#include "Other.xcconfig"\n')"
+# A throwaway repository with the same ignore rule as this one.
+repo="$WORK/repo"
+mkdir -p "$repo/Config"
+git -C "$repo" init -q
+printf 'Config/Local.xcconfig\n*.secret\n' >"$repo/.gitignore"
+printf 'DEVELOPMENT_TEAM = X72LEXP4DY\n' >"$repo/Config/Local.xcconfig"
+expect 0 "" "Local.xcconfig alone isn't reported" test -z "$(cd "$repo" && ignored_config_files)"
+: >"$repo/Config/Signing.secret"
+expect 0 "" "another ignored file under Config/ is reported" test "$(cd "$repo" && ignored_config_files)" == "Config/Signing.secret"
+
 echo "archive time limit:"
 expect 0 "" "a command that finishes in time keeps its status (0)" run_with_limit 5 "$WORK/run.log" true
 expect 1 "" "a command that finishes in time keeps its status (1)" run_with_limit 5 "$WORK/run.log" false
@@ -96,6 +119,12 @@ expect 124 "" "a command still running at the limit is stopped with status 124" 
 expect 0 "" "it was stopped at the limit, not left to finish ($((SECONDS - start)) s)" test $((SECONDS - start)) -lt 10
 sleep 1
 expect 1 "" "nothing it started is left running" pgrep -f "sleep 432[12]"
+start=$SECONDS
+expect 124 "" "a command that ignores TERM is still stopped at the limit" \
+  run_with_limit 2 "$WORK/run.log" /bin/bash -c 'trap "" TERM; sleep 4323 & wait'
+expect 0 "" "it was killed after the 5 s grace, not left running ($((SECONDS - start)) s)" test $((SECONDS - start)) -lt 15
+sleep 1
+expect 1 "" "nothing that ignored TERM is left running" pgrep -f "sleep 4323"
 
 if (( failures > 0 )); then
   echo "test-release: $failures case(s) failed"

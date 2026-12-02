@@ -252,7 +252,9 @@ app, where it must fail.
 stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree
 with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` (whose
 section becomes the release notes, through `scripts/changelog-section.sh`), a notary keychain profile it can't use,
-and a keychain search list with no Developer ID identity for the team. It then archives with
+a keychain search list with no Developer ID identity for the team, and a `Config/Local.xcconfig` (git-ignored, but
+included by the build) that sets anything but `DEVELOPMENT_TEAM`, or any other ignored file under `Config/`. It then
+archives, as a clean build in its own derived data, with
 `CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
 waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
 `verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted), staples it and

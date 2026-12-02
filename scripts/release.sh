@@ -50,12 +50,58 @@ json_has() { plutil -extract "$2" json -o /dev/null - <"$1" 2>/dev/null; }
 
 refuse_unless_clean() {
   local changes
-  changes=$(git status --porcelain)
+  changes=$(git status --porcelain --untracked-files=normal)
   if [[ -n "$changes" ]]; then
     echo "error: the working tree has changes; a release is built from a commit"
     sed 's/^/  /' <<<"$changes"
     exit 1
   fi
+}
+
+# refuse_if_generation_changed_tree: xcodegen must leave every tracked file as committed (the .xcodeproj is ignored).
+refuse_if_generation_changed_tree() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=normal)
+  if [[ -n "$changes" ]]; then
+    echo "error: generating the project changed tracked files: $(cut -c4- <<<"$changes" | paste -sd ' ' -)"
+    exit 1
+  fi
+}
+
+# Config/Base.xcconfig includes the git-ignored Config/Local.xcconfig, so whatever it sets would reach a release
+# without being in the commit. It may hold only blank lines, // comments and one DEVELOPMENT_TEAM = <team>.
+# local_config_is_team_only <file>: status 0 when the file is absent or holds only those.
+local_config_is_team_only() {
+  local file="$1" line teams=0
+  [[ -f "$file" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^[[:space:]]*$ || "$line" =~ ^[[:space:]]*// ]]; then
+      continue
+    elif [[ "$line" =~ ^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=[[:space:]]*${TEAM}[[:space:]]*$ ]]; then
+      teams=$((teams + 1))
+    else
+      return 1
+    fi
+  done <"$file"
+  (( teams <= 1 ))
+}
+refuse_unless_local_config_is_team_only() {
+  local_config_is_team_only Config/Local.xcconfig \
+    || die "Config/Local.xcconfig sets more than DEVELOPMENT_TEAM; a release takes its build settings from the commit. Move the other lines out and run again"
+}
+
+# ignored_config_files: the files under Config/ that git ignores, other than Config/Local.xcconfig, on one line.
+ignored_config_files() {
+  git ls-files --others --ignored --exclude-standard Config/ | grep -vxF Config/Local.xcconfig | paste -sd ' ' - || true
+}
+refuse_ignored_config_files() {
+  local names
+  names=$(ignored_config_files)
+  [[ -z "$names" ]] || die "Config/ holds files git ignores ($names); a release takes its build settings from the commit"
+}
+
+refuse_skip_notary_in_ci() {
+  if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then die "RELEASE_SKIP_NOTARY is for a desk only"; fi
 }
 
 # marketing_version: project.yml's MARKETING_VERSION, which must be set once, in X.Y.Z form.
@@ -97,12 +143,31 @@ developer_id_identity() {
 
 # ---- Running a command with a time limit (bash only: macOS has no timeout(1)) ----
 
-# kill_tree <pid>: stops a process and everything it started (xcodebuild runs codesign and others as children),
-# children first, so none is left behind holding a keychain prompt.
-kill_tree() {
+# tree_of <pid>: the process and all its descendants, one per line.
+tree_of() {
   local child
-  for child in $(pgrep -P "$1" 2>/dev/null || true); do kill_tree "$child"; done
-  kill -TERM "$1" 2>/dev/null || true
+  echo "$1"
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do tree_of "$child"; done
+}
+
+# kill_tree <pid>: stops a process and everything it started (xcodebuild runs codesign and others as children), so none
+# is left behind holding a keychain prompt. Each round lists the tree again under every process known so far that is
+# still alive (a child started in the gap is found under its living parent, and one whose parent has just died was
+# already known) and signals all of them at once: TERM for up to 5 s, then KILL until none is left.
+kill_tree() {
+  local known="$1" alive pid round
+  for round in 1 2 3 4 5 6 7 8 9 10; do
+    alive=""
+    for pid in $known; do
+      if kill -0 "$pid" 2>/dev/null; then alive="$alive $(tree_of "$pid" | paste -sd ' ' -)"; fi
+    done
+    alive=$(tr ' ' '\n' <<<"$alive" | grep -v '^$' | sort -un | paste -sd ' ' - || true)
+    [[ -n "$alive" ]] || return 0
+    known=$(tr ' ' '\n' <<<"$known $alive" | grep -v '^$' | sort -un | paste -sd ' ' -)
+    # shellcheck disable=SC2086
+    if (( round <= 5 )); then kill -TERM $alive 2>/dev/null || true; else kill -KILL $alive 2>/dev/null || true; fi
+    sleep 1
+  done
 }
 
 # watchdog <pid> <seconds> <marker>: stops the process at the limit and leaves the marker file to say so.
@@ -133,7 +198,8 @@ run_with_limit() {
   watcher=$!
   wait "$RUNNING_PID" 2>/dev/null || status=$?
   RUNNING_PID=""
-  kill "$watcher" 2>/dev/null || true
+  # When the watchdog fired, it is still stopping what's left of the tree: let it finish rather than cut it short.
+  if [[ ! -e "$marker" ]]; then kill "$watcher" 2>/dev/null || true; fi
   wait "$watcher" 2>/dev/null || true
   if [[ -e "$marker" ]]; then
     rm -f "$marker"
@@ -217,6 +283,15 @@ notarise() {
 
 # ---- Checks ----
 
+# validate_ticket <path> <what>: stapler validate, quietly into the report (-v prints about 100 lines of HTTP response);
+# on failure it runs again with -v for the detail, then stops.
+validate_ticket() {
+  if ! report xcrun stapler validate "$1"; then
+    xcrun stapler validate -v "$1" || true
+    die "$2 has no valid stapled ticket ($1)"
+  fi
+}
+
 # report <command…>: runs a check, its output both shown and added to the signing report; its status is the check's.
 report() {
   { echo; echo "\$ $*"; } >>"$REPORT"
@@ -294,7 +369,7 @@ final_checks() {
   report spctl_open "$dmg" || die "Gatekeeper doesn't accept $dmg as a notarised Developer ID disk image"
   mount_dmg "$dmg"
   report spctl_exec "$MOUNT/Restorey.app" || die "Gatekeeper doesn't accept the app in the DMG as notarised Developer ID"
-  report xcrun stapler validate -v "$MOUNT/Restorey.app" || die "the app in the DMG has no valid stapled ticket"
+  validate_ticket "$MOUNT/Restorey.app" "the app in the DMG"
   report syspolicy_passes "$MOUNT/Restorey.app" || die "syspolicy_check distribution found a problem with the app in the DMG"
   detach_dmg
 }
@@ -320,7 +395,7 @@ notarise_app() {
   ZIP=""
   step "Staple the app"
   xcrun stapler staple "$APP"
-  report xcrun stapler validate -v "$APP" || die "stapler can't validate the ticket on $APP"
+  validate_ticket "$APP" "the stapled app"
   report scripts/verify-release-signing.sh "$APP" || die "verify-release-signing.sh failed on the stapled app"
 }
 
@@ -336,7 +411,10 @@ main() {
   local skip_notary=0
   [[ "${RELEASE_SKIP_NOTARY:-}" != 1 ]] || skip_notary=1
 
+  if (( skip_notary == 1 )); then refuse_skip_notary_in_ci; fi
   refuse_unless_clean
+  refuse_unless_local_config_is_team_only
+  refuse_ignored_config_files
   local version notes identity build_number dmg
   version=$(marketing_version)
   refuse_unless_tag_matches "$version"
@@ -345,6 +423,11 @@ main() {
   identity=$(developer_id_identity)
   build_number=$(git rev-list --count HEAD)
   dmg="$OUT/Restorey-$version.dmg"
+  # A skip run's DMG is never under the release name.
+  if (( skip_notary == 1 )); then
+    dmg="$OUT/Restorey-$version-unnotarised.dmg"
+    echo "RELEASE_SKIP_NOTARY=1: nothing goes to Apple, and the DMG will be $dmg, which isn't a release"
+  fi
   echo "Restorey $version (build $build_number) from $(git rev-parse --short HEAD)"
 
   rm -rf "$OUT"
@@ -359,11 +442,14 @@ main() {
 
   step "Generate the Xcode project"
   xcodegen generate --quiet
+  refuse_if_generation_changed_tree
 
-  step "Archive (Release, Developer ID, build $build_number; about four minutes)"
+  # Its own derived data under build/release, emptied above, so every release is a clean build.
+  step "Archive (Release, Developer ID, build $build_number, clean; several minutes)"
   local status=0
   run_with_limit "$ARCHIVE_LIMIT_SECONDS" "$OUT/archive.log" \
     xcodebuild -project Restorey.xcodeproj -scheme Restorey -configuration Release -archivePath "$ARCHIVE" \
+      -derivedDataPath "$OUT/DerivedData" \
       CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM="$TEAM" \
       RESTOREY_APP_PROFILE="Restorey Developer ID" RESTOREY_AGENT_PROFILE="Restorey Agent Developer ID" \
       CURRENT_PROJECT_VERSION="$build_number" archive || status=$?
@@ -409,7 +495,7 @@ main() {
 
   step "Staple the DMG"
   xcrun stapler staple "$dmg"
-  report xcrun stapler validate -v "$dmg" || die "stapler can't validate the ticket on $dmg"
+  validate_ticket "$dmg" "the DMG"
 
   final_checks "$dmg"
 

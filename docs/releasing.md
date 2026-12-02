@@ -160,7 +160,10 @@ identity in your keychain and the profiles in `~/Library/Developer/Xcode/UserDat
 to the notary service through the `restorey-notary` keychain profile that setup (d), step 4, stored in your login
 keychain. It needs no exported variables and takes no secret as an argument.
 
-1. In the repository, with a clean working tree, run it:
+1. In the repository, with a clean working tree, run it. `Config/Local.xcconfig` is git-ignored but feeds the build,
+   so the script refuses to run if it holds anything but blank lines, `//` comments and one
+   `DEVELOPMENT_TEAM = X72LEXP4DY`, or if `Config/` holds any other file git ignores: a release takes its build
+   settings from the commit.
 
    ```sh
    scripts/release.sh
@@ -177,12 +180,14 @@ keychain. It needs no exported variables and takes no secret as an argument.
    `notes.md` (the version's changelog section and the SHA-256), `notary-log-app.json` and `notary-log.json` (Apple's
    logs of the app's and the DMG's submissions, kept whatever the verdict) and `signing-report.txt` (the output of
    every signature and Gatekeeper check). It stops with a message at the first check that fails.
-5. Signing the build takes about four minutes. If the archive hasn't finished after 20 minutes, the script stops: a
+5. Every release is a clean build, with its own derived data under `build/release`, so it takes longer than an
+   incremental build: several minutes, most of it signing each item with a secure timestamp. If the archive hasn't finished after 20 minutes, the script stops: a
    keychain prompt may be waiting for you to let `codesign` use the Developer ID key. Choose Always Allow, then run
    the script again from the start (a signature answered that late fails anyway).
 6. To try the build without uploading anything to Apple, set `RELEASE_SKIP_NOTARY=1`. The script then skips the
-   notary profile check, sends nothing to Apple, staples nothing, and stops once the DMG is signed. That DMG isn't
-   notarised, so it isn't a release.
+   notary profile check, sends nothing to Apple, staples nothing, and stops once the DMG is signed. That DMG is named
+   `Restorey-<version>-unnotarised.dmg`, never the release name, because it isn't a release. The script refuses
+   `RELEASE_SKIP_NOTARY=1` when `CI` or `GITHUB_ACTIONS` is set: it is for a desk only.
 
 ## Renewing
 
