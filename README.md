@@ -177,8 +177,9 @@ apps mark as not for backup, a note says the copied command doesn't (that needs 
 backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
 ▸ Privacy & Security) to run it, as a note in the copied text says: without it restic can't read some folders, and
 the snapshot, which goes into the plan's own history, is incomplete. The notes, and the first line naming the plan,
-are written as no-op `: '…'` lines rather than `#` comments, so they are safe to paste into any shell, including
-Terminal's default zsh, which doesn't treat a pasted `#` line as a comment.
+are written as no-op `: '…'` lines rather than `#` comments, so the text is safe to paste into zsh (Terminal's
+default, which doesn't treat a pasted `#` line as a comment), bash and sh, and into fish; a test pastes it into each
+(fish when it is installed).
 
 **Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
 attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.

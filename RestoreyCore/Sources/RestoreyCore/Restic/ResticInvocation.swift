@@ -415,14 +415,26 @@ public func displayCommand(_ inv: ResticInvocation) -> String {
     return (env + ["restic"] + inv.arguments.map(displayQuoted)).joined(separator: " ")
 }
 
-/// Always single-quoted: `sh` reads every byte between single quotes as it is, newlines included, and a
-/// single quote is written `'\''`. Shared with `RestoreCommands`.
+/// Always single-quoted: `sh` reads every byte between single quotes as it is, newlines included. A single quote is
+/// written `'\''` and a backslash `'\\'` (the quote closed, the character escaped outside it, the quote reopened): in
+/// sh, bash and zsh that is the same bytes as a backslash inside the quotes, and fish, which takes `\'` and `\\` as
+/// escapes even inside single quotes, reads them the same way too. One pass, so neither replacement touches the
+/// other's output. Shared with `RestoreCommands`.
 func shellQuoted(_ s: String) -> String {
-    "'" + s.replacing("'", with: "'\\''") + "'"
+    var out = "'"
+    for character in s {
+        switch character {
+        case "'": out += #"'\''"#
+        case "\\": out += #"'\\'"#
+        default: out.append(character)
+        }
+    }
+    return out + "'"
 }
 
-/// Quoted only when the text has characters the shell would treat specially. Shared with `RestoreCommands`.
+/// Quoted only when the text has characters the shell would treat specially, or starts with `=`, which interactive zsh
+/// expands to a command's path (`=ls` is `/bin/ls`, in an assignment's value too). Shared with `RestoreCommands`.
 func displayQuoted(_ s: String) -> String {
     let safe = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-")
-    return !s.isEmpty && s.allSatisfy(safe.contains) ? s : shellQuoted(s)
+    return !s.isEmpty && !s.hasPrefix("=") && s.allSatisfy(safe.contains) ? s : shellQuoted(s)
 }

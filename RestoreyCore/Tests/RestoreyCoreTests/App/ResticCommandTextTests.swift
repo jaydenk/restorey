@@ -251,11 +251,26 @@ import TestSupport
         .first { FileManager.default.isExecutableFile(atPath: $0) }
 
     /// Names that would run something, open a quote or expand history if the first line weren't inert data.
+    /// The backslashes are for fish, which reads `\'` and `\\` as escapes inside single quotes.
     static let hostileNames = [
         "x; touch injected-a",
         "Mum's Mac & (Work) `touch injected-b` $(touch injected-c) it’s !! !-1 !touch",
         "Home\ntouch injected-d",
+        #"a\'; touch injected-e #"#,
+        #"a\'b"#,
+        #"ends in a backslash\"#,
+        #"\\"#,
+        #"Mum's \ Mac\'s \\ ’n' \"#,
     ]
+
+    /// Arguments that need the same care: a folder and an exclusion with `\'` or a final `\`, and a repository and a
+    /// folder starting with `=` (interactive zsh reads `=word` as a command's path, in an assignment's value too).
+    static func hostileArgumentsPlan() -> Plan {
+        rawPlan(
+            repository: "=/Volumes/Backup/eq",
+            sources: [#"/Users/me/a\'b"#, #"/Users/me/ends\"#, "=/Users/me/eq"],
+            exclusions: [#"/Users/me/x\'y/*"#, #"/Users/me/z\"#])
+    }
 
     /// What happened when `text` was pasted into `shell`: what the stand-in restic recorded (one block per run), what
     /// the shell printed, and what is left in the folder the shell ran in (it starts empty).
@@ -310,11 +325,11 @@ import TestSupport
     /// The text for each hostile name, pasted into `shell`: the stand-in ran once, with the arguments and variables
     /// the backup has, the line after the command ran too, and nothing else did.
     static func expectPastesRunOnlyTheCommand(in shell: [String]) async throws {
-        for name in hostileNames {
+        for plan in hostileNames.map({ rawPlan(name: $0) }) + [hostileArgumentsPlan()] {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-standin-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
             let (standIn, record) = try standIn(in: folder)
-            let plan = rawPlan(name: name)
+            let name = plan.name
             let invocation = makeInvocation(.backup, plan: plan, context: context())
             let text = render(plan, invocation, resticPath: standIn.path)
             let pasted = try await paste(text, into: shell, standIn: standIn, record: record)
@@ -323,7 +338,8 @@ import TestSupport
             let index = try #require(arguments.firstIndex(of: "--cache-dir"))
             arguments.removeSubrange(index...(index + 1))
             let expected = (["run"] + arguments.map { "arg=\($0)" }
-                + ["RESTIC_REPOSITORY=/Volumes/Backup/restic", "RESTIC_PASSWORD=<repository password>", "end", ""])
+                + ["RESTIC_REPOSITORY=\(plan.repository.resticRepository)", "RESTIC_PASSWORD=<repository password>",
+                   "end", ""])
                 .joined(separator: "\n")
             let context = "\(shell.joined(separator: " ")), plan named \(name.debugDescription): \(pasted.output.text)"
             #expect(pasted.record == expected, "\(context)")

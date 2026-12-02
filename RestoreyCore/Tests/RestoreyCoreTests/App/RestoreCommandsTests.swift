@@ -58,6 +58,27 @@ import TestSupport
         }
     }
 
+    /// A backslash is closed out of the quotes and escaped (`'\\'`), as an apostrophe is (`'\''`): sh reads the same
+    /// bytes either way, and fish, which takes `\\` and `\'` as escapes inside single quotes, does too.
+    @Test func shellQuotingTakesBackslashesOutsideTheQuotes() async throws {
+        #expect(shellQuoted(#"a\'b"#) == #"'a'\\''\''b'"#)
+        #expect(shellQuoted(#"ends\"#) == #"'ends'\\''"#)
+        #expect(shellQuoted(#"\\"#) == #"''\\''\\''"#)
+        for text in [#"a\'b"#, #"ends\"#, #"\\"#, #"\'"#, #"x\'; touch y #"#, #"Mum's \ Mac\'s \\"#] {
+            let printed = try await Self.sh("printf %s \(shellQuoted(text))")
+            #expect(printed == Data(text.utf8), "\(text.debugDescription)")
+        }
+    }
+
+    /// A word starting with `=` is quoted: interactive zsh would read it as a command's path. A backslash already
+    /// makes a word quoted.
+    @Test func displayQuotingQuotesALeadingEqualsAndBackslashes() {
+        #expect(displayQuoted("=/Volumes/x") == "'=/Volumes/x'")
+        #expect(displayQuoted("a=b") == "a=b")
+        #expect(displayQuoted("--exclude=x") == "--exclude=x")
+        #expect(displayQuoted(#"a\b"#) == #"'a'\\'b'"#)
+    }
+
     // MARK: The commands
 
     @Test func s3CommandsSetTheRepositoryAndKeysThenListAndRestoreThisMacsLatest() throws {

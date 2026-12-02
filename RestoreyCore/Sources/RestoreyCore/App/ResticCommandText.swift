@@ -18,9 +18,11 @@ import Foundation
 ///
 /// Every explanatory line (the first, naming the plan, and the notes) is a no-op command, `: '<text>'`, never a `#`
 /// comment: Terminal's default zsh leaves `interactivecomments` off, so a pasted `#` line is parsed as a command (an
-/// `&` in it is a parse error that stops the whole paste, and a plan's name in it would run). Single-quoted, the text
-/// is data in zsh, bash, sh and fish alike: `;`, `&`, parentheses, backticks, `$(…)`, apostrophes and `!` (history
-/// expansion doesn't reach inside single quotes) all stay inert.
+/// `&` in it is a parse error that stops the whole paste, and a plan's name in it would run). Single-quoted by
+/// `shellQuoted` (which also takes backslashes outside the quotes, for fish), the text is data: `;`, `&`, parentheses,
+/// backticks, `$(…)`, apostrophes, backslashes and `!` (history expansion doesn't reach inside single quotes) stay
+/// inert. `ResticCommandTextTests` pastes the text into interactive zsh, bash and sh, and into fish when it is
+/// installed.
 ///
 /// `displayCommand` renders the same invocation for run logs, with other rules; this is a separate renderer.
 public enum ResticCommandText {
