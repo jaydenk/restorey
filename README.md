@@ -244,9 +244,11 @@ command line sets it, and the export follows `Config/ExportOptions.plist`. In a 
 timestamp when it is signed. `scripts/verify-release-signing.sh <Restorey.app>` checks every signature in the bundle:
 for the app, the agent and restic it checks for the Developer ID authority, team `X72LEXP4DY`, the hardened runtime,
 a secure timestamp and no `get-task-allow`. It also checks the keychain group, the agent's Location entitlement,
-restic's identifier and both embedded profiles, and has codesign confirm that each item meets the requirement
-`anchor apple generic and certificate leaf[subject.OU] = "X72LEXP4DY"`. `scripts/ci.sh` runs it on the signed Debug
-app, where it must fail.
+restic's identifier and both embedded profiles, and has codesign confirm that each item meets Apple's Developer ID
+requirement for team `X72LEXP4DY`: Apple's anchor, the Developer ID intermediate's marker
+(`certificate 1[field.1.2.840.113635.100.6.2.6] exists`), the Developer ID Application leaf's marker
+(`certificate leaf[field.1.2.840.113635.100.6.1.13] exists`) and `certificate leaf[subject.OU] = "X72LEXP4DY"`.
+`scripts/ci.sh` runs it on the signed Debug app, where it must fail.
 
 `scripts/release.sh` turns a clean commit into `build/release/Restorey-<version>.dmg`, signed, notarised and
 stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree

@@ -9,7 +9,8 @@
 #   NOTARY_KEYCHAIN      a keychain file holding it, passed to notarytool as --keychain (unset: the default keychains)
 #   TAG_VERSION          when set (0.1.0 form), the run is refused unless it equals project.yml's MARKETING_VERSION
 #   RELEASE_SKIP_NOTARY  1 skips the notary profile check, both submissions and both staples, and stops once the DMG
-#                        is signed: for trying the build without uploading anything. Such a DMG is not a release.
+#                        is signed: for trying the build without uploading anything. Such a DMG is not a release, and
+#                        is named Restorey-<version>-unnotarised.dmg. Refused when CI or GITHUB_ACTIONS is set.
 #
 # Also writes, in build/release: Restorey-<version>.dmg.sha256, notes.md (the version's CHANGELOG.md section and the
 # SHA-256), notary-log-app.json and notary-log.json (the app's and the DMG's notary logs, each kept once its submission
@@ -31,10 +32,12 @@ EXPORT="$OUT/export"
 APP="$EXPORT/Restorey.app"
 REPORT="$OUT/signing-report.txt"
 DMG_IDENTIFIER="com.jaydenkerr.restorey.dmg"
-# An archive normally takes about four minutes. One that stalls on a keychain prompt and is answered late fails with
-# "timestamps differ" anyway, so it is stopped instead.
+# An archive, a clean build, takes several minutes. One that stalls on a keychain prompt and is answered late fails
+# with "timestamps differ" anyway, so it is stopped instead.
 ARCHIVE_LIMIT_SECONDS=1200
 ARCHIVE_STALLED="the archive didn't finish in 20 minutes; a keychain prompt may be waiting (codesign wants to use the Developer ID key: choose Always Allow), then run again from the start"
+# On a runner nobody can answer a prompt: the key's access list is what blocks codesign there.
+ARCHIVE_STALLED_CI="the archive didn't finish in 20 minutes; the signing key's access list may be blocking codesign (docs/releasing.md, \"If a dry run fails\")"
 # Gatekeeper's verdict on a notarised Developer ID item, from spctl.
 NOTARISED_SOURCE="source=Notarized Developer ID"
 
@@ -58,12 +61,13 @@ refuse_unless_clean() {
   fi
 }
 
-# refuse_if_generation_changed_tree: xcodegen must leave every tracked file as committed (the .xcodeproj is ignored).
+# refuse_if_generation_changed_tree: fetching binaries and xcodegen must leave the tree as committed (vendor/ and the
+# .xcodeproj are ignored). Runs after both, and lists untracked files too.
 refuse_if_generation_changed_tree() {
   local changes
   changes=$(git status --porcelain --untracked-files=normal)
   if [[ -n "$changes" ]]; then
-    echo "error: generating the project changed tracked files: $(cut -c4- <<<"$changes" | paste -sd ' ' -)"
+    echo "error: fetching binaries or generating the project changed the working tree: $(cut -c4- <<<"$changes" | paste -sd ' ' -)"
     exit 1
   fi
 }
@@ -454,6 +458,7 @@ main() {
       RESTOREY_APP_PROFILE="Restorey Developer ID" RESTOREY_AGENT_PROFILE="Restorey Agent Developer ID" \
       CURRENT_PROJECT_VERSION="$build_number" archive || status=$?
   if (( status == 124 )); then
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then die "$ARCHIVE_STALLED_CI"; fi
     die "$ARCHIVE_STALLED"
   elif (( status != 0 )); then
     tail -40 "$OUT/archive.log"
