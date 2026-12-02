@@ -310,6 +310,23 @@ import TestSupport
         #expect(!mirrored.contains("K005"))
     }
 
+    /// A raw plan's variable name with a control character (a hand-edited `config.json`; only the form checks names):
+    /// the setup command can't be pasted, the name shown safely, while `sh` would still read it as before.
+    @Test func aVariableNameWithAControlCharacterGivesASetupCommandThatCantBePasted() {
+        let name = "X\u{15}touch y\n"
+        let plan = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: "rest:https://nas.local:8000/mac", environmentNames: [name]),
+            origin: .adopted, hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        for secrets in [[], [SecretEntry(key: .repositoryPassword(plan.id), value: "pw"),
+                             SecretEntry(key: .environment(plan.id, name: name), value: "v")]] {
+            let commands = RestoreCommands.make(plan: plan, secrets: secrets)
+            #expect(commands[0].pasteProblem == Self.pasteProblem("the variable name “X\u{FFFD}touch y\u{FFFD}”"))
+            #expect(commands.dropFirst().map(\.pasteProblem) == [nil, nil])
+            Self.expectDisplaySafe(commands[0])
+            #expect(commands[0].revealedText.contains("export \(name)="))
+        }
+    }
+
     /// Without a control character, nothing changes: no paste problem, and the revealed text displayed is the one copied.
     @Test func commandsWithoutAControlCharacterAreUnchanged() {
         let plan = Self.s3Plan(hostLabel: "Jayden’s MacBook Pro 👩‍💻")

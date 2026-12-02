@@ -72,18 +72,24 @@ public enum RestoreCommands {
         var masked = ["export RESTIC_REPOSITORY=\(displayQuoted(PasteSafety.shown(address)))"]
         var revealed = ["export RESTIC_REPOSITORY=\(displayQuoted(address))"]
         var shown = masked
+        // As pasted, but every secret as `mask`: what the last check reads, and safe to name in a sentence.
+        var plain = revealed
         var setupProblem = pasteProblem("the repository address “\(PasteSafety.shown(address))”", in: address)
         let secretVariables = variables(plan)
         for (name, key) in secretVariables {
-            masked.append("export \(name)=\(mask)")
+            // A raw plan's names are checked only by the form, so a hand-edited one may hold anything.
+            let shownName = PasteSafety.shown(name)
+            setupProblem = setupProblem ?? pasteProblem("the variable name “\(shownName)”", in: name)
+            masked.append("export \(shownName)=\(mask)")
+            plain.append("export \(name)=\(mask)")
             guard let value = values[key] else {
                 revealed.append("export \(name)=\(mask)")
-                shown.append("export \(name)=\(mask)")
+                shown.append("export \(shownName)=\(mask)")
                 continue
             }
             let restic = key == .repositoryPassword(plan.id) ? resticPassword(value) : value
             revealed.append("export \(name)=\(shellQuoted(restic))")
-            shown.append("export \(name)=\(shellQuoted(PasteSafety.shown(restic)))")
+            shown.append("export \(shownName)=\(shellQuoted(PasteSafety.shown(restic)))")
             setupProblem = setupProblem ?? pasteProblem(secretName(key, name: name), in: restic)
         }
         let label = plan.hostLabel
@@ -91,6 +97,14 @@ public enum RestoreCommands {
         func snapshots(_ host: String) -> String { "restic snapshots --host \(displayQuoted(host))" }
         func restore(_ host: String) -> String { "restic restore latest --host \(displayQuoted(host)) --target \(target)" }
         let shownLabel = PasteSafety.shown(label)
+        // The items above were checked by what they are; this catches whatever isn't named there, line by line as
+        // pasted with every secret masked (the secrets themselves were checked above, by kind).
+        func caughtLine(_ lines: [String]) -> String? {
+            lines.lazy.compactMap { pasteProblem("the line “\(PasteSafety.shown($0))”", in: $0) }.first
+        }
+        setupProblem = setupProblem ?? caughtLine(plain)
+        let listingProblem = hostProblem ?? caughtLine([snapshots(label)])
+        let restoreProblem = hostProblem ?? caughtLine([restore(label)])
         return [
             Command(
                 title: "Tell restic where the repository is", text: masked.joined(separator: "\n"),
@@ -98,10 +112,10 @@ public enum RestoreCommands {
                 pasteProblem: setupProblem, revealedDisplayText: shown.joined(separator: "\n")),
             Command(
                 title: "List this Mac’s snapshots", text: snapshots(shownLabel), revealedText: snapshots(label),
-                needsSecrets: false, pasteProblem: hostProblem, revealedDisplayText: snapshots(shownLabel)),
+                needsSecrets: false, pasteProblem: listingProblem, revealedDisplayText: snapshots(shownLabel)),
             Command(
                 title: "Restore the latest snapshot to Restored in your home folder", text: restore(shownLabel),
-                revealedText: restore(label), needsSecrets: false, pasteProblem: hostProblem,
+                revealedText: restore(label), needsSecrets: false, pasteProblem: restoreProblem,
                 revealedDisplayText: restore(shownLabel)),
         ]
     }
