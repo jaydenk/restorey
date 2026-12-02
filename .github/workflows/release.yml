@@ -145,9 +145,9 @@ jobs:
           done
 
           # The notary credentials go into the same keychain, as the profile release.sh uses. notarytool takes the
-          # password only as an argument or at a prompt: this is the one stated exception to "no secret in an
-          # argument" (docs/superpowers/specs/2026-12-01-v0.1-release-design.md). It checks them with Apple before
-          # storing them.
+          # password only as an argument or at a prompt: the design's stated exception to "no secret in an argument"
+          # (docs/superpowers/specs/2026-12-01-v0.1-release-design.md); the .p12 password above is the only other.
+          # It checks them with Apple before storing them.
           xcrun notarytool store-credentials restorey-notary --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" \
             --password "$NOTARY_PASSWORD" --keychain "$KEYCHAIN_PATH" \
             || fail "Apple refused the notary credentials: check NOTARY_APPLE_ID, NOTARY_PASSWORD and NOTARY_TEAM_ID"
