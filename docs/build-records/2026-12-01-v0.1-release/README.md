@@ -10,6 +10,9 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
 - `task-1-report.md` … `task-8-report.md`: each task's implementer report, with test and fix-round evidence.
 - [final-fix-wave-report.md](final-fix-wave-report.md): the fixes after the whole-branch review, including the shell
   quoting work (notes as no-op lines; backslashes for fish; escaping by Unicode scalar).
+- [control-characters-fix-report.md](control-characters-fix-report.md) and
+  [control-characters-fix-review.md](control-characters-fix-review.md): the fix for control characters in commands
+  meant for pasting, its review, and the one fix round that followed.
 - [pipeline.md](pipeline.md): the dry runs of the release workflow.
 - `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG (to come).
 
