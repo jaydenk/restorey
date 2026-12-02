@@ -177,9 +177,18 @@ apps mark as not for backup, a note says the copied command doesn't (that needs 
 backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
 ▸ Privacy & Security) to run it, as a note in the copied text says: without it restic can't read some folders, and
 the snapshot, which goes into the plan's own history, is incomplete. The notes, and the first line naming the plan,
-are written as no-op `: '…'` lines rather than `#` comments, so the text is safe to paste into zsh (Terminal's
-default, which doesn't treat a pasted `#` line as a comment), bash and sh, and into fish; a test pastes it into each
-(fish when it is installed).
+are written as no-op `: '…'` lines rather than `#` comments, a repository address or folder with `=` after a `:` or
+at its start is quoted (zsh would read `=word` as a command's path), and the text is never offered when a folder,
+exclusion, repository address, host label or other value in it holds a control character (a Tab, a line break, an
+escape, U+0015 and the like) or a line or paragraph separator: a terminal's line editor reads those as keystrokes even
+inside quotes (bash and sh would discard the restic line typed so far and run the rest of the name; a Tab triggers
+completion; an escape sequence ends zsh's bracketed paste early), and no quoting stops that in every shell. The copy
+is refused instead, with a sentence under the button naming the item, each such character shown as �: "Restorey
+can’t copy this plan’s command: the folder “…” has a character in its name that a terminal would read as a keystroke.
+Rename the folder, or run the backup from Restorey." Backups from Restorey are unaffected. With those rules the text
+is safe to paste into zsh (Terminal's default, which doesn't treat a pasted `#` line as a comment), bash and sh, and
+into fish: a test pastes it into each (fish when it is installed), and shows its harness running a control character
+in a quoted folder name as a keystroke in bash and sh, so the refusal is what keeps such text from being pasted.
 
 **Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
 attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.

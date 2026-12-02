@@ -119,6 +119,35 @@ struct CommandTextRunnerTests {
         #expect(!text.contains("not-to-be-read"))
     }
 
+    /// A folder whose name holds a control character (U+0015 is bash's "discard line"): the call is refused with the
+    /// sentence the app shows, the name shown with U+FFFD in place of each such character. Like a copy that succeeds,
+    /// it reads no secret and records nothing.
+    @Test func aFolderWithAControlCharacterRefusesItWithASentence() async throws {
+        let f = try await RunnerFixture.make(createRepository: false) {
+            guard case .raw(let repository, _) = $0.repository else { return }
+            $0.repository = .raw(repository: repository, environmentNames: ["RESTOREY_TEST_VALUE"])
+            $0.sources.append($0.sources[0] + "/x\u{15}touch injected\n")
+        }
+        defer { f.remove() }
+        try f.secrets.write("not-to-be-read", for: .environment(f.planID, name: "RESTOREY_TEST_VALUE"))
+        let folder = f.source.path + "/x\u{15}touch injected\n"
+        let reads = f.secretReads
+        let historyBefore = await f.history()
+        let logsBefore = try FileManager.default.subpathsOfDirectory(atPath: f.logs.path)
+
+        let error = await Self.error { _ = try await f.state.resticCommand(f.planID) }
+
+        let shown = PasteSafety.shown(folder)
+        #expect(error == .commandNotCopyable(ResticCommandRefusal(item: .folder, value: folder)))
+        #expect(error?.message == "Restorey can’t copy this plan’s command: the folder “\(shown)” has a character in its "
+            + "name that a terminal would read as a keystroke. Rename the folder, or run the backup from Restorey.")
+        #expect(PasteSafety.unsafeScalar(in: error?.message ?? "\u{15}") == nil)
+        #expect(f.secretReads == reads)
+        #expect(await f.history() == historyBefore)
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: f.logs.path) == logsBefore)
+        #expect(f.speedTest.calls.value == 0)
+    }
+
     /// A networked plan's command has the upload limit a backup starting now would get (half of the measured upload
     /// here), and getting it runs no speed test. Nothing reaches the repository: restic isn't run.
     @Test func aNetworkedPlansCommandHasTheLimitAndRunsNoSpeedTest() async throws {

@@ -286,7 +286,8 @@ extension AgentState {
 
     /// The plan's backup as shell text for Terminal, every secret a placeholder (Copy as restic Command,
     /// `PlanRunner.resticCommandText`). Reads no secret, starts nothing and records nothing. Answered while draining;
-    /// refused in the config-error state and for an unknown plan, as `history` is.
+    /// refused in the config-error state and for an unknown plan, as `history` is, and when the command holds a character
+    /// a terminal would read as a keystroke (`AgentError.commandNotCopyable`, whose sentence names the item at fault).
     public func resticCommand(_ id: UUID) async throws -> ResticCommandReply {
         try requireLoaded()
         let plan = try requirePlan(id)

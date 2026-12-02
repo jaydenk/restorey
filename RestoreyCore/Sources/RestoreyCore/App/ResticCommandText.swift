@@ -24,19 +24,33 @@ import Foundation
 /// inert. `ResticCommandTextTests` pastes the text into interactive zsh, bash and sh, and into fish when it is
 /// installed.
 ///
+/// No quoting makes a control character inert in a pasted line: a terminal's line editor reads it as a keystroke
+/// (`PasteSafety`). So the text is refused (`ResticCommandRefusal`, naming the item at fault) when a rendered argument
+/// or exported value holds one: a folder or an exclusion (on APFS a name may hold any character but `/` and NUL), the
+/// repository address, the host label, another file system's mount point or the repository's link target (found from
+/// the disk), or anything else. The plan's name is flattened instead (`oneLine`). Backups from Restorey are unaffected.
+///
 /// `displayCommand` renders the same invocation for run logs, with other rules; this is a separate renderer.
 public enum ResticCommandText {
     /// `invocation` is `makeInvocation(.backup, …)`'s. `resticPath` is the bundled binary's full path.
+    /// `otherFileSystemMountPoints` and `repositoryLinkTarget` are the context's look-ups the invocation was built
+    /// with, so a refusal can say which of them is at fault; without them it still refuses, naming "an option".
     public static func backup(
-        plan: Plan, invocation: ResticInvocation, resticPath: String, appVersion: String, resticVersion: String
-    ) -> String {
+        plan: Plan, invocation: ResticInvocation, resticPath: String, appVersion: String, resticVersion: String,
+        otherFileSystemMountPoints: [String] = [], repositoryLinkTarget: String? = nil
+    ) throws(ResticCommandRefusal) -> String {
         var lines = [note("Restorey \(appVersion) (restic \(resticVersion)): the backup of “\(oneLine(plan.name))”")]
         var environment = invocation.environment
+        let kept = arguments(invocation.arguments)
+        let address = environment.removeValue(forKey: "RESTIC_REPOSITORY").map { AddressUserInfo.hiding(in: $0, as: .masked) }
+        try refuseUnsafe(
+            plan: plan, arguments: kept, address: address, environment: environment,
+            mountPoints: otherFileSystemMountPoints, linkTarget: repositoryLinkTarget)
 
         // Only the environment carries the repository address (`makeInvocation`; pinned by
         // `userInfoInTheRepositoryAddressIsMasked`), so the arguments aren't masked.
-        if let address = environment.removeValue(forKey: "RESTIC_REPOSITORY") {
-            lines.append("export RESTIC_REPOSITORY=\(displayQuoted(AddressUserInfo.hiding(in: address, as: .masked)))")
+        if let address {
+            lines.append("export RESTIC_REPOSITORY=\(displayQuoted(address))")
         }
         // The secrets restic reads, in the recovery kit's order, each a placeholder whether or not the invocation has it.
         for (name, key) in RestoreCommands.variables(plan) {
@@ -55,8 +69,40 @@ public enum ResticCommandText {
         lines.append(note(
             "Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some folders "
                 + "and the snapshot is incomplete."))
-        lines.append(([shellQuoted(resticPath)] + arguments(invocation.arguments).map(displayQuoted)).joined(separator: " "))
+        lines.append(([shellQuoted(resticPath)] + kept.map(displayQuoted)).joined(separator: " "))
+        // The items above were checked by what they are; this catches whatever the renderer doesn't know of.
+        for line in lines {
+            if PasteSafety.unsafeScalar(in: line) != nil { throw ResticCommandRefusal(item: .option, value: line) }
+        }
         return lines.joined(separator: "\n")
+    }
+
+    /// Throws for the first item the command holds with a scalar `PasteSafety` refuses, named from the plan and the
+    /// look-ups where it comes from one of them (each checked only where the command holds it), else as an option.
+    private static func refuseUnsafe(
+        plan: Plan, arguments: [String], address: String?, environment: [String: String], mountPoints: [String],
+        linkTarget: String?
+    ) throws(ResticCommandRefusal) {
+        let folders = arguments.firstIndex(of: "--").map { Array(arguments[($0 + 1)...]) } ?? []
+        let options = Set(arguments)
+        let excluded = { (pattern: String) in options.contains("--exclude=\(pattern)") }
+        var items: [(ResticCommandRefusal.Item, String)] = plan.sources.filter(folders.contains).map { (.folder, $0) }
+        items += plan.exclusions.filter(excluded).map { (.exclusion, $0) }
+        if let address { items.append((.repositoryAddress, address)) }
+        if options.contains("--host=\(plan.hostLabel)") { items.append((.hostLabel, plan.hostLabel)) }
+        items += mountPoints.filter { excluded(DefaultExclusions.pattern(forFolder: $0)) }.map { (.mountPoint, $0) }
+        if let linkTarget, excluded(DefaultExclusions.pattern(forFolder: linkTarget)) {
+            items.append((.repositoryLinkTarget, linkTarget))
+        }
+        items += arguments.map { (.option, $0) }
+        // Every variable's name is rendered; only the shown ones' values are (the rest become placeholders).
+        for name in environment.keys.sorted() {
+            items.append((.option, name))
+            if shownVariables.contains(name), let value = environment[name] { items.append((.option, value)) }
+        }
+        for (item, value) in items where PasteSafety.unsafeScalar(in: value) != nil {
+            throw ResticCommandRefusal(item: item, value: value)
+        }
     }
 
     /// Shown as they are: neither is a secret, and both change what the backup does.
@@ -109,4 +155,60 @@ public enum ResticCommandText {
                 ? " " : Character(scalar)
         })
     }
+}
+
+/// Why Copy as restic Command gave no text: an item in the command holds a character a terminal would read as a
+/// keystroke (`PasteSafety`). The agent sends `message` to the app, which shows it under the button.
+public struct ResticCommandRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    public enum Item: String, Sendable, Equatable {
+        /// A folder the plan backs up.
+        case folder
+        case exclusion
+        case repositoryAddress
+        case hostLabel
+        /// Another file system mounted inside the plan's folders, left out with one file system on.
+        case mountPoint
+        /// Where the plan's local repository folder leads once links are followed.
+        case repositoryLinkTarget
+        /// Anything else in the command.
+        case option
+    }
+
+    public var item: Item
+    /// The value at fault with each unsafe scalar as U+FFFD (`PasteSafety.shown`): safe to show and to log.
+    public var shownValue: String
+
+    public init(item: Item, value: String) {
+        self.item = item
+        shownValue = PasteSafety.shown(value)
+    }
+
+    /// Two sentences, with their closing stops, shown as they are.
+    public var message: String {
+        let start = "Restorey can’t copy this plan’s command: "
+        let keystroke = "a terminal would read as a keystroke"
+        let value = "“\(shownValue)”"
+        return switch item {
+        case .folder:
+            start + "the folder \(value) has a character in its name that \(keystroke). "
+                + "Rename the folder, or run the backup from Restorey."
+        case .exclusion:
+            start + "the exclusion \(value) has a character that \(keystroke). "
+                + "Change the exclusion, or run the backup from Restorey."
+        case .repositoryAddress:
+            start + "the repository address \(value) has a character that \(keystroke). Run the backup from Restorey."
+        case .hostLabel:
+            start + "the host label \(value) has a character that \(keystroke). Run the backup from Restorey."
+        case .mountPoint:
+            start + "the folder \(value), where another disk is mounted, has a character in its name that \(keystroke). "
+                + "Rename the disk, or run the backup from Restorey."
+        case .repositoryLinkTarget:
+            start + "the folder the repository’s link leads to, \(value), has a character in its name that \(keystroke). "
+                + "Rename that folder, or run the backup from Restorey."
+        case .option:
+            start + "one of its options, \(value), has a character that \(keystroke). Run the backup from Restorey."
+        }
+    }
+
+    public var description: String { message }
 }

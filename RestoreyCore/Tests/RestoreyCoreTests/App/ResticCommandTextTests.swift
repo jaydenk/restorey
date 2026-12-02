@@ -38,10 +38,30 @@ import TestSupport
             origin: .created, hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
     }
 
+    /// The text, or "" with an issue recorded when it is refused: these plans have nothing that isn't safe to paste.
     static func render(_ plan: Plan, _ invocation: ResticInvocation, resticPath: String = resticPath) -> String {
-        ResticCommandText.backup(
-            plan: plan, invocation: invocation, resticPath: resticPath, appVersion: "0.1.0",
-            resticVersion: "0.20.0-restorey.2")
+        do {
+            return try ResticCommandText.backup(
+                plan: plan, invocation: invocation, resticPath: resticPath, appVersion: "0.1.0",
+                resticVersion: "0.20.0-restorey.2")
+        } catch {
+            Issue.record("refused: \(error.message)")
+            return ""
+        }
+    }
+
+    /// Why the text for `plan` is refused, or nil when it isn't. `context`'s look-ups are passed as the agent passes them.
+    static func refusal(_ plan: Plan, context: ResticContext = context()) -> ResticCommandRefusal? {
+        do {
+            _ = try ResticCommandText.backup(
+                plan: plan, invocation: makeInvocation(.backup, plan: plan, context: context), resticPath: resticPath,
+                appVersion: "0.1.0", resticVersion: "0.20.0-restorey.2",
+                otherFileSystemMountPoints: context.otherFileSystemMountPoints,
+                repositoryLinkTarget: context.repositoryLinkTarget)
+            return nil
+        } catch {
+            return error
+        }
     }
 
     static func render(_ plan: Plan, context: ResticContext = context()) -> String {
@@ -227,10 +247,13 @@ import TestSupport
         #expect(!text.contains("maybe-a-secret"))
     }
 
-    /// Review Focus 3: a folder and an exclusion with a space, both quote marks, a line break and a non-ASCII letter come
-    /// back from `sh` byte for byte. The rendered text is run whole, its restic swapped for `printf '%s\0'`.
+    /// Review Focus 3: a folder and an exclusion with a space, both quote marks, a backslash, `$`, a backtick and a
+    /// non-ASCII letter come back from `sh` byte for byte. The rendered text is run whole, its restic swapped for
+    /// `printf '%s\0'`. (A line break, which `sh` would read inside the quotes too, is a control character: such a
+    /// folder refuses the copy, `aFolderWithAControlCharacterIsRefused`.)
     @Test func shReadsBackEveryByte() async throws {
-        let awkward = "/Users/me/a b'c\"d\né"
+        let awkward = "/Users/me/a b'c\"d\\e$`é"
+        #expect(Self.refusal(Self.rawPlan(sources: ["/Users/me/a b'c\"d\né"]))?.item == .folder)
         let plan = Self.rawPlan(sources: [awkward, "/Users/me/plain"], exclusions: ["\(awkward)/*.tmp"])
         let invocation = makeInvocation(.backup, plan: plan, context: Self.context())
         let standIn = "/restic-stand-in"
@@ -247,6 +270,139 @@ import TestSupport
         #expect(arguments == expected)
         #expect(arguments.contains(awkward))
         #expect(arguments.contains("--exclude=\(awkward)/*.tmp"))
+    }
+
+    // MARK: A control character refuses the copy
+
+    /// The refusal names the item at fault, with each unsafe scalar shown as U+FFFD, so the sentence is safe to show and
+    /// to log; nothing is rendered.
+    static func expectRefusal(
+        _ refusal: ResticCommandRefusal?, _ item: ResticCommandRefusal.Item, shown: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(refusal?.item == item, sourceLocation: sourceLocation)
+        #expect(refusal.map { Array($0.shownValue.unicodeScalars) } == Array(shown.unicodeScalars), sourceLocation: sourceLocation)
+        let message = refusal?.message ?? ""
+        #expect(PasteSafety.unsafeScalar(in: message) == nil, "\(message.debugDescription)", sourceLocation: sourceLocation)
+        #expect(message.unicodeScalars.contains("\u{FFFD}"), sourceLocation: sourceLocation)
+        #expect(message.hasPrefix("Restorey can’t copy this plan’s command: "), sourceLocation: sourceLocation)
+        #expect(message.hasSuffix("run the backup from Restorey.") || message.hasSuffix("Run the backup from Restorey."),
+                sourceLocation: sourceLocation)
+    }
+
+    /// A folder whose name holds ^U and a line break (bash and sh discard the restic line and run the rest), a Tab
+    /// (completion changes the path), `ESC[201~` (ends zsh's bracketed paste early), DEL, a C1 control or a line
+    /// separator: the copy is refused, naming the folder.
+    @Test func aFolderWithAControlCharacterIsRefused() {
+        let cases: [(String, String)] = [
+            (Self.keystrokeFolder, "/Users/me/x\u{FFFD}touch injected-h\u{FFFD}"),
+            ("/Users/me/a\tb", "/Users/me/a\u{FFFD}b"),
+            ("/Users/me/x\u{1B}[201~; touch y", "/Users/me/x\u{FFFD}[201~; touch y"),
+            ("/Users/me/del\u{7F}", "/Users/me/del\u{FFFD}"),
+            ("/Users/me/c1\u{85}", "/Users/me/c1\u{FFFD}"),
+            ("/Users/me/ls\u{2028}x", "/Users/me/ls\u{FFFD}x"),
+        ]
+        for (folder, shown) in cases {
+            let refusal = Self.refusal(Self.rawPlan(sources: ["/Users/me/plain", folder]))
+            Self.expectRefusal(refusal, .folder, shown: shown)
+        }
+        #expect(Self.refusal(Self.rawPlan(sources: ["/Users/me/a\tb"]))?.message
+            == "Restorey can’t copy this plan’s command: the folder “/Users/me/a\u{FFFD}b” has a character in its name "
+            + "that a terminal would read as a keystroke. Rename the folder, or run the backup from Restorey.")
+    }
+
+    @Test func anExclusionWithAControlCharacterIsRefused() {
+        let refusal = Self.refusal(Self.rawPlan(exclusions: ["*.tmp", "/Users/me/x\u{15}y/*"]))
+        Self.expectRefusal(refusal, .exclusion, shown: "/Users/me/x\u{FFFD}y/*")
+        #expect(refusal?.message.contains("the exclusion “/Users/me/x\u{FFFD}y/*”") == true)
+    }
+
+    /// Host labels with a control character can't be typed any more (`FormValidation.hostLabel`), but one stored before
+    /// is refused here.
+    @Test func aHostLabelWithAControlCharacterIsRefused() {
+        var plan = Self.rawPlan()
+        plan.hostLabel = "pep\u{15}per"
+        let refusal = Self.refusal(plan)
+        Self.expectRefusal(refusal, .hostLabel, shown: "pep\u{FFFD}per")
+        #expect(refusal?.message.contains("the host label “pep\u{FFFD}per”") == true)
+    }
+
+    /// The address as the command would show it: a control character inside masked user-info never reaches the text.
+    @Test func aRepositoryAddressWithAControlCharacterIsRefused() {
+        let refusal = Self.refusal(Self.rawPlan(repository: "sftp:nas:/x\u{15}y"))
+        Self.expectRefusal(refusal, .repositoryAddress, shown: "sftp:nas:/x\u{FFFD}y")
+        #expect(refusal?.message.contains("the repository address “sftp:nas:/x\u{FFFD}y”") == true)
+        #expect(Self.refusal(Self.rawPlan(repository: "rest:https://sam:pa\u{15}ss@host/repo")) == nil)
+    }
+
+    /// Another file system's mount point, found from the disk (a volume's name), refuses the copy when the command
+    /// leaves it out (one file system on); with the setting off it isn't in the command, so it doesn't.
+    @Test func aMountPointWithAControlCharacterIsRefused() {
+        var plan = Self.rawPlan()
+        plan.oneFileSystem = true
+        var context = Self.context()
+        context.otherFileSystemMountPoints = ["/Users/me/Disk\u{15}x"]
+        let refusal = Self.refusal(plan, context: context)
+        Self.expectRefusal(refusal, .mountPoint, shown: "/Users/me/Disk\u{FFFD}x")
+        #expect(refusal?.message.contains("the folder “/Users/me/Disk\u{FFFD}x”, where another disk is mounted,") == true)
+        plan.oneFileSystem = false
+        #expect(Self.refusal(plan, context: context) == nil)
+    }
+
+    @Test func theRepositorysLinkTargetWithAControlCharacterIsRefused() {
+        var context = Self.context()
+        context.repositoryLinkTarget = "/Volumes/Real\u{15}restic"
+        let refusal = Self.refusal(Self.rawPlan(repository: "/Volumes/Backup/restic"), context: context)
+        Self.expectRefusal(refusal, .repositoryLinkTarget, shown: "/Volumes/Real\u{FFFD}restic")
+        #expect(refusal?.message.contains("the folder the repository’s link leads to, “/Volumes/Real\u{FFFD}restic”,") == true)
+    }
+
+    /// Anything else in the command with a control character (here a file type, which validation lets through) is
+    /// refused as "an option": nothing unsafe is ever rendered, whatever the renderer doesn't know of.
+    @Test func anythingElseWithAControlCharacterIsRefusedAsAnOption() throws {
+        var plan = Self.rawPlan()
+        plan.fileTypeExclusions = ["dm\u{15}g"]
+        Self.expectRefusal(Self.refusal(plan), .option, shown: "--iexclude=*.dm\u{FFFD}g")
+
+        // A look-up not passed in (here a mount point) is still found, as an option.
+        var oneFileSystem = Self.rawPlan()
+        oneFileSystem.oneFileSystem = true
+        var context = Self.context()
+        context.otherFileSystemMountPoints = ["/Users/me/Disk\u{15}x"]
+        let invocation = makeInvocation(.backup, plan: oneFileSystem, context: context)
+        #expect(throws: ResticCommandRefusal.self) {
+            try ResticCommandText.backup(
+                plan: oneFileSystem, invocation: invocation, resticPath: Self.resticPath, appVersion: "0.1.0",
+                resticVersion: "0.20.0-restorey.2")
+        }
+        var unknown = makeInvocation(.backup, plan: Self.rawPlan(), context: Self.context())
+        unknown.environment["RESTIC_PROGRESS_FPS"] = "2\u{15}"
+        do {
+            _ = try ResticCommandText.backup(
+                plan: Self.rawPlan(), invocation: unknown, resticPath: Self.resticPath, appVersion: "0.1.0",
+                resticVersion: "0.20.0-restorey.2")
+            Issue.record("rendered")
+        } catch {
+            Self.expectRefusal(error, .option, shown: "2\u{FFFD}")
+        }
+    }
+
+    /// Emoji, combining marks, bidirectional marks and the replacement character aren't control characters: such a
+    /// folder is copied as before, and the look-ups, when safe, change nothing.
+    @Test func otherUnusualCharactersAreCopied() throws {
+        let plan = Self.rawPlan(sources: ["/Users/me/👩‍💻 e\u{301} \u{200E}x \u{FFFD}"])
+        #expect(Self.refusal(plan) == nil)
+        var context = Self.context()
+        context.otherFileSystemMountPoints = ["/Users/me/Disk"]
+        context.repositoryLinkTarget = "/Volumes/Real"
+        var local = Self.rawPlan(repository: "/Volumes/Backup/restic")
+        local.oneFileSystem = true
+        let invocation = makeInvocation(.backup, plan: local, context: context)
+        let with = try ResticCommandText.backup(
+            plan: local, invocation: invocation, resticPath: Self.resticPath, appVersion: "0.1.0",
+            resticVersion: "0.20.0-restorey.2", otherFileSystemMountPoints: context.otherFileSystemMountPoints,
+            repositoryLinkTarget: context.repositoryLinkTarget)
+        #expect(with == Self.render(local, invocation))
     }
 
     // MARK: Pasted into an interactive shell
@@ -401,6 +557,13 @@ import TestSupport
         let text = "\(shellQuoted(standIn.path)) backup --host=pepper -- \(shellQuoted(Self.keystrokeFolder))"
         let pasted = try await Self.paste(text, into: shell, standIn: standIn, record: record)
         #expect(pasted.leftInFolder == ["injected-h"], "\(shell.joined(separator: " ")): \(pasted.output.text)")
+    }
+
+    /// So Copy as restic Command refuses a plan with that folder: there is no text to paste into any shell.
+    @Test func aPlanWithThatFolderHasNothingToPaste() {
+        var context = Self.context()
+        context.otherFileSystemMountPoints = []
+        #expect(Self.refusal(Self.rawPlan(sources: ["/Users/me", Self.keystrokeFolder]), context: context)?.item == .folder)
     }
 
     @Test(arguments: interactiveShells)
