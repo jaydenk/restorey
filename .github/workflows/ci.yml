@@ -10,29 +10,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Select Xcode 27
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app
-      # Pinned to the plan's XcodeGen 2.46.0, from the release asset, checked against the SHA-256 digest
-      # GitHub publishes for it (gh api repos/yonaskolb/XcodeGen/releases/tags/2.46.0).
-      - name: Install XcodeGen 2.46.0
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
-            https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
-          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" \
-            | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
-      # restic is built from its verified source with Restorey's patch (scripts/fetch-binaries.sh), which needs Go.
-      # Pinned, from go.dev, checked against the SHA-256 it publishes (https://go.dev/dl/?mode=json&include=all).
-      - name: Install Go 1.27.4
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/go.tar.gz" https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz
-          echo "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4  $RUNNER_TEMP/go.tar.gz" \
-            | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/go/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/go/bin/go" version
+      # Xcode 27 and the pinned XcodeGen and Go, shared with release.yml (.github/actions/setup-tools).
+      - uses: ./.github/actions/setup-tools
       - name: Run the CI checks
         run: scripts/ci.sh
       # fullDiskFails' disk image has vanished mid-test on this runner (six failed runs, once since R71),
