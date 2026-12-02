@@ -139,9 +139,9 @@ refuse_unless_changelog_dated() {
   fi
   date="${heading#"## [$version] - "}"
   # A real date: date(1) refuses month 13 and rolls 30 February over to March, so only a date it prints back unchanged
-  # passes.
+  # passes. /bin/date in UTC: neither PATH nor the local clock's daylight saving can change the answer.
   if [[ "$date" == "$heading" || ! "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ \
-      || "$(date -j -f %Y-%m-%d "$date" +%Y-%m-%d 2>/dev/null || true)" != "$date" ]]; then
+      || "$(TZ=UTC /bin/date -j -f %Y-%m-%d "$date" +%Y-%m-%d 2>/dev/null || true)" != "$date" ]]; then
     die "$(basename "$file")'s heading for $version isn't dated YYYY-MM-DD ('$heading'); put the release date in it and tag that commit"
   fi
 }
