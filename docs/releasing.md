@@ -20,8 +20,8 @@ Only the Account Holder of the Apple Developer team can create a Developer ID ce
 
 ## One-off setup
 
-Do this once, in order. It produces a certificate, two provisioning profiles and a notary API key, and puts them into a
-GitHub environment that only `main` and release tags can read.
+Do this once, in order. It produces a certificate, two provisioning profiles and a notary password, and puts them into
+a GitHub environment that only `main` and release tags can read.
 
 ### a. The Developer ID Application certificate
 
@@ -65,16 +65,25 @@ GitHub environment that only `main` and release tags can read.
    `security cms -D -i "<profile>.provisionprofile" | plutil -extract Name raw -o - -`. The name must match
    exactly, because the build looks the profiles up by name.
 
-### d. The notary API key
+### d. The notary password
 
-1. Sign in to App Store Connect and go to Users and Access ▸ Integrations ▸ Team Keys. (Use a Team key, not an
-   individual key.)
-2. Generate a new key named `restorey-notary` with the **Developer** role.
-3. Download the `.p8` file. Apple lets you download it once only, so save it somewhere safe straight away.
-4. Note the Key ID shown against the key and the Issuer ID shown at the top of the page. Neither is secret on its own,
-   but they are stored as secrets with the key.
-5. If `notarytool` later refuses the key with a 401 or 403 error, the role is too narrow. Generate a second key with
-   the **App Manager** role, use that instead, and revoke the first one.
+`notarytool` signs in to Apple's notary service with your Apple ID and an app-specific password, which is a separate
+password that can do nothing but this and can be revoked on its own.
+
+1. Sign in at https://account.apple.com and go to Sign-In and Security ▸ App-Specific Passwords.
+2. Choose + and name the password `restorey-notary`. Apple shows it once, in the form `xxxx-xxxx-xxxx-xxxx`.
+3. Copy it into your password manager straight away. Don't paste it into a terminal command line, a chat or a
+   document. Apple can't show it again, but you can make a new one at any time.
+4. Store it for this Mac, so the script can notarise here. Run this, with the Apple ID's email address in place of
+   `<Apple ID email>`:
+
+   ```sh
+   xcrun notarytool store-credentials restorey-notary --apple-id <Apple ID email> --team-id X72LEXP4DY
+   ```
+
+   It asks for the app-specific password at a secure prompt, where nothing you type or paste is shown. It checks the
+   password with Apple and, only if Apple accepts it, stores it in your login keychain under the profile name
+   `restorey-notary`. If Apple refuses it, check the Apple ID and the password and run the command again.
 
 ### e. The GitHub environment and secrets
 
@@ -86,8 +95,8 @@ material.
    branch rule `main` and a tag rule `v*`. `main` is allowed because a manually started run (a dry run) runs from a
    branch.
 3. Add these seven environment secrets, one at a time. For the three files, put the file's base64 on the clipboard
-   with `base64 -i <file> | pbcopy`, then paste it into the secret's value. Don't paste any secret into a terminal
-   command line, a chat or a document.
+   with `base64 -i <file> | pbcopy`, then paste it into the secret's value. For the notary password, copy it from
+   your password manager. Don't paste any secret into a terminal command line, a chat or a document.
 
    | Secret | Value |
    | --- | --- |
@@ -95,18 +104,19 @@ material.
    | `DEVELOPER_ID_P12_PASSWORD` | The password chosen in (a), step 9 |
    | `PROFILE_APP_BASE64` | `base64 -i` of the `Restorey Developer ID` profile |
    | `PROFILE_AGENT_BASE64` | `base64 -i` of the `Restorey Agent Developer ID` profile |
-   | `NOTARY_KEY_P8_BASE64` | `base64 -i` of the `.p8` file |
-   | `NOTARY_KEY_ID` | The Key ID from (d) |
-   | `NOTARY_ISSUER_ID` | The Issuer ID from (d) |
+   | `NOTARY_APPLE_ID` | The Apple ID's email address, from (d) |
+   | `NOTARY_PASSWORD` | The app-specific password from (d) |
+   | `NOTARY_TEAM_ID` | `X72LEXP4DY` |
 
 4. Check the list under the environment's secrets shows all seven names.
 
 ### f. Clean up
 
-1. Delete `DeveloperID.p12` and the `.p8` file from Downloads and anywhere else you saved them, and empty the Trash.
-   The certificate and its private key stay in your login keychain, which is what local runs use.
-2. Keep the `.p12` password and the `.p8` file (or an encrypted copy of it) in your password manager, so a lost
-   secret can be replaced without issuing a new certificate or key. Apple will not show the `.p8` again.
+1. Delete `DeveloperID.p12` from Downloads and anywhere else you saved it, and empty the Trash. The certificate and
+   its private key stay in your login keychain, which is what local runs use.
+2. Keep the `.p12` password and the app-specific password in your password manager, so a lost secret can be replaced
+   without issuing a new certificate. Apple can't show an app-specific password again, but a new one can be made at
+   any time.
 3. Run `security find-identity -v -p codesigning` and confirm the Developer ID identity is still listed, and check
    both profiles are in `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`.
 
@@ -146,20 +156,19 @@ A dry run can only run from `main`, because the `release` environment admits onl
 ## Running it at a desk
 
 `scripts/release.sh` is the script the workflow runs, and it works on this Mac too. It finds the Developer ID
-identity in your keychain and the profiles in `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`, and reads
-the notary key from three environment variables.
+identity in your keychain and the profiles in `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`, and signs in
+to the notary service through the `restorey-notary` keychain profile that setup (d), step 4, stored in your login
+keychain. It needs no exported variables and takes no secret as an argument.
 
-1. Have the `.p8` file somewhere on this Mac. Use the copy from your password manager and delete it afterwards.
-2. In the repository, with a clean working tree, set the variables in your shell. The script
-   takes no secret as an argument:
+1. In the repository, with a clean working tree, run it:
 
    ```sh
-   export NOTARY_KEY_PATH=/path/to/AuthKey_XXXXXXXXXX.p8
-   export NOTARY_KEY_ID=XXXXXXXXXX
-   export NOTARY_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
    scripts/release.sh
    ```
 
+2. To use a different keychain profile or keychain, set `NOTARY_PROFILE` (default `restorey-notary`) or
+   `NOTARY_KEYCHAIN` (the path of a keychain file; unset means your default keychains) first. The workflow uses
+   `NOTARY_KEYCHAIN` for its temporary keychain. A desk run doesn't need either.
 3. Optionally set `TAG_VERSION` (for example `TAG_VERSION=0.1.0`). The script then refuses to run unless it equals
    `MARKETING_VERSION`. The workflow sets it from the tag.
 4. The script writes `build/release/Restorey-<version>.dmg`, signed, notarised and stapled, with its `.sha256` file
@@ -185,9 +194,11 @@ Act on the part that leaked, then replace its secrets. Don't wait to find out wh
 - **The certificate or its `.p12` (or the `.p12` password together with the file):** at developer.apple.com, go to
   Certificates ▸ the Developer ID Application certificate ▸ Revoke. Then do the whole of setup (a), (c), (e) and (f)
   again, and run a dry run.
-- **The notary API key (the `.p8` file):** in App Store Connect, go to Users and Access ▸ Integrations ▸ Team Keys
-  and revoke `restorey-notary`. Then repeat (d), replace `NOTARY_KEY_P8_BASE64`, `NOTARY_KEY_ID` and
-  `NOTARY_ISSUER_ID` in the environment, and run a dry run.
+- **The notary app-specific password (or it has stopped working):** at https://account.apple.com, go to Sign-In and
+  Security ▸ App-Specific Passwords and revoke `restorey-notary`. Then create a new one as in (d), replace
+  `NOTARY_PASSWORD` in the environment, run the `store-credentials` command from (d), step 4, again on this Mac, and
+  run a dry run. Changing the Apple ID's main password revokes every app-specific password, so the same steps apply
+  after that.
 - **A provisioning profile:** a profile on its own can't sign anything. Regenerate it as in (c) and replace its secret
   if you want it out of circulation.
 
