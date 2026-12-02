@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# test-release.sh: tries release.sh's notary verdict, its reading of syspolicy_check and its archive time limit on
+# test-release.sh: tries release.sh's notary verdict and the wiring of its two submissions (notarytool stubbed), its
+# reading of syspolicy_check and its archive time limit on
 # canned input, without Apple, a keychain or a build. Those paths first run for real on a release, so they are tried
 # here. Sources release.sh, which defines only functions until its last line. One ok/FAIL line per case; exit 1 if any
 # failed.
@@ -55,14 +56,36 @@ clean=$(canned sp-clean.json '{"output": []}')
 ticket_missing=$(canned sp-ticket.json '{"output": [{"SyspolicyCheckShortError" : "Notary Ticket Missing", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "A Notarization ticket is not stapled to this application."}]}')
 warning=$(canned sp-warning.json '{"output": [{"SyspolicyCheckShortError" : "Adhoc Signed App", "SyspolicyCheckErrorLevel" : "Warning", "SyspolicyCheckLongError" : "This app is adhoc signed."}]}')
 fatal=$(canned sp-fatal.json '{"output": [{"SyspolicyCheckShortError" : "Notary Ticket Missing", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "A Notarization ticket is not stapled to this application."}, {"SyspolicyCheckShortError" : "Codesign Error", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "The code signature does not fully cover the bundle'"'"'s Info.plist."}]}')
-expect 0 "no findings" "no findings passes" syspolicy_findings_pass "$clean" 1
-expect 0 "only the DMG is stapled" "only Notary Ticket Missing passes when spctl accepts the app as notarised" \
-  syspolicy_findings_pass "$ticket_missing" 1
-expect 1 "Notary Ticket Missing" "Notary Ticket Missing fails when spctl doesn't accept the app as notarised" \
-  syspolicy_findings_pass "$ticket_missing" 0
-expect 0 "Adhoc Signed App" "a Warning alone passes, and is shown" syspolicy_findings_pass "$warning" 1
-expect 1 "Codesign Error" "any other Fatal finding fails" syspolicy_findings_pass "$fatal" 1
-expect 1 "no readable findings" "output that isn't JSON fails" syspolicy_findings_pass "$malformed" 1
+expect 0 "no findings" "no findings passes" syspolicy_findings_pass "$clean"
+expect 1 "Notary Ticket Missing" "Notary Ticket Missing fails: the app itself must be stapled" \
+  syspolicy_findings_pass "$ticket_missing"
+expect 0 "Adhoc Signed App" "a Warning alone passes, and is shown" syspolicy_findings_pass "$warning"
+expect 1 "Codesign Error" "any other Fatal finding fails" syspolicy_findings_pass "$fatal"
+expect 1 "no readable findings" "output that isn't JSON fails" syspolicy_findings_pass "$malformed"
+
+# notarise's own wiring, with xcrun replaced by a function: the reply and the log go to files named for the
+# submission, so the app's and the DMG's never overwrite each other, and a verdict other than Accepted stops the run.
+echo "two submissions (notarytool stubbed):"
+OUT="$WORK/out"
+mkdir -p "$OUT"
+notary_auth=(--keychain-profile test-profile)
+STUB_VERDICT=Accepted
+xcrun() {
+  [[ "$1" == notarytool ]] || return 99
+  case "$2" in
+    submit) printf '{"id":"%s","message":"Processing complete","status":"%s"}' "$ID-$(basename "$3")" "$STUB_VERDICT" ;;
+    log) printf '{"logFormatVersion":1,"jobId":"%s","status":"%s","issues":null}' "$3" "$STUB_VERDICT" >"${!#}" ;;
+  esac
+}
+expect 0 "status Accepted" "the app's zip is notarised" notarise "$WORK/Restorey-app-for-notary.zip" "-app"
+expect 0 "status Accepted" "then the DMG" notarise "$WORK/Restorey-0.1.0.dmg" ""
+expect 0 "" "the app's log is kept as notary-log-app.json" \
+  test "$(json_value "$OUT/notary-log-app.json" jobId)" == "$ID-Restorey-app-for-notary.zip"
+expect 0 "" "the DMG's log is kept as notary-log.json" \
+  test "$(json_value "$OUT/notary-log.json" jobId)" == "$ID-Restorey-0.1.0.dmg"
+STUB_VERDICT=Invalid
+expect 1 "status 'Invalid'" "an Invalid verdict on the app stops the run" notarise "$WORK/Restorey-app-for-notary.zip" "-app"
+unset -f xcrun
 
 echo "archive time limit:"
 expect 0 "" "a command that finishes in time keeps its status (0)" run_with_limit 5 "$WORK/run.log" true

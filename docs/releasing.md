@@ -172,14 +172,17 @@ keychain. It needs no exported variables and takes no secret as an argument.
 3. Optionally set `TAG_VERSION` (for example `TAG_VERSION=0.1.0`). The script then refuses to run unless it equals
    `MARKETING_VERSION`. The workflow sets it from the tag.
 4. The script writes `build/release/Restorey-<version>.dmg`, signed, notarised and stapled, with its `.sha256` file
-   beside it, and prints the DMG's path. Beside them are `notes.md` (the version's changelog section and the
-   SHA-256), `notary-log.json` (Apple's log of the submission, kept whatever the verdict) and `signing-report.txt`
-   (the output of every signature and Gatekeeper check). It stops with a message at the first check that fails.
+   beside it, and prints the DMG's path. It notarises twice: first the app (sent as a zip, which is deleted
+   afterwards), whose ticket is stapled to the app before the DMG is made from it, then the DMG. Beside the DMG are
+   `notes.md` (the version's changelog section and the SHA-256), `notary-log-app.json` and `notary-log.json` (Apple's
+   logs of the app's and the DMG's submissions, kept whatever the verdict) and `signing-report.txt` (the output of
+   every signature and Gatekeeper check). It stops with a message at the first check that fails.
 5. Signing the build takes about four minutes. If the archive hasn't finished after 20 minutes, the script stops: a
    keychain prompt may be waiting for you to let `codesign` use the Developer ID key. Choose Always Allow, then run
    the script again from the start (a signature answered that late fails anyway).
 6. To try the build without uploading anything to Apple, set `RELEASE_SKIP_NOTARY=1`. The script then skips the
-   notary profile check and stops once the DMG is signed. That DMG isn't notarised, so it isn't a release.
+   notary profile check, sends nothing to Apple, staples nothing, and stops once the DMG is signed. That DMG isn't
+   notarised, so it isn't a release.
 
 ## Renewing
 

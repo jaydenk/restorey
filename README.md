@@ -255,12 +255,14 @@ section becomes the release notes, through `scripts/changelog-section.sh`), a no
 and a keychain search list with no Developer ID identity for the team. It then archives with
 `CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
 waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
-`verify-release-signing.sh` on the export, makes the DMG with `scripts/make-dmg.sh` and signs it, notarises and
-staples only the DMG, and has Gatekeeper (`spctl`, `syspolicy_check`) assess the DMG and the app inside it. The
-notary verdict is the status in `notarytool`'s JSON, never its exit status. `syspolicy_check` wants a ticket stapled
-to the app itself, which a DMG-only staple doesn't give, so its "Notary Ticket Missing" is allowed once `spctl` has
-accepted the same app as notarised; any other finding above a warning fails. `scripts/test-release.sh`, run by
-`scripts/ci.sh`, tries the notary verdict, the `syspolicy_check` reading and the time limit on canned input.
+`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted), staples it and
+checks its signatures again, makes the DMG from the stapled app with `scripts/make-dmg.sh` and signs it, notarises and
+staples the DMG, and has Gatekeeper (`spctl`, `stapler validate`, `syspolicy_check`) assess the DMG and the app inside
+it. Both are stapled because `syspolicy_check distribution` fails an unstapled app inside a stapled DMG with "Notary
+Ticket Missing", and a stapled app passes Gatekeeper offline however it reaches a Mac. Each notary verdict is the
+status in `notarytool`'s JSON, never its exit status; `syspolicy_check` is read from its JSON and passes only with no
+finding above a warning. `scripts/test-release.sh`, run by `scripts/ci.sh`, tries the notary verdict, the wiring of
+the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading and the time limit on canned input.
 
 ### What the app does with the agent
 

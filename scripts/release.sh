@@ -8,15 +8,17 @@
 #   NOTARY_PROFILE       the keychain profile's name (default restorey-notary)
 #   NOTARY_KEYCHAIN      a keychain file holding it, passed to notarytool as --keychain (unset: the default keychains)
 #   TAG_VERSION          when set (0.1.0 form), the run is refused unless it equals project.yml's MARKETING_VERSION
-#   RELEASE_SKIP_NOTARY  1 skips the notary profile check and stops once the DMG is signed: for trying the build
-#                        without uploading anything. A DMG made this way is not notarised and is not a release.
+#   RELEASE_SKIP_NOTARY  1 skips the notary profile check, both submissions and both staples, and stops once the DMG
+#                        is signed: for trying the build without uploading anything. Such a DMG is not a release.
 #
 # Also writes, in build/release: Restorey-<version>.dmg.sha256, notes.md (the version's CHANGELOG.md section and the
-# SHA-256), notary-log.json (always kept once a submission has an id), signing-report.txt (every check's output) and
-# the archive, export and notary logs.
+# SHA-256), notary-log-app.json and notary-log.json (the app's and the DMG's notary logs, each kept once its submission
+# has an id), signing-report.txt (every check's output) and the archive, export and notary logs.
 #
-# Only the DMG is notarised and stapled: Apple's guidance is to notarise the outermost container, and the notary
-# service issues a ticket for each item inside it, which Gatekeeper finds when the DMG is mounted.
+# The app is notarised and stapled first, then the DMG made from it (two submissions per release). Apple's
+# syspolicy_check distribution fails an unstapled app inside a stapled DMG with "Notary Ticket Missing" (found in
+# Task 3, 2 Dec 2026), and a stapled app passes Gatekeeper offline however it reaches a Mac. The app goes to the notary
+# service as a zip (ditto -c -k --keepParent), which is only a carrier: it is deleted and is never an output.
 #
 # scripts/test-release.sh sources this file to try the notary verdict and the time limit with canned input, so
 # everything below is functions until the last line.
@@ -117,6 +119,7 @@ watchdog() {
 }
 
 RUNNING_PID=""
+ZIP=""
 # run_with_limit <seconds> <log> <command…>: runs the command with its output in the log. Its exit status, or 124
 # when the limit stopped it.
 run_with_limit() {
@@ -184,17 +187,22 @@ notary_verdict() {
   notary_issues "$log"
 }
 
+# notarise <file> <suffix>: submits the file and waits for the verdict. Its files in build/release carry the suffix
+# ("-app" for the app's zip, "" for the DMG): notary-submit<suffix>.json (the reply), notary-log<suffix>.json (the
+# log), and notarytool's own messages. Exits on any verdict but Accepted.
 notarise() {
-  local dmg="$1" reply="$OUT/notary-submit.json" log="$OUT/notary-log.json" submit_status=0 id
-  step "Notarise $(basename "$dmg"): uploads it to Apple's notary service and waits up to 60 minutes"
-  xcrun notarytool submit "$dmg" "${notary_auth[@]}" --wait --timeout 60m -f json \
-    >"$reply" 2>"$OUT/notary-submit.log" || submit_status=$?
-  [[ ! -s "$OUT/notary-submit.log" ]] || sed 's/^/  notarytool: /' "$OUT/notary-submit.log"
+  local file="$1" suffix="$2" submit_status=0 id
+  local reply="$OUT/notary-submit$suffix.json" log="$OUT/notary-log$suffix.json"
+  local said="$OUT/notary-submit$suffix.log" fetch_said="$OUT/notary-log-fetch$suffix.log"
+  step "Notarise $(basename "$file"): uploads it to Apple's notary service and waits up to 60 minutes"
+  xcrun notarytool submit "$file" "${notary_auth[@]}" --wait --timeout 60m -f json \
+    >"$reply" 2>"$said" || submit_status=$?
+  [[ ! -s "$said" ]] || sed 's/^/  notarytool: /' "$said"
   id=$(json_value "$reply" id)
   if [[ -n "$id" ]]; then
     # The log is fetched whatever the verdict. While a submission is still in progress there is none yet.
-    if ! xcrun notarytool log "$id" "${notary_auth[@]}" "$log" >"$OUT/notary-log-fetch.log" 2>&1; then
-      sed 's/^/  notarytool log: /' "$OUT/notary-log-fetch.log"
+    if ! xcrun notarytool log "$id" "${notary_auth[@]}" "$log" >"$fetch_said" 2>&1; then
+      sed 's/^/  notarytool log: /' "$fetch_said"
       rm -f "$log"
     fi
   fi
@@ -244,25 +252,22 @@ gatekeeper_accepts() {
   grep -qE ': accepted$' <<<"$said" && grep -qxF "$NOTARISED_SOURCE" <<<"$said"
 }
 
-# syspolicy_passes <app>: syspolicy_check distribution, read from its JSON findings. It runs the checks macOS runs at
-# launch, and wants a ticket stapled to the app itself, which this release deliberately doesn't do (only the DMG is
-# stapled). So "Notary Ticket Missing" is allowed, and only when spctl says the same app is a notarised Developer ID
-# item (it asks Apple, and finds the DMG's ticket). Any other finding above Warning fails.
+# syspolicy_passes <app>: syspolicy_check distribution, the checks macOS runs on an app at launch (Gatekeeper,
+# XProtect, profiles, the stapled ticket), read from its JSON, because it never prints spctl's "accepted" or "source=".
+# A pass is {"output": []}, or findings that are all Warnings; with --json its human-readable text goes to stderr.
 syspolicy_passes() {
-  local json notarised=0
+  local json status=0
   json=$(mktemp "${TMPDIR:-/tmp}/restorey-syspolicy.XXXXXX")
   syspolicy_check distribution "$1" --json >"$json" 2>/dev/null || true
-  if spctl_exec "$1" >/dev/null; then notarised=1; fi
-  local status=0
-  syspolicy_findings_pass "$json" "$notarised" || status=$?
+  syspolicy_findings_pass "$json" || status=$?
   rm -f "$json"
   return "$status"
 }
 
-# syspolicy_findings_pass <json> <1 when spctl accepts the app as notarised, else 0>: the verdict on syspolicy_check's
-# JSON, separate so it can be tried on canned output.
+# syspolicy_findings_pass <json>: the verdict on syspolicy_check's JSON, separate so it can be tried on canned output.
+# Any finding above Warning fails, "Notary Ticket Missing" included: the app is stapled.
 syspolicy_findings_pass() {
-  local json="$1" notarised="$2" i=0 level short blocking=0
+  local json="$1" i=0 level blocking=0
   if ! json_has "$json" output; then
     echo "syspolicy_check gave no readable findings:"
     sed 's/^/  /' "$json"
@@ -270,26 +275,22 @@ syspolicy_findings_pass() {
   fi
   while json_has "$json" "output.$i"; do
     level=$(json_value "$json" "output.$i.SyspolicyCheckErrorLevel")
-    short=$(json_value "$json" "output.$i.SyspolicyCheckShortError")
-    echo "syspolicy_check: $level: $short: $(json_value "$json" "output.$i.SyspolicyCheckLongError")"
-    if [[ "$short" == "Notary Ticket Missing" && "$notarised" == 1 ]]; then
-      echo "  (expected: only the DMG is stapled, and spctl accepts the app as notarised)"
-    elif [[ "$level" != "Warning" ]]; then
-      blocking=$((blocking + 1))
-    fi
+    echo "syspolicy_check: $level: $(json_value "$json" "output.$i.SyspolicyCheckShortError"): $(json_value "$json" "output.$i.SyspolicyCheckLongError")"
+    [[ "$level" == "Warning" ]] || blocking=$((blocking + 1))
     i=$((i + 1))
   done
   (( i > 0 )) || echo "syspolicy_check: no findings"
   (( blocking == 0 ))
 }
 
-# final_checks <dmg>: Gatekeeper's view of the stapled DMG and of the app inside a read-only mount of it.
+# final_checks <dmg>: Gatekeeper's view of the stapled DMG and of the stapled app inside a read-only mount of it.
 final_checks() {
   local dmg="$1"
   step "Final checks: Gatekeeper on the DMG and on the app inside it"
   report spctl_open "$dmg" || die "Gatekeeper doesn't accept $dmg as a notarised Developer ID disk image"
   mount_dmg "$dmg"
   report spctl_exec "$MOUNT/Restorey.app" || die "Gatekeeper doesn't accept the app in the DMG as notarised Developer ID"
+  report xcrun stapler validate -v "$MOUNT/Restorey.app" || die "the app in the DMG has no valid stapled ticket"
   report syspolicy_passes "$MOUNT/Restorey.app" || die "syspolicy_check distribution found a problem with the app in the DMG"
   detach_dmg
 }
@@ -301,6 +302,22 @@ spctl_exec() { gatekeeper_accepts -a -t exec -vvv "$1"; }
 cleanup() {
   if [[ -n "$RUNNING_PID" ]]; then kill_tree "$RUNNING_PID"; fi
   detach_dmg
+  if [[ -n "$ZIP" ]]; then rm -f "$ZIP"; fi
+}
+
+# notarise_app: the exported app goes to the notary service as a zip, then its ticket is stapled to the app itself,
+# and its signature is checked again (stapling adds the ticket to the bundle and must leave every signature valid).
+notarise_app() {
+  ZIP="$OUT/Restorey-app-for-notary.zip"
+  step "Zip the app for the notary service"
+  /usr/bin/ditto -c -k --keepParent "$APP" "$ZIP"
+  notarise "$ZIP" "-app"
+  rm -f "$ZIP"
+  ZIP=""
+  step "Staple the app"
+  xcrun stapler staple "$APP"
+  report xcrun stapler validate -v "$APP" || die "stapler can't validate the ticket on $APP"
+  report scripts/verify-release-signing.sh "$APP" || die "verify-release-signing.sh failed on the stapled app"
 }
 
 main() {
@@ -368,6 +385,8 @@ main() {
   report scripts/verify-release-signing.sh "$APP" || die "verify-release-signing.sh failed on $APP"
   report app_versions_are "$version" "$build_number" || die "the exported app's version isn't $version ($build_number)"
 
+  if (( skip_notary == 0 )); then notarise_app; fi
+
   step "Make and sign $(basename "$dmg")"
   scripts/make-dmg.sh "$APP" "$dmg"
   codesign -s "$identity" --timestamp -i "$DMG_IDENTIFIER" "$dmg"
@@ -378,11 +397,11 @@ main() {
 
   if (( skip_notary == 1 )); then
     echo
-    echo "warning: RELEASE_SKIP_NOTARY=1: stopped after signing $dmg. It isn't notarised or stapled, so it isn't a release."
+    echo "warning: RELEASE_SKIP_NOTARY=1: stopped after signing $dmg. Neither it nor the app is notarised or stapled, so it isn't a release."
     return 0
   fi
 
-  notarise "$dmg"
+  notarise "$dmg" ""
 
   step "Staple the DMG"
   xcrun stapler staple "$dmg"
