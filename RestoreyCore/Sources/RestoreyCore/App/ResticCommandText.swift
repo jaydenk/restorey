@@ -12,9 +12,15 @@ import Foundation
 ///   raw plan's Keychain-held variables, and any variable this renderer doesn't know, become `'<value of NAME>'`;
 /// - user-info in the repository address becomes `<user>:<password>@` (`AddressUserInfo`, shared with the diagnostic
 ///   report);
-/// - a comment says Terminal needs Full Disk Access, without which the snapshot is incomplete;
+/// - a note says Terminal needs Full Disk Access, without which the snapshot is incomplete;
 /// - the marked-items keep and report files are per-run temporary files: left out, and with them the skip, which needs
-///   both; a comment says so.
+///   both; a note says so.
+///
+/// Every explanatory line (the first, naming the plan, and the notes) is a no-op command, `: '<text>'`, never a `#`
+/// comment: Terminal's default zsh leaves `interactivecomments` off, so a pasted `#` line is parsed as a command (an
+/// `&` in it is a parse error that stops the whole paste, and a plan's name in it would run). Single-quoted, the text
+/// is data in zsh, bash, sh and fish alike: `;`, `&`, parentheses, backticks, `$(…)`, apostrophes and `!` (history
+/// expansion doesn't reach inside single quotes) all stay inert.
 ///
 /// `displayCommand` renders the same invocation for run logs, with other rules; this is a separate renderer.
 public enum ResticCommandText {
@@ -22,7 +28,7 @@ public enum ResticCommandText {
     public static func backup(
         plan: Plan, invocation: ResticInvocation, resticPath: String, appVersion: String, resticVersion: String
     ) -> String {
-        var lines = ["# Restorey \(appVersion) (restic \(resticVersion)): the backup of “\(oneLine(plan.name))”"]
+        var lines = [note("Restorey \(appVersion) (restic \(resticVersion)): the backup of “\(oneLine(plan.name))”")]
         var environment = invocation.environment
 
         // Only the environment carries the repository address (`makeInvocation`; pinned by
@@ -41,12 +47,12 @@ public enum ResticCommandText {
             lines.append("export \(name)=\(value)")
         }
         if plan.skipsItemsMarkedNotForBackup {
-            lines.append("# Restorey’s own backups also skip items apps mark as not for backup. This command doesn’t.")
+            lines.append(note("Restorey’s own backups also skip items apps mark as not for backup. This command doesn’t."))
         }
         // The snapshot goes into the plan's own history, so an incomplete one isn't harmless.
-        lines.append(
-            "# Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some folders "
-                + "and the snapshot is incomplete.")
+        lines.append(note(
+            "Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some folders "
+                + "and the snapshot is incomplete."))
         lines.append(([shellQuoted(resticPath)] + arguments(invocation.arguments).map(displayQuoted)).joined(separator: " "))
         return lines.joined(separator: "\n")
     }
@@ -90,7 +96,11 @@ public enum ResticCommandText {
         return kept
     }
 
-    /// The plan's name on one line: a line break would end the comment and make the rest of the name a command.
+    /// An explanatory line every shell parses the same way and runs as nothing: `:` with the text single-quoted.
+    static func note(_ text: String) -> String { ": " + shellQuoted(text) }
+
+    /// The plan's name on one line, so the first line stays one line (inside the quotes a line break would be data, but
+    /// a one-line note is the design).
     private static func oneLine(_ name: String) -> String {
         String(name.unicodeScalars.map { scalar -> Character in
             CharacterSet.newlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar)

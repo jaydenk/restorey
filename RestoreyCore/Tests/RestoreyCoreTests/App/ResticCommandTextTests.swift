@@ -54,13 +54,13 @@ import TestSupport
 
     @Test func theFirstLineNamesThePlanAndVersions() {
         let text = Self.render(Self.rawPlan(name: "Jayden’s Mac"))
-        #expect(Self.lines(text).first == "# Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “Jayden’s Mac”")
+        #expect(Self.lines(text).first == ": 'Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “Jayden’s Mac”'")
     }
 
-    /// A name can't end the comment: a line break in it would make the rest of the name a command.
-    @Test func aLineBreakInThePlansNameStaysInTheComment() {
+    /// A name stays on the first line: its line breaks and control characters become spaces.
+    @Test func aLineBreakInThePlansNameStaysOnTheFirstLine() {
         let text = Self.render(Self.rawPlan(name: "Home\nrm -rf ~\rx"))
-        #expect(Self.lines(text).first == "# Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “Home rm -rf ~ x”")
+        #expect(Self.lines(text).first == ": 'Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “Home rm -rf ~ x”'")
         #expect(!text.contains("\nrm -rf"))
     }
 
@@ -176,7 +176,7 @@ import TestSupport
             #expect(!text.contains(name))
         }
         #expect(Self.lines(text).contains(
-            "# Restorey’s own backups also skip items apps mark as not for backup. This command doesn’t."))
+            ": 'Restorey’s own backups also skip items apps mark as not for backup. This command doesn’t.'"))
         let attributes = DefaultExclusions.extendedAttributes.joined(separator: ",")
         #expect(Self.lines(text).contains("export \(excludedAttributesVariable)=\(displayQuoted(attributes))"))
 
@@ -187,11 +187,11 @@ import TestSupport
     }
 
     /// Pasted into a Terminal without Full Disk Access, restic can't read some folders, and the incomplete snapshot lands
-    /// in the plan's own history: a `#` line says so, beside the other comment, before the command. The first line and
+    /// in the plan's own history: a note line says so, beside the other note, before the command. The first line and
     /// the command are as they were.
     @Test func itSaysTerminalNeedsFullDiskAccess() throws {
-        let line = "# Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some "
-            + "folders and the snapshot is incomplete."
+        let line = ": 'Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some "
+            + "folders and the snapshot is incomplete.'"
         var keeps = Self.rawPlan()
         keeps.skipsItemsMarkedNotForBackup = false
         for plan in [Self.rawPlan(), keeps, Self.s3Plan()] {
@@ -199,7 +199,7 @@ import TestSupport
             let lines = Self.lines(Self.render(plan, invocation))
             #expect(lines.filter { $0 == line }.count == 1)
             #expect(lines.count >= 3 && lines[lines.count - 2] == line)
-            #expect(lines.first == "# Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “\(plan.name)”")
+            #expect(lines.first == ": 'Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “\(plan.name)”'")
             let kept = invocation.arguments.filter { $0 != "--json" && $0 != "--cache-dir" && $0 != Self.cache }
             #expect(lines.last == "'\(Self.resticPath)' " + kept.map(displayQuoted).joined(separator: " "))
         }
@@ -234,5 +234,131 @@ import TestSupport
         #expect(arguments == expected)
         #expect(arguments.contains(awkward))
         #expect(arguments.contains("--exclude=\(awkward)/*.tmp"))
+    }
+
+    // MARK: Pasted into an interactive shell
+
+    /// The shells a person pastes into: Terminal's default zsh as it comes (no rc files, so `interactivecomments` is
+    /// off and a `#` line is a command, not a comment), bash and sh. Each is interactive (`-i`) and reads the pasted
+    /// text on standard input, which in zsh parses it as an interactive paste does: a `# … (a & b)` line is a parse
+    /// error there, and a plan name in it would run (`pastedTextWithHashLinesFailsInStockZsh` keeps that harness honest).
+    static let interactiveShells: [[String]] = [
+        ["/bin/zsh", "-f", "-i"], ["/bin/bash", "--noprofile", "--norc", "-i"], ["/bin/sh", "-i"],
+    ]
+
+    /// fish, the owner's login shell, isn't on every Mac or runner: its test is skipped where it is absent.
+    static let fishPath = ["/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// Names that would run something, open a quote or expand history if the first line weren't inert data.
+    static let hostileNames = [
+        "x; touch injected-a",
+        "Mum's Mac & (Work) `touch injected-b` $(touch injected-c) it’s !! !-1 !touch",
+        "Home\ntouch injected-d",
+    ]
+
+    /// What happened when `text` was pasted into `shell`: what the stand-in restic recorded (one block per run), what
+    /// the shell printed, and what is left in the folder the shell ran in (it starts empty).
+    struct Paste {
+        var record: String
+        var output: Tool.Output
+        var leftInFolder: [String]
+    }
+
+    /// Pastes `text` into `shell`, started in an empty folder with a minimal environment and a home of its own (so no
+    /// rc file or history of this Mac's is read or written). `standIn` is where `text` expects its restic.
+    static func paste(_ text: String, into shell: [String], standIn: URL, record: URL) async throws -> Paste {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-paste-\(UUID().uuidString)")
+        let folder = root.appendingPathComponent("cwd"), home = root.appendingPathComponent("home")
+        for url in [folder, home] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: root) }
+        // A last line after the command: an unclosed quote above would swallow it.
+        let input = text + "\nprintf 'end\\n' >> \(shellQuoted(record.path))\n"
+        let file = root.appendingPathComponent("paste.txt")
+        try Data(input.utf8).write(to: file)
+        // A UTF-8 locale, as Terminal sets: without one, bash's readline reads each byte of `“` as a Meta key.
+        let environment = ["PATH=/usr/bin:/bin", "HOME=\(home.path)", "TERM=dumb", "LANG=en_AU.UTF-8",
+                           "XDG_CONFIG_HOME=\(home.path)", "XDG_DATA_HOME=\(home.path)"]
+        let launcher = #"cd "$1" || exit 97; f=$2; shift 2; exec "$@" <"$f""#
+        let output = try await Tool.run(
+            "/usr/bin/env", ["-i"] + environment + ["/bin/sh", "-c", launcher, "launcher", folder.path, file.path] + shell)
+        let recorded = (try? String(contentsOf: record, encoding: .utf8)) ?? ""
+        return Paste(
+            record: recorded, output: output,
+            leftInFolder: try FileManager.default.contentsOfDirectory(atPath: folder.path))
+    }
+
+    /// A stand-in for restic that records each run's arguments and the two variables it is given, one per line.
+    static func standIn(in folder: URL) throws -> (standIn: URL, record: URL) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let standIn = folder.appendingPathComponent("restic stand-in"), record = folder.appendingPathComponent("record")
+        let script = """
+            #!/bin/sh
+            {
+              echo run
+              for a in "$@"; do printf 'arg=%s\\n' "$a"; done
+              printf 'RESTIC_REPOSITORY=%s\\n' "$RESTIC_REPOSITORY"
+              printf 'RESTIC_PASSWORD=%s\\n' "$RESTIC_PASSWORD"
+            } >> \(shellQuoted(record.path))
+
+            """
+        try Data(script.utf8).write(to: standIn)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: standIn.path)
+        return (standIn, record)
+    }
+
+    /// The text for each hostile name, pasted into `shell`: the stand-in ran once, with the arguments and variables
+    /// the backup has, the line after the command ran too, and nothing else did.
+    static func expectPastesRunOnlyTheCommand(in shell: [String]) async throws {
+        for name in hostileNames {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-standin-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let (standIn, record) = try standIn(in: folder)
+            let plan = rawPlan(name: name)
+            let invocation = makeInvocation(.backup, plan: plan, context: context())
+            let text = render(plan, invocation, resticPath: standIn.path)
+            let pasted = try await paste(text, into: shell, standIn: standIn, record: record)
+
+            var arguments = invocation.arguments.filter { $0 != "--json" }
+            let index = try #require(arguments.firstIndex(of: "--cache-dir"))
+            arguments.removeSubrange(index...(index + 1))
+            let expected = (["run"] + arguments.map { "arg=\($0)" }
+                + ["RESTIC_REPOSITORY=/Volumes/Backup/restic", "RESTIC_PASSWORD=<repository password>", "end", ""])
+                .joined(separator: "\n")
+            let context = "\(shell.joined(separator: " ")), plan named \(name.debugDescription): \(pasted.output.text)"
+            #expect(pasted.record == expected, "\(context)")
+            #expect(pasted.leftInFolder.isEmpty, "something else ran: \(pasted.leftInFolder); \(context)")
+            for complaint in ["parse error", "not found", "unmatched", "syntax error", "event not found"] {
+                #expect(!pasted.output.stderr.contains(complaint), "\(context)")
+            }
+        }
+    }
+
+    /// The harness reproduces what a paste into stock zsh does with `#` lines; otherwise the tests below could pass by
+    /// accident.
+    @Test func pastedTextWithHashLinesFailsInStockZsh() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-standin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (standIn, record) = try Self.standIn(in: folder)
+        let zsh = Self.interactiveShells[0]
+        let probe = try await Self.paste(
+            "[[ -o interactivecomments ]] && print ic=on || print ic=off", into: zsh, standIn: standIn, record: record)
+        #expect(String(decoding: probe.output.stdout, as: UTF8.self).contains("ic=off"), "\(probe.output.text)")
+        let hash = try await Self.paste(
+            "# Terminal (System Settings ▸ Privacy & Security)\n# the backup of “x; touch injected”", into: zsh,
+            standIn: standIn, record: record)
+        #expect(hash.output.stderr.contains("zsh: parse error near `)'"), "\(hash.output.text)")
+        #expect(!hash.leftInFolder.isEmpty, "the name's command ran: \(hash.output.text)")
+    }
+
+    @Test(arguments: interactiveShells)
+    func pastedIntoAnInteractiveShellOnlyTheCommandRuns(_ shell: [String]) async throws {
+        try await Self.expectPastesRunOnlyTheCommand(in: shell)
+    }
+
+    /// Skipped where fish isn't installed; the suite never depends on it.
+    @Test(.enabled(if: fishPath != nil, "fish isn't installed"))
+    func pastedIntoFishOnlyTheCommandRuns() async throws {
+        try await Self.expectPastesRunOnlyTheCommand(in: [try #require(Self.fishPath), "--no-config", "-i"])
     }
 }

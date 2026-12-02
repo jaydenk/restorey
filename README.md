@@ -173,10 +173,12 @@ output. No secret is copied, so no Touch ID is asked: the password is
 `export RESTIC_PASSWORD='<repository password>'`, an S3 or B2 plan's keys are `'<access key ID>'` and
 `'<secret access key>'`, a plan's own environment values are `'<value of NAME>'`, and a user name and password in the
 repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
-apps mark as not for backup, a comment says the copied command doesn't (that needs files Restorey makes for each
+apps mark as not for backup, a note says the copied command doesn't (that needs files Restorey makes for each
 backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
-▸ Privacy & Security) to run it, as a comment in the copied text says: without it restic can't read some folders, and
-the snapshot, which goes into the plan's own history, is incomplete.
+▸ Privacy & Security) to run it, as a note in the copied text says: without it restic can't read some folders, and
+the snapshot, which goes into the plan's own history, is incomplete. The notes, and the first line naming the plan,
+are written as no-op `: '…'` lines rather than `#` comments, so they are safe to paste into any shell, including
+Terminal's default zsh, which doesn't treat a pasted `#` line as a comment.
 
 **Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
 attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.
