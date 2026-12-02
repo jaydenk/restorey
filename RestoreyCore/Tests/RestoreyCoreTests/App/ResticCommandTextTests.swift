@@ -142,8 +142,8 @@ import TestSupport
         #expect(Self.lines(plain).contains("export RESTIC_REPOSITORY=rest:https://host:8000/repo"))
     }
 
-    /// An unencoded `/`, `?` or `#` in the password doesn't end the user-info early: everything up to the last `@` before
-    /// a `?` or `#` is masked, failing closed.
+    /// An unencoded `/`, `?` or `#` in the password doesn't end the user-info early: everything after `://` up to the
+    /// last `@`, wherever it is, is masked, failing closed.
     @Test func aPasswordWithASlashIsStillMasked() {
         let text = Self.render(Self.rawPlan(repository: "rest:https://sam:hun/ter@host/repo"))
         #expect(Self.lines(text).contains("export RESTIC_REPOSITORY='rest:https://<user>:<password>@host/repo'"))

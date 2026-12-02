@@ -90,6 +90,7 @@ if [[ -f Config/Local.xcconfig ]]; then
     fi
   done
   grep "^FAIL:" "$release_check_log"
+  echo "(full log: $release_check_log)"
 
   # The keychain tests need the agent's keychain-access-groups entitlement, so they run inside the
   # signed agent (README: "Why the keychain tests need a signed host"). The agent is launched, and

@@ -49,9 +49,9 @@ public enum CacheClear {
             throw Unreadable(reason: String(cString: strerror(code)))
         }
         defer { close(fd) }
-        guard let names = entries(of: fd) else { throw Unreadable(reason: "its folder can’t be listed") }
+        guard let listing = entries(of: fd) else { throw Unreadable(reason: "its folder can’t be listed") }
         var removal = Removal()
-        _ = removal.empty(fd, names: names, relative: "")
+        _ = removal.empty(fd, listing: listing, relative: "")
         guard removal.failed.isEmpty else { throw Incomplete(paths: removal.failed, freed: removal.freed) }
         return removal.freed
     }
@@ -59,33 +59,48 @@ public enum CacheClear {
     /// The names in the folder open at `fd`, without `.` and `..`, read in full before anything is removed (removing
     /// entries while `readdir` walks the same folder may skip some). Nil when the folder can't be listed. Reads through a
     /// duplicate of `fd`, which `closedir` closes, so `fd` stays the caller's.
-    private static func entries(of fd: Int32) -> [String]? {
-        let listing = dup(fd)
-        guard listing >= 0 else { return nil }
-        guard let dir = fdopendir(listing) else {
-            close(listing)  // still ours: `fdopendir` takes the descriptor only when it succeeds
+    private static func entries(of fd: Int32) -> Listing? {
+        let duplicate = dup(fd)
+        guard duplicate >= 0 else { return nil }
+        guard let dir = fdopendir(duplicate) else {
+            close(duplicate)  // still ours: `fdopendir` takes the descriptor only when it succeeds
             return nil
         }
         defer { closedir(dir) }
-        var names: [String] = []
+        var listing = Listing()
         while true {
             errno = 0
-            guard let entry = readdir(dir) else { return errno == 0 ? names : nil }
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            guard let entry = readdir(dir) else { return errno == 0 ? listing : nil }
+            let bytes = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(Int(entry.pointee.d_namlen))) }
+            // A name that isn't valid UTF-8 can't be looked up again under the same bytes once it is a `String`, so it
+            // would be missed and counted as already gone. It is never acted on and is reported as not removed instead
+            // (the lossy decoding is only for naming it).
+            guard let name = String(validating: bytes, as: UTF8.self) else {
+                listing.undecodable.append(String(decoding: bytes, as: UTF8.self))
+                continue
             }
-            if name != ".", name != ".." { names.append(name) }
+            if name != ".", name != ".." { listing.names.append(name) }
         }
+    }
+
+    /// What `readdir` found in a folder: the names to act on, and those that weren't valid UTF-8.
+    private struct Listing {
+        var names: [String] = []
+        var undecodable: [String] = []
     }
 
     private struct Removal {
         var freed: Int64 = 0
         var failed: [String] = []
 
-        /// Removes every entry of the folder open at `fd` (whose listing is `names`). True when all of them went.
-        mutating func empty(_ fd: Int32, names: [String], relative: String) -> Bool {
+        /// Removes every entry of the folder open at `fd` (whose listing is `listing`). True when all of them went.
+        mutating func empty(_ fd: Int32, listing: Listing, relative: String) -> Bool {
             var allGone = true
-            for name in names.sorted() {
+            for name in listing.undecodable.sorted() {
+                failed.append(relative.isEmpty ? name : relative + "/" + name)
+                allGone = false
+            }
+            for name in listing.names.sorted() {
                 let entry = relative.isEmpty ? name : relative + "/" + name
                 // A name from the folder's own listing is one component; anything else is never acted on.
                 guard !name.isEmpty, !name.contains("/") else {
@@ -111,9 +126,9 @@ public enum CacheClear {
             let child = openat(fd, name, CacheClear.folderFlags)
             guard child >= 0 else { return noteFailure(entry, errno) }
             let emptied: Bool
-            if let names = CacheClear.entries(of: child) {
+            if let listing = CacheClear.entries(of: child) {
                 // A sub-folder that kept something isn't named again: what it kept is.
-                emptied = empty(child, names: names, relative: entry)
+                emptied = empty(child, listing: listing, relative: entry)
             } else {
                 failed.append(entry)
                 emptied = false
