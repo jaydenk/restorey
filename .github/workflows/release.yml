@@ -1,0 +1,228 @@
+name: Release
+# A pushed tag vX.Y.Z builds, signs, notarises and staples Restorey-X.Y.Z.dmg (scripts/release.sh) and attaches it to a
+# draft pre-release. A manual run from main is a dry run: everything except the release, and it keeps no DMG, only the
+# logs, the SHA-256 and the signing report (docs/releasing.md, "A dry run").
+#
+# The signing material lives in the environment "release", which admits only main and v* tags, so no other branch and
+# no pull request can reach it. Every secret is passed to its step through env: and used as a shell variable, never
+# written into a script with an expression, and no step traces its commands.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  release:
+    runs-on: xcode-27
+    environment: release
+    # ci.sh takes 9 to 14 minutes, the archive about 4, and the two notary waits usually a few minutes each.
+    timeout-minutes: 90
+    # One release at a time, and never one cut short by the next: a cancelled run can leave a notary submission
+    # half-watched.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The build number is the number of commits (release.sh), and the tag check needs main's history.
+          fetch-depth: 0
+          # The job's token can write releases; it isn't left in .git/config for ci.sh and release.sh to find. The
+          # repository is public, so the fetch of main below needs no token, and gh is given it on its own step.
+          persist-credentials: false
+
+      # Before any tool is installed or any secret used: a tag must be vX.Y.Z on main's history, and a manual run must
+      # be on main. TAG_VERSION is set only for a tag; release.sh refuses it unless it equals MARKETING_VERSION.
+      - name: Check the tag or branch
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              [[ "$GITHUB_REF" == refs/tags/* ]] || fail "a push run must be for a tag, not $GITHUB_REF"
+              tag="$GITHUB_REF_NAME"
+              [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                || fail "the tag '$tag' isn't of the form vX.Y.Z (three numbers, for example v0.1.0)"
+              # Fetched explicitly: a tag-triggered checkout needn't have brought main's ref along.
+              git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+              commit=$(git rev-parse HEAD)
+              git merge-base --is-ancestor "$commit" origin/main \
+                || fail "the tag '$tag' is on commit $commit, which isn't on main; tag a commit on main"
+              echo "TAG_VERSION=${tag#v}" >> "$GITHUB_ENV"
+              echo "Release ${tag#v} from $commit, on main"
+              ;;
+            workflow_dispatch)
+              [[ "$GITHUB_REF" == refs/heads/main ]] \
+                || fail "a dry run must be started from main, not $GITHUB_REF"
+              echo "Dry run from main at $(git rev-parse HEAD): no release is created and no DMG is kept"
+              ;;
+            *)
+              fail "unexpected event $GITHUB_EVENT_NAME"
+              ;;
+          esac
+          # gh creates the release on a tag; a dry run checks it is here, so the first tag doesn't find out.
+          gh --version
+
+      - uses: ./.github/actions/setup-tools
+
+      # Before the tests, so a wrong .p12 password, a bad profile or a refused notary password fails the run in its
+      # first minutes rather than after the test suite. The keychain password is made here and never leaves this step:
+      # the keychain stays unlocked for 6 hours (-lut 21600), which outlasts the job.
+      - name: Install the signing material
+        env:
+          KEYCHAIN_PATH: ${{ runner.temp }}/release.keychain-db
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          PROFILE_APP_BASE64: ${{ secrets.PROFILE_APP_BASE64 }}
+          PROFILE_AGENT_BASE64: ${{ secrets.PROFILE_AGENT_BASE64 }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          # Each variable and the secret it comes from, so an empty one is named as the owner knows it.
+          for pair in P12_BASE64:DEVELOPER_ID_P12_BASE64 P12_PASSWORD:DEVELOPER_ID_P12_PASSWORD \
+              PROFILE_APP_BASE64:PROFILE_APP_BASE64 PROFILE_AGENT_BASE64:PROFILE_AGENT_BASE64 \
+              NOTARY_APPLE_ID:NOTARY_APPLE_ID NOTARY_PASSWORD:NOTARY_PASSWORD NOTARY_TEAM_ID:NOTARY_TEAM_ID; do
+            variable="${pair%%:*}"
+            [[ -n "${!variable}" ]] \
+              || fail "the secret ${pair#*:} is empty or missing in the release environment (docs/releasing.md, setup e)"
+          done
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          trap 'rm -f "$certificate"' EXIT
+
+          # A keychain of its own, with a random password, first in the search list (release.sh looks for the
+          # identity there), ahead of the keychains already listed. GitHub's "Sign Xcode applications" sequence.
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$certificate"
+          # security takes the .p12 password only as an argument (-P) or at a GUI prompt; on this single-use runner
+          # the argument is the only way, and GitHub masks the value in the log.
+          security import "$certificate" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" \
+            || fail "importing the Developer ID certificate failed: check DEVELOPER_ID_P12_BASE64 and DEVELOPER_ID_P12_PASSWORD"
+          rm -f "$certificate"
+          # Lets codesign use the key without a prompt.
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          listed=()
+          while IFS= read -r keychain; do
+            keychain="${keychain#"${keychain%%[![:space:]]*}"}"
+            keychain="${keychain#\"}"
+            keychain="${keychain%\"}"
+            if [[ -n "$keychain" && "$keychain" != "$KEYCHAIN_PATH" ]]; then listed+=("$keychain"); fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" ${listed[@]+"${listed[@]}"}
+
+          # Proof the certificate works, before anything else runs.
+          identities=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH")
+          grep -E '"Developer ID Application: .+ \(X72LEXP4DY\)"' <<<"$identities" \
+            || fail "no valid Developer ID Application identity for X72LEXP4DY in the imported certificate (found: $identities)"
+
+          # Each profile under its UUID, where Xcode 16 and later look and where older tools did. The paths are noted
+          # for the clean-up step.
+          installed="$RUNNER_TEMP/installed-profiles.txt"
+          : > "$installed"
+          for profile in app agent; do
+            if [[ "$profile" == app ]]; then encoded="$PROFILE_APP_BASE64"; else encoded="$PROFILE_AGENT_BASE64"; fi
+            file="$RUNNER_TEMP/profile-$profile.provisionprofile"
+            printf '%s' "$encoded" | base64 --decode > "$file"
+            uuid=$(security cms -D -i "$file" | plutil -extract UUID raw -o - -) \
+              || fail "the $profile profile isn't a readable provisioning profile: check its secret"
+            name=$(security cms -D -i "$file" | plutil -extract Name raw -o - -)
+            for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+                "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+              mkdir -p "$dir"
+              cp "$file" "$dir/$uuid.provisionprofile"
+              echo "$dir/$uuid.provisionprofile" >> "$installed"
+            done
+            rm -f "$file"
+            echo "Installed the $profile profile '$name' ($uuid)"
+          done
+
+          # The notary credentials go into the same keychain, as the profile release.sh uses. notarytool takes the
+          # password only as an argument or at a prompt: this is the one stated exception to "no secret in an
+          # argument" (docs/superpowers/specs/2026-12-01-v0.1-release-design.md). It checks them with Apple before
+          # storing them.
+          xcrun notarytool store-credentials restorey-notary --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" \
+            --password "$NOTARY_PASSWORD" --keychain "$KEYCHAIN_PATH" \
+            || fail "Apple refused the notary credentials: check NOTARY_APPLE_ID, NOTARY_PASSWORD and NOTARY_TEAM_ID"
+          # Proof the stored profile works as release.sh will use it. The history itself isn't needed here.
+          xcrun notarytool history --keychain-profile restorey-notary --keychain "$KEYCHAIN_PATH" >/dev/null \
+            || fail "the stored notary profile can't be used (notarytool history failed)"
+          echo "Signing identity, both profiles and the notary profile are in place"
+
+      # The tag's tests must pass on the runner that builds it.
+      - name: Run the CI checks
+        run: scripts/ci.sh
+
+      # release.sh refuses a tree with changes. Nothing above may leave any, so if it does, it is this workflow's
+      # fault, and it is said so here rather than as a release refusal.
+      - name: Check the working tree is clean
+        run: |
+          changes=$(git status --porcelain --untracked-files=normal)
+          if [[ -n "$changes" ]]; then
+            echo "$changes"
+            echo "::error::the steps before release.sh left the working tree with changes (above); they must write only to ignored paths or \$RUNNER_TEMP"
+            exit 1
+          fi
+          echo "Working tree clean at $(git rev-parse HEAD)"
+
+      # NOTARY_PROFILE defaults to restorey-notary, stored above. TAG_VERSION is in the environment on a tag only.
+      - name: Build, sign, notarise and staple the DMG
+        id: release
+        env:
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/release.keychain-db
+        run: |
+          dmg=$(scripts/release.sh)
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+
+      # On a tag only, and only ever a draft: it is published by hand once the release checklist has passed on it.
+      - name: Create the draft release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ steps.release.outputs.dmg }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag \
+            --title "Restorey ${TAG_VERSION}" --notes-file build/release/notes.md \
+            "$DMG" "$DMG.sha256"
+
+      # Also after a failure. Never the DMG, the archive, the export or derived data: the repository is public and any
+      # signed-in GitHub user can download an artefact. Named files only, at build/release's top level.
+      - name: Keep the logs and the signing report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-logs
+          path: |
+            build/release/*.log
+            build/release/signing-report.txt
+            build/release/notary-log-app.json
+            build/release/notary-log.json
+            build/release/Restorey-*.dmg.sha256
+          retention-days: 7
+
+      # Also after a failure or a cancellation: the keychain holds the certificate's key and the stored notary
+      # credentials.
+      - name: Delete the keychain and the profiles
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ runner.temp }}/release.keychain-db
+        run: |
+          if [[ -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH"
+            echo "Deleted the temporary keychain"
+          fi
+          installed="$RUNNER_TEMP/installed-profiles.txt"
+          if [[ -f "$installed" ]]; then
+            while IFS= read -r file; do
+              rm -f "$file"
+              echo "Deleted $file"
+            done < "$installed"
+          fi
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP"/profile-*.provisionprofile

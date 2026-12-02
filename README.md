@@ -266,6 +266,10 @@ status in `notarytool`'s JSON, never its exit status; `syspolicy_check` is read 
 finding above a warning. `scripts/test-release.sh`, run by `scripts/ci.sh`, tries the notary verdict, the wiring of
 the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading and the time limit on canned input.
 
+`.github/workflows/release.yml` runs `scripts/ci.sh` and then `scripts/release.sh` on a pushed `vX.Y.Z` tag on `main`
+and attaches the DMG to a draft pre-release; started by hand from `main`, it is a dry run that creates no release and
+keeps no DMG ([Releasing](docs/releasing.md), "Cutting a release" and "A dry run").
+
 ### What the app does with the agent
 
 The app is a menu bar item. When it runs from `/Applications` (any subfolder is fine) and isn't translocated,
