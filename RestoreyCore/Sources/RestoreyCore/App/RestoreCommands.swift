@@ -8,6 +8,13 @@ import Foundation
 /// Each command has a masked `text`, where every secret is `mask`, and a `revealedText` with the real values,
 /// each single-quoted so `sh` reads it byte for byte (spaces, quote marks, non-ASCII letters, newlines). Only
 /// the first command carries secrets; the other two are the same either way.
+///
+/// A value holding a character a terminal would read as a keystroke (`PasteSafety`: a control character, U+2028 or
+/// U+2029) makes its command unsafe to paste, and no quoting fixes that in every shell. The commands are still made
+/// (the recovery kit must always be producible, and restoring is the point), but such a command has a `pasteProblem`,
+/// the sentence the Restore Files window and the kit show in place of offering it to copy, naming the value at fault:
+/// the repository address, a kind of secret (never its value) or the host label. The texts shown (`text`,
+/// `revealedDisplayText`) have each such character as U+FFFD; `revealedText` is still what would be pasted.
 public enum RestoreCommands {
     public struct Command: Sendable, Equatable, Identifiable, CustomStringConvertible, CustomDebugStringConvertible,
         CustomReflectable
@@ -21,12 +28,23 @@ public enum RestoreCommands {
         /// it needs them (and the owner's confirmation first). Decided from the plan, never by comparing the
         /// texts, which are the same dots before a fetch.
         public var needsSecrets: Bool
+        /// Why the command isn't offered for pasting, or nil when it is: a value in it holds a character a terminal
+        /// would read as a keystroke. For a secret, known only once the secrets are here.
+        public var pasteProblem: String?
+        /// `revealedText` as it is shown: the same, except each character `PasteSafety` refuses is U+FFFD. Holds
+        /// secrets, like `revealedText`.
+        public var revealedDisplayText: String
 
-        public init(title: String, text: String, revealedText: String, needsSecrets: Bool) {
+        public init(
+            title: String, text: String, revealedText: String, needsSecrets: Bool, pasteProblem: String? = nil,
+            revealedDisplayText: String? = nil
+        ) {
             self.title = title
             self.text = text
             self.revealedText = revealedText
             self.needsSecrets = needsSecrets
+            self.pasteProblem = pasteProblem
+            self.revealedDisplayText = revealedDisplayText ?? revealedText
         }
 
         public var id: String { title }
@@ -50,30 +68,59 @@ public enum RestoreCommands {
     /// command that looks right and fails.
     public static func make(plan: Plan, secrets: [SecretEntry]) -> [Command] {
         let values = Dictionary(secrets.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
-        var masked = ["export RESTIC_REPOSITORY=\(displayQuoted(plan.repository.resticRepository))"]
-        var revealed = masked
+        let address = plan.repository.resticRepository
+        var masked = ["export RESTIC_REPOSITORY=\(displayQuoted(PasteSafety.shown(address)))"]
+        var revealed = ["export RESTIC_REPOSITORY=\(displayQuoted(address))"]
+        var shown = masked
+        var setupProblem = pasteProblem("the repository address “\(PasteSafety.shown(address))”", in: address)
         let secretVariables = variables(plan)
         for (name, key) in secretVariables {
             masked.append("export \(name)=\(mask)")
             guard let value = values[key] else {
                 revealed.append("export \(name)=\(mask)")
+                shown.append("export \(name)=\(mask)")
                 continue
             }
             let restic = key == .repositoryPassword(plan.id) ? resticPassword(value) : value
             revealed.append("export \(name)=\(shellQuoted(restic))")
+            shown.append("export \(name)=\(shellQuoted(PasteSafety.shown(restic)))")
+            setupProblem = setupProblem ?? pasteProblem(secretName(key, name: name), in: restic)
         }
-        let host = displayQuoted(plan.hostLabel)
-        let snapshots = "restic snapshots --host \(host)"
-        let restore = "restic restore latest --host \(host) --target \(target)"
+        let label = plan.hostLabel
+        let hostProblem = pasteProblem("the host label “\(PasteSafety.shown(label))”", in: label)
+        func snapshots(_ host: String) -> String { "restic snapshots --host \(displayQuoted(host))" }
+        func restore(_ host: String) -> String { "restic restore latest --host \(displayQuoted(host)) --target \(target)" }
+        let shownLabel = PasteSafety.shown(label)
         return [
             Command(
                 title: "Tell restic where the repository is", text: masked.joined(separator: "\n"),
-                revealedText: revealed.joined(separator: "\n"), needsSecrets: !secretVariables.isEmpty),
-            Command(title: "List this Mac’s snapshots", text: snapshots, revealedText: snapshots, needsSecrets: false),
+                revealedText: revealed.joined(separator: "\n"), needsSecrets: !secretVariables.isEmpty,
+                pasteProblem: setupProblem, revealedDisplayText: shown.joined(separator: "\n")),
             Command(
-                title: "Restore the latest snapshot to Restored in your home folder", text: restore, revealedText: restore,
-                needsSecrets: false),
+                title: "List this Mac’s snapshots", text: snapshots(shownLabel), revealedText: snapshots(label),
+                needsSecrets: false, pasteProblem: hostProblem, revealedDisplayText: snapshots(shownLabel)),
+            Command(
+                title: "Restore the latest snapshot to Restored in your home folder", text: restore(shownLabel),
+                revealedText: restore(label), needsSecrets: false, pasteProblem: hostProblem,
+                revealedDisplayText: restore(shownLabel)),
         ]
+    }
+
+    /// The sentence for a command that `value` makes unsafe to paste, or nil. `what` names the value, shown safely.
+    private static func pasteProblem(_ what: String, in value: String) -> String? {
+        guard PasteSafety.unsafeScalar(in: value) != nil else { return nil }
+        return "Restorey doesn’t offer this command for pasting: \(what) has a character that a terminal would read "
+            + "as a keystroke. Type it into Terminal yourself instead."
+    }
+
+    /// A secret by its kind, never its value.
+    private static func secretName(_ key: SecretKey, name: String) -> String {
+        switch key {
+        case .repositoryPassword: "the repository password"
+        case .s3AccessKeyID: "the key ID"
+        case .s3SecretAccessKey: "the secret key"
+        default: "the value of \(PasteSafety.shown(name))"
+        }
     }
 
     /// The environment variables restic reads the plan's secrets from, in the recovery kit's order: the

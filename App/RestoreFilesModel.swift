@@ -102,11 +102,15 @@ final class RestoreFilesModel {
         keyWaiter.becameKey()
     }
 
-    /// Copies the real command, by title, so the caller's copy (which may be the revealed one) isn't held here.
+    /// Copies the real command, by title, so the caller's copy (which may be the revealed one) isn't held here. A
+    /// command that can't be pasted (`pasteProblem`) is never copied: a secret's is known only after the fetch, and the
+    /// window then shows its sentence.
     func copy(_ title: String) async {
-        guard let command = commands.first(where: { $0.title == title }) else { return }
+        guard let command = commands.first(where: { $0.title == title }), command.pasteProblem == nil else { return }
         if command.needsSecrets {
-            guard await fetchSecrets(), let current = commands.first(where: { $0.title == title }) else { return }
+            guard await fetchSecrets(), let current = commands.first(where: { $0.title == title }),
+                current.pasteProblem == nil
+            else { return }
             ConcealedPasteboard.copy(current.revealedText)
         } else {
             ConcealedPasteboard.copy(command.revealedText, concealed: false)

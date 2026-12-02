@@ -171,6 +171,56 @@ import Testing
         #expect(changed { $0.sources = ["/Users/me/Documents"] } == digest)
     }
 
+    // MARK: A command that can't be pasted
+
+    /// A plan with a fixed ID, whose host label holds a control character (stored before the form refused them).
+    static func controlCharacterPlan() -> Plan {
+        var plan = RestoreCommandsTests.s3Plan(hostLabel: "pep\u{15}per")
+        plan.id = UUID(uuidString: "6F1D3C2A-0B4E-4C5D-9A8B-7E6F5D4C3B2A")!
+        return plan
+    }
+
+    /// The kit still holds every command and every value: an affected command carries its sentence (which the screen
+    /// and the printed kit show in place of a copy), and its value is the display form, with each character a terminal
+    /// would read as a keystroke shown as U+FFFD, so copying it from the PDF can't paste one. The host label, address
+    /// and keys are printed as stored, for typing by hand.
+    @Test func anAffectedCommandCarriesItsNoteAndAShownValue() {
+        let plan = Self.controlCharacterPlan()
+        let secrets = RestoreCommandsTests.secrets(plan, password: "pw", keyID: "id", secretKey: "sk\u{15}x")
+        let document = RecoveryKitDocument.make(RecoveryKitSecrets(plan: plan, secrets: secrets), createdAt: Self.created)
+        let commands = RestoreCommands.make(plan: plan, secrets: secrets)
+        let fields = document.sections.first { $0.title == "Restore without Restorey" }!.fields
+        #expect(fields.map(\.label) == commands.map(\.title))
+        #expect(fields.map(\.pasteProblem) == commands.map(\.pasteProblem))
+        #expect(fields.allSatisfy { $0.pasteProblem != nil })
+        #expect(fields[0].pasteProblem == RestoreCommandsTests.pasteProblem("the secret key"))
+        #expect(fields[1].pasteProblem == RestoreCommandsTests.pasteProblem("the host label “pep\u{FFFD}per”"))
+        #expect(fields.map(\.value) == commands.map(\.revealedDisplayText))
+        #expect(fields.map(\.concealed) == commands.map(\.text))
+        #expect(fields.map(\.isSecret) == [true, false, false])
+        for field in fields {
+            for line in field.value.split(separator: "\n") { #expect(PasteSafety.unsafeScalar(in: String(line)) == nil) }
+        }
+        #expect(Self.field(document, "This Mac", "Host label")?.value == "pep\u{15}per")
+        #expect(Self.field(document, "Storage keys", "Secret key")?.value == "sk\u{15}x")
+        // Every other field has nothing to say.
+        let others = document.sections.filter { $0.title != "Restore without Restorey" }.flatMap(\.fields)
+        #expect(others.allSatisfy { $0.pasteProblem == nil })
+        // A kit without such a character is as it was.
+        let plain = RecoveryKitDocument.make(Self.s3Kit(checkIn: true), createdAt: Self.created)
+        #expect(plain.sections.flatMap(\.fields).allSatisfy { $0.pasteProblem == nil })
+    }
+
+    /// The kit's digest is the plan's alone, so the paste problems added to the kit leave it as it was: pinned to the
+    /// value computed before they existed, so no kit already confirmed asks to be saved again.
+    @Test func theDigestIsUnchangedByPasteProblems() {
+        let plan = Self.controlCharacterPlan()
+        let document = RecoveryKitDocument.make(
+            RecoveryKitSecrets(plan: plan, secrets: RestoreCommandsTests.secrets(plan)), createdAt: Self.created)
+        #expect(document.digest == RecoveryKitDocument.digest(for: plan))
+        #expect(document.digest == "be0749fca41c6cc7fe91ba0766ee15284518d9239a652cf4f440815c0f625ff4")
+    }
+
     // MARK: Where the PDF goes
 
     @Test func onlyAnInternalFixedDiskIsTheMacsOwn() {

@@ -41,16 +41,18 @@ struct RestoreFilesView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(command.title).font(.callout).foregroundStyle(.secondary)
                 HStack(alignment: .top, spacing: 8) {
-                    Text(model.revealed ? command.revealedText : command.text)
+                    Text(model.revealed ? command.revealedDisplayText : command.text)
                         .font(.system(.callout, design: .monospaced))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                     Button(model.copied == command.title ? "Copied" : "Copy") { let title = command.title; Task { await model.copy(title) } }
-                        .disabled(model.working)
+                        .disabled(model.working || command.pasteProblem != nil)
                         .accessibilityLabel("Copy \(command.title)")
                 }
+                // A command a terminal would read part of as keystrokes: said here, and not copied.
+                if let problem = command.pasteProblem { SeverityText(problem, severity: .warning) }
             }
         }
         HStack(spacing: 8) {

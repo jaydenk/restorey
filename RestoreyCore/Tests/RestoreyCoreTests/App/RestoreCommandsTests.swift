@@ -221,6 +221,106 @@ import TestSupport
         #expect(RestoreCommands.resticPassword("plain") == "plain")
     }
 
+    // MARK: A control character: not offered for pasting
+
+    static func pasteProblem(_ what: String) -> String {
+        "Restorey doesn’t offer this command for pasting: \(what) has a character that a terminal would read as a "
+            + "keystroke. Type it into Terminal yourself instead."
+    }
+
+    /// Displayed text never holds a character `PasteSafety` refuses: each is shown as U+FFFD, and the command's line
+    /// breaks are its own.
+    static func expectDisplaySafe(_ command: RestoreCommands.Command, sourceLocation: SourceLocation = #_sourceLocation) {
+        for text in [command.text, command.revealedDisplayText] {
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                #expect(PasteSafety.unsafeScalar(in: String(line)) == nil, "\(text.debugDescription)",
+                        sourceLocation: sourceLocation)
+            }
+        }
+    }
+
+    /// A host label stored before the form refused control characters: the two commands passing it can't be pasted, and
+    /// say so; what they would paste is unchanged, so `sh` still reads the label byte for byte.
+    @Test func aHostLabelWithAControlCharacterGivesCommandsThatCantBePasted() async throws {
+        let label = "pep\u{15}per"
+        let plan = Self.s3Plan(hostLabel: label)
+        let commands = RestoreCommands.make(plan: plan, secrets: Self.secrets(plan, password: "pw", secretKey: "sk"))
+        #expect(commands[0].pasteProblem == nil)
+        for command in commands.dropFirst() {
+            #expect(command.pasteProblem == Self.pasteProblem("the host label “pep\u{FFFD}per”"))
+            Self.expectDisplaySafe(command)
+        }
+        #expect(commands[1].text == "restic snapshots --host 'pep\u{FFFD}per'")
+        #expect(commands[1].revealedText == "restic snapshots --host " + shellQuoted(label))
+        #expect(commands[2].revealedText == "restic restore latest --host \(shellQuoted(label)) --target ~/Restored")
+        let printed = try await Self.sh("printf %s " + commands[1].revealedText.dropFirst("restic snapshots --host ".count))
+        #expect(printed == Data(label.utf8))
+    }
+
+    @Test func aRepositoryAddressWithAControlCharacterGivesASetupCommandThatCantBePasted() async throws {
+        let address = "sftp:nas:/x\u{1B}[201~y"
+        let plan = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: address, environmentNames: []), origin: .adopted,
+            hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        for secrets in [[], [SecretEntry(key: .repositoryPassword(plan.id), value: "pw")]] {
+            let commands = RestoreCommands.make(plan: plan, secrets: secrets)
+            #expect(commands[0].pasteProblem == Self.pasteProblem("the repository address “sftp:nas:/x\u{FFFD}[201~y”"))
+            #expect(commands.dropFirst().map(\.pasteProblem) == [nil, nil])
+            Self.expectDisplaySafe(commands[0])
+            #expect(commands[0].text.hasPrefix("export RESTIC_REPOSITORY='sftp:nas:/x\u{FFFD}[201~y'\n"))
+        }
+        let setup = RestoreCommands.make(plan: plan, secrets: [SecretEntry(key: .repositoryPassword(plan.id), value: "pw")])[0]
+        let printed = try await Self.sh(setup.revealedText + "\nprintf %s \"$RESTIC_REPOSITORY\"")
+        #expect(printed == Data(address.utf8))
+    }
+
+    /// A secret's paste problem names the kind of secret, never its value, and is known only once the secrets are here.
+    @Test func aSecretWithAControlCharacterIsNamedByKindNeverByValue() async throws {
+        let plan = Self.s3Plan()
+        let secret = "K005sec\u{15}ret-value"
+        #expect(RestoreCommands.make(plan: plan, secrets: [])[0].pasteProblem == nil)
+        let cases: [([SecretEntry], String)] = [
+            (Self.secrets(plan, password: "pw\u{9}x", secretKey: "sk"), "the repository password"),
+            (Self.secrets(plan, password: "pw", keyID: "id\u{7F}", secretKey: "sk"), "the key ID"),
+            (Self.secrets(plan, password: "pw", secretKey: secret), "the secret key"),
+        ]
+        for (secrets, kind) in cases {
+            let setup = RestoreCommands.make(plan: plan, secrets: secrets)[0]
+            #expect(setup.pasteProblem == Self.pasteProblem(kind))
+            Self.expectDisplaySafe(setup)
+            for entry in secrets { #expect(setup.pasteProblem?.contains(entry.value) == false) }
+        }
+        let raw = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: "rest:https://nas.local:8000/mac", environmentNames: ["RESTIC_REST_PASSWORD"]),
+            origin: .adopted, hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        let rawSetup = RestoreCommands.make(plan: raw, secrets: [
+            SecretEntry(key: .repositoryPassword(raw.id), value: "pw"),
+            SecretEntry(key: .environment(raw.id, name: "RESTIC_REST_PASSWORD"), value: secret),
+        ])[0]
+        #expect(rawSetup.pasteProblem == Self.pasteProblem("the value of RESTIC_REST_PASSWORD"))
+        // What would be pasted is unchanged: `sh` reads the secret byte for byte.
+        let setup = RestoreCommands.make(plan: plan, secrets: Self.secrets(plan, password: "pw", secretKey: secret))[0]
+        #expect(setup.revealedDisplayText.contains("export AWS_SECRET_ACCESS_KEY='K005sec\u{FFFD}ret-value'"))
+        let printed = try await Self.sh(setup.revealedText + "\nprintf %s \"$AWS_SECRET_ACCESS_KEY\"")
+        #expect(printed == Data(secret.utf8))
+        // Its description and mirror still never hold a revealed text.
+        var mirrored = ""
+        dump(setup, to: &mirrored)
+        #expect(!String(describing: setup).contains("K005"))
+        #expect(!mirrored.contains("K005"))
+    }
+
+    /// Without a control character, nothing changes: no paste problem, and the revealed text displayed is the one copied.
+    @Test func commandsWithoutAControlCharacterAreUnchanged() {
+        let plan = Self.s3Plan(hostLabel: "Jayden’s MacBook Pro 👩‍💻")
+        let secrets = Self.secrets(plan, password: "correct horse", keyID: "0045f00dkeyid", secretKey: "K005 é \u{200E}")
+        for commands in [RestoreCommands.make(plan: plan, secrets: secrets), RestoreCommands.make(plan: plan, secrets: [])] {
+            #expect(commands.map(\.pasteProblem) == [nil, nil, nil])
+            #expect(commands.map(\.revealedDisplayText) == commands.map(\.revealedText))
+            #expect(commands[1].text == commands[1].revealedText)
+        }
+    }
+
     // MARK: End to end
 
     /// A repository made the way the agent makes one (the password through `RESTIC_PASSWORD_COMMAND`, from the

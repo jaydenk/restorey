@@ -98,7 +98,9 @@ final class RecoveryKitModel {
         keyWaiter.becameKey()
     }
 
+    /// A command that can't be pasted (`pasteProblem`) is never copied; the view disables its button too.
     func copy(_ field: RecoveryKitDocument.Field) {
+        guard field.pasteProblem == nil else { return }
         ConcealedPasteboard.copy(field.value, concealed: field.isSecret)
         showCopied(field.label)
     }

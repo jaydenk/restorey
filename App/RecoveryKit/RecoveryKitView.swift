@@ -92,10 +92,13 @@ private struct SectionView: View {
                         Text(field.isSecret && !showSecrets ? field.concealed : field.value)
                             .font(.system(.callout, design: .monospaced))
                             .fixedSize(horizontal: false, vertical: true)
+                        // A command a terminal would read part of as keystrokes: said here, and not copied.
+                        if let problem = field.pasteProblem { SeverityText(problem, severity: .warning) }
                     }
                     Spacer(minLength: 8)
                     Button(copied == field.label ? "Copied" : "Copy") { copy(field) }
                         .controlSize(.small)
+                        .disabled(field.pasteProblem != nil)
                         .accessibilityLabel("Copy \(field.label)")
                 }
             }

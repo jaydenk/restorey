@@ -1717,7 +1717,8 @@ isn't needed to restore, so answering the menu's "Add Check-In URL…" never sto
 plans). Passwords and keys show as dots. "Show Passwords and Keys" shows them and keeps them shown (the button
 becomes "Hide Passwords and Keys") until it is pressed again, the window stops being the key window, or it closes;
 holding Option shows them only while it is held, for a quick look (`SecretReveal`). Each command has a copy
-button that copies the real command. The first reveal or copy of a command that carries secrets (decided from the
+button that copies the real command, unless the command can't be pasted (see "Restoring without Restorey"), when the
+button is off and the reason is said under it. The first reveal or copy of a command that carries secrets (decided from the
 plan, so a copy before any reveal still asks and copies the real values) asks for Touch ID or your login password,
 once per opening, and the secrets are fetched only then and dropped when the window closes or another plan is
 picked. Approving through the button shows them at once: Restorey waits (up to a second) for the window to come
@@ -1750,6 +1751,15 @@ Mac's snapshots (`--host` is the kit's host label), and `restic restore latest` 
 folder called `Restored` in your home folder, under each file's original path. Every password and key is
 single-quoted so the shell reads it exactly, spaces, quote marks and non-ASCII letters included; the repository
 address and host label are quoted only when they hold characters the shell would treat specially.
+
+A command is not offered for pasting when a value in it holds a control character (a Tab, a line break, an escape,
+U+0015 and the like) or a line or paragraph separator: a terminal reads those as keystrokes even inside quotes, and no
+quoting stops that in every shell. Restorey's forms refuse them in a new host label, repository location or bucket
+folder, but a value saved before, or a password or key, may hold one. The command is still listed, with each such
+character shown as �, but its copy button is turned off and a sentence names the value at fault (for a password or
+key, which kind, never the value): "Restorey doesn’t offer this command for pasting: the host label “…” has a
+character that a terminal would read as a keystroke. Type it into Terminal yourself instead." The recovery kit prints
+that sentence with the command, and still gives the address, host label, password and keys as stored.
 
 The password is the one restic knows. Restorey hands restic the stored password through
 `RESTIC_PASSWORD_COMMAND`, and restic trims white space from the ends of what that command prints, while it reads

@@ -35,12 +35,16 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
         /// What the screen shows before a reveal: the value itself when it isn't secret, a command with its
         /// secrets as dots, or just dots.
         public var concealed: String
+        /// A restore command that isn't offered for pasting (`RestoreCommands.Command.pasteProblem`): the sentence the
+        /// screen shows in place of its copy button and the printed kit prints with it. Nil for every other field.
+        public var pasteProblem: String?
 
-        public init(label: String, value: String, isSecret: Bool, concealed: String? = nil) {
+        public init(label: String, value: String, isSecret: Bool, concealed: String? = nil, pasteProblem: String? = nil) {
             self.label = label
             self.value = value
             self.isSecret = isSecret
             self.concealed = concealed ?? (isSecret ? RestoreCommands.mask : value)
+            self.pasteProblem = pasteProblem
         }
 
         public var id: String { label }
@@ -73,8 +77,9 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
 
     /// Repository (address, password); the backend's keys, as "Storage keys" for S3 and B2 or each environment
     /// variable for another location, left out when there are none; This Mac (the host label snapshots are
-    /// under); Restore without Restorey (`RestoreCommands`); and the check-in URL when the plan has one. The
-    /// password is the one restic uses (`RestoreCommands.resticPassword`); every other value is as stored.
+    /// under); Restore without Restorey (`RestoreCommands`, each command that can't be pasted with its sentence); and
+    /// the check-in URL when the plan has one. The password is the one restic uses (`RestoreCommands.resticPassword`);
+    /// every other value is as stored.
     public static func make(_ kit: RecoveryKitSecrets, createdAt: Date) -> RecoveryKitDocument {
         let plan = kit.plan
         let values = Dictionary(kit.secrets.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
@@ -106,7 +111,11 @@ public struct RecoveryKitDocument: Sendable, Equatable, CustomStringConvertible,
         sections.append(Section(
             title: "Restore without Restorey",
             fields: RestoreCommands.make(plan: plan, secrets: kit.secrets).map {
-                Field(label: $0.title, value: $0.revealedText, isSecret: $0.needsSecrets, concealed: $0.text)
+                // A command that can't be pasted is given in its display form, so the PDF's text holds nothing a
+                // terminal would read as a keystroke; the values it needs are in the fields above, as stored.
+                Field(
+                    label: $0.title, value: $0.pasteProblem == nil ? $0.revealedText : $0.revealedDisplayText,
+                    isSecret: $0.needsSecrets, concealed: $0.text, pasteProblem: $0.pasteProblem)
             }))
         if plan.hasCheckInURL, let url = secret("Check-in URL", .checkInURL(plan.id)) {
             sections.append(Section(title: "Check-in URL", fields: [url]))
