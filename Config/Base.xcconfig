@@ -6,6 +6,12 @@ SWIFT_VERSION = 6.4
 ENABLE_HARDENED_RUNTIME = YES
 CODE_SIGN_STYLE = Automatic
 
+// The Developer ID provisioning profiles a hand-signed Release build uses, by name: scripts/release.sh sets both on
+// the xcodebuild command line, and project.yml's Release configs pass each to its own target's
+// PROVISIONING_PROFILE_SPECIFIER. Empty for every other build, which signs automatically.
+RESTOREY_APP_PROFILE =
+RESTOREY_AGENT_PROFILE =
+
 // Derived from the root ID. Each identity value below reaches Info.plist and the
 // entitlements by build-setting substitution, so the two never drift apart.
 RESTOREY_AGENT_LABEL = $(RESTOREY_ROOT_ID).agent

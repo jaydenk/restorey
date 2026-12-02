@@ -12,3 +12,4 @@ vendor/
 Config/Local.xcconfig
 RestoreyCore/.build/
 .build/
+.swiftpm/
