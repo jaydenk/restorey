@@ -237,6 +237,41 @@ Debug builds use a separate identity (`com.jaydenkerr.restorey.dev`, `RestoreyDe
 Release install without sharing a launchd label, keychain group or on-disk state. GitHub Actions runs the
 unsigned path of `scripts/ci.sh` on every push and pull request.
 
+Debug builds sign automatically. A release is signed by hand with the Developer ID certificate and two Developer ID
+provisioning profiles, one each for the app and the agent ([Releasing](docs/releasing.md)). Each target takes its
+profile from the `RESTOREY_APP_PROFILE` or `RESTOREY_AGENT_PROFILE` setting, which is empty unless the release
+command line sets it, and the export follows `Config/ExportOptions.plist`. In a Release build, restic gets a secure
+timestamp when it is signed. `scripts/verify-release-signing.sh <Restorey.app>` checks every signature in the bundle:
+for the app, the agent and restic it checks for the Developer ID authority, team `X72LEXP4DY`, the hardened runtime,
+a secure timestamp and no `get-task-allow`. It also checks the keychain group, the agent's Location entitlement,
+restic's identifier and both embedded profiles, and has codesign confirm that each item meets Apple's Developer ID
+requirement for team `X72LEXP4DY`: Apple's anchor, the Developer ID intermediate's marker
+(`certificate 1[field.1.2.840.113635.100.6.2.6] exists`), the Developer ID Application leaf's marker
+(`certificate leaf[field.1.2.840.113635.100.6.1.13] exists`) and `certificate leaf[subject.OU] = "X72LEXP4DY"`.
+`scripts/ci.sh` runs it on the signed Debug app, where it must fail.
+
+`scripts/release.sh` turns a clean commit into `build/release/Restorey-<version>.dmg`, signed, notarised and
+stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree
+with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` (whose
+section becomes the release notes, through `scripts/changelog-section.sh`), a notary keychain profile it can't use,
+a keychain search list with no Developer ID identity for the team, and a `Config/Local.xcconfig` (git-ignored, but
+included by the build) that sets anything but `DEVELOPMENT_TEAM`, or any other ignored file under `Config/`. It then
+archives, as a clean build in its own derived data, with
+`CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
+waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
+`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted), staples it and
+checks its signatures again, makes the DMG from the stapled app with `scripts/make-dmg.sh` and signs it, notarises and
+staples the DMG, and has Gatekeeper (`spctl`, `stapler validate`, `syspolicy_check`) assess the DMG and the app inside
+it. Both are stapled because `syspolicy_check distribution` fails an unstapled app inside a stapled DMG with "Notary
+Ticket Missing", and a stapled app passes Gatekeeper offline however it reaches a Mac. Each notary verdict is the
+status in `notarytool`'s JSON, never its exit status; `syspolicy_check` is read from its JSON and passes only with no
+finding above a warning. `scripts/test-release.sh`, run by `scripts/ci.sh`, tries the notary verdict, the wiring of
+the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading and the time limit on canned input.
+
+`.github/workflows/release.yml` runs `scripts/ci.sh` and then `scripts/release.sh` on a pushed `vX.Y.Z` tag on `main`
+and attaches the DMG to a draft pre-release; started by hand from `main`, it is a dry run that creates no release and
+keeps no DMG ([Releasing](docs/releasing.md), "Cutting a release" and "A dry run").
+
 ### What the app does with the agent
 
 The app is a menu bar item. When it runs from `/Applications` (any subfolder is fine) and isn't translocated,

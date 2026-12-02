@@ -51,6 +51,12 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Agent/Agent.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SKIP_INSTALL: YES
+      configs:
+        # Release signs by hand (scripts/release.sh): each target names its own Developer ID profile through a
+        # setting only it reads, because a command-line PROVISIONING_PROFILE_SPECIFIER would reach the RestoreyCore
+        # package targets too, which take no profile. Empty (Base.xcconfig) for every other build.
+        Release:
+          PROVISIONING_PROFILE_SPECIFIER: $(RESTOREY_AGENT_PROFILE)
   Restorey:
     type: application
     platform: macOS
@@ -84,6 +90,8 @@ targets:
         # also behind #if DEBUG). ci.sh checks the built Release app has none of its types (verify-bundle.sh).
         Release:
           EXCLUDED_SOURCE_FILE_NAMES: $(SRCROOT)/App/Developer/*
+          # Its own Developer ID profile, as the agent's above.
+          PROVISIONING_PROFILE_SPECIFIER: $(RESTOREY_APP_PROFILE)
     postBuildScripts:
       - name: Embed agent
         script: |
@@ -107,7 +115,10 @@ targets:
           mkdir -p "$(dirname "$DEST")"
           cp "${SRCROOT}/vendor/restic" "$DEST"
           if [[ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]]; then
-            codesign --force --options runtime --timestamp=none \
+            # A Release build is the one notarised, which needs a secure timestamp on every signature; the export
+            # needn't re-sign restic to add one. Debug builds skip the round trip to Apple's timestamp server.
+            if [[ "${CONFIGURATION}" == "Release" ]]; then timestamp="--timestamp"; else timestamp="--timestamp=none"; fi
+            codesign --force --options runtime "$timestamp" \
               --identifier "${RESTOREY_RESTIC_IDENTIFIER}" \
               --sign "${EXPANDED_CODE_SIGN_IDENTITY}" "$DEST"
           fi
