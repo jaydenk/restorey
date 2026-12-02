@@ -52,6 +52,38 @@ import Testing
         #expect(form.repositoryValue == nil)
     }
 
+    /// The restore commands pass the address, and a terminal reads a control character in a pasted command as a
+    /// keystroke (`PasteSafety`): a typed or pasted location or bucket folder can't hold one. (The endpoint already
+    /// isn't a web address with one, and a bucket name is ASCII letters, digits, hyphens and dots. A folder chosen
+    /// for the backups is never refused for its name.)
+    @Test func aLocationOrBucketFolderWithAControlCharacterIsRefused() {
+        var other = StorageForm(kind: .other)
+        for typed in ["sftp:nas:/x\u{15}y", "/Volumes/a\tb", "rest:https://h/\u{1B}[201~", "s3:x/\u{85}y"] {
+            other.repository = typed
+            #expect(other.repositoryProblem != nil, "\(typed.debugDescription)")
+            #expect(other.repositoryValue == nil)
+        }
+        other.repository = "sftp:nas:/x\u{15}y"
+        #expect(other.repositoryProblem == "The repository location can’t have a tab or another control character in it.")
+        other.repository = "sftp:nas:/backups 👩‍💻 é\t"
+        #expect(other.repositoryProblem == nil)
+
+        var bucket = Self.b2()
+        bucket.prefix = "macs/\u{15}pepper"
+        #expect(bucket.prefixProblem == "The folder can’t have a tab or another control character in it.")
+        bucket.prefix = "macs/a\tb"
+        #expect(bucket.prefixProblem == "The folder can’t have a tab or another control character in it.")
+        bucket.prefix = "macs/\u{2028}x"
+        #expect(bucket.prefixProblem == "The folder must be on one line.")
+        bucket.prefix = " macs/pepper é\t"
+        #expect(bucket.prefixProblem == nil)
+        #expect(FormValidation.endpoint("https://s3.exa\u{15}mple.com") == "That endpoint isn’t a web address.")
+
+        var folder = StorageForm(kind: .folder)
+        folder.folderPath = "/Volumes/Backup\u{15}x"
+        #expect(folder.repositoryProblem == nil)
+    }
+
     @Test func otherLocationsNeedAFullPathOrABackend() {
         var form = StorageForm(kind: .other)
         #expect(form.repositoryProblem?.hasPrefix("Enter the repository location") == true)

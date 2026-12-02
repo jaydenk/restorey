@@ -112,10 +112,15 @@ public struct StorageForm: Sendable, Equatable {
     public var bucketProblem: String? { !isBucketKind ? nil : FormValidation.bucket(bucket) }
 
     /// The prefix is a folder inside the bucket: slashes at either end are dropped, and nothing else is refused
-    /// except a line break.
+    /// except a line break or another control character (part of the address the restore commands pass, which a
+    /// terminal would read as a keystroke: `PasteSafety`). Checked as it is saved, without spaces at either end.
     public var prefixProblem: String? {
         guard isBucketKind else { return nil }
-        return prefix.contains(where: \.isNewline) ? "The folder must be on one line." : nil
+        if prefix.contains(where: \.isNewline) { return "The folder must be on one line." }
+        if PasteSafety.unsafeScalar(in: prefix.trimmingCharacters(in: .whitespaces)) != nil {
+            return "The folder can’t have a tab or another control character in it."
+        }
+        return nil
     }
 
     /// B2 and S3, which have an endpoint, a bucket and a folder in it.
@@ -132,6 +137,10 @@ public struct StorageForm: Sendable, Equatable {
         let typed = repository.trimmingCharacters(in: .whitespacesAndNewlines)
         if typed.isEmpty { return "Enter the repository location, such as /Volumes/Backup/restic or sftp:nas:/restic." }
         if typed.contains(where: \.isNewline) { return "The repository location must be on one line." }
+        // The restore commands pass it, and a terminal reads a control character in a pasted command as a keystroke.
+        if PasteSafety.unsafeScalar(in: typed) != nil {
+            return "The repository location can’t have a tab or another control character in it."
+        }
         let path = Self.expandedPath(typed)
         let local = !Repository.rawLocationNeedsNetwork(path)
         if local {

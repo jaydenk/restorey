@@ -109,11 +109,16 @@ public enum FormValidation {
         return !host.contains(".")
     }
 
-    /// The name restic records on every snapshot. Anything on one line will do.
+    /// The name restic records on every snapshot. Anything on one line will do, without a control character: the
+    /// restore commands pass it, and a terminal reads one in a pasted command as a keystroke (`PasteSafety`). Labels
+    /// stored before this rule are left as they are; their commands say they can't be pasted (`RestoreCommands`).
     public static func hostLabel(_ text: String) -> String? {
         let label = trimmed(text)
         if label.isEmpty { return "The host label can’t be empty." }
         if label.contains(where: \.isNewline) { return "The host label must be on one line." }
+        if PasteSafety.unsafeScalar(in: label) != nil {
+            return "The host label can’t have a tab or another control character in it."
+        }
         return nil
     }
 
