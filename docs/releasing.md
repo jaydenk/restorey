@@ -134,8 +134,10 @@ material.
    ```
 
    The tag must match `MARKETING_VERSION` and must be on `main`. The workflow refuses it otherwise.
-5. Watch the Release workflow in the repository's Actions tab. It runs the tests, builds, signs, notarises and staples
-   the DMG, then creates a **draft** pre-release with the DMG, its `.sha256` file and the changelog section. A
+5. Watch the Release workflow in the repository's Actions tab. It first checks that the signing secrets work (a wrong
+   password fails the run in its first minutes, and the check removes everything it installed), runs the tests,
+   installs the signing material afresh, builds, signs, notarises and staples the DMG, removes the signing material,
+   then creates a **draft** pre-release with the DMG, its `.sha256` file and the changelog section. A
    notarisation wait can take a while. If it runs out, the job fails, and re-running the job submits again.
 6. Work through [docs/release-checklist.md](release-checklist.md) on the draft's DMG, then publish the draft as a
    pre-release, or note why not. If the draft fails the checklist, delete the draft and its tag
