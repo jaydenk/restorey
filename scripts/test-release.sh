@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # test-release.sh: tries release.sh's notary verdict and the wiring of its two submissions (notarytool stubbed), its
 # reading of syspolicy_check, its version, tag and changelog refusals (with changelog-section.sh) and its archive time
-# limit on canned input, without Apple, a keychain or a build. Those paths first run for real on a release, so they
-# are tried here. Sources release.sh, which defines only functions until its last line. One ok/FAIL
+# limit, and the release workflow's tag and branch check (.github/scripts/check-release-ref.sh, against a throwaway
+# repository), on canned input, without Apple, a keychain, the network or a build. Those paths first run for real on a
+# release, so they are tried here. Sources release.sh, which defines only functions until its last line. One ok/FAIL
 # line per case; exit 1 if any failed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -177,6 +178,45 @@ for heading in '## [0.1.0] - 2 Dec 2026' '## [0.1.0] - 2026-12-2' '## [0.1.0]' '
   expect 1 "isn't dated YYYY-MM-DD" "with a tag, '$heading' fails" with_tag 0.1.0 refuse_unless_changelog_dated 0.1.0 \
     "$(changelog odd "$top$heading"'\n\n- A thing.\n')"
 done
+
+# The workflow's first step, run against a throwaway repository: "origin" has main, and the clone has a commit off it.
+echo "the workflow's tag and branch check:"
+REPO=$PWD
+check_ref() { in_dir "$WORK/clone" "$REPO/.github/scripts/check-release-ref.sh" "$@"; }
+# Whatever the machine's git configuration: a name, no signing, main as the first branch.
+gitq() {
+  git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c init.defaultBranch=main "$@"
+}
+gitq init -q "$WORK/origin"
+gitq -C "$WORK/origin" commit -q --allow-empty -m one
+gitq -C "$WORK/origin" commit -q --allow-empty -m two
+gitq clone -q "$WORK/origin" "$WORK/clone" 2>/dev/null
+on_main=$(git -C "$WORK/clone" rev-parse HEAD)
+gitq -C "$WORK/clone" checkout -q -b side
+gitq -C "$WORK/clone" commit -q --allow-empty -m side
+off_main=$(git -C "$WORK/clone" rev-parse HEAD)
+expect 0 "Release 1.2.3 from $on_main, on main" "a tag v1.2.3 on main passes" \
+  check_ref push refs/tags/v1.2.3 v1.2.3 "$on_main"
+expect 0 "" "and prints TAG_VERSION=1.2.3 alone on standard output" \
+  test "$(check_ref push refs/tags/v1.2.3 v1.2.3 "$on_main" 2>/dev/null)" == "TAG_VERSION=1.2.3"
+for tag in v vfoo v1.2 v1.2.3.4 v1.2.3-rc1 " v1.2.3" "v1.2.3 " 1.2.3; do
+  expect 1 "::error::the tag '$tag' isn't of the form vX.Y.Z" "the tag '$tag' is refused" \
+    check_ref push "refs/tags/$tag" "$tag" "$on_main"
+done
+expect 1 "::error::the tag 'v1.2.3' is on commit $off_main, which isn't on main; tag a commit on main" \
+  "a well-formed tag on a commit off main is refused" check_ref push refs/tags/v1.2.3 v1.2.3 "$off_main"
+expect 0 "" "a refused tag prints nothing on standard output" \
+  test -z "$(check_ref push refs/tags/v1.2.3 v1.2.3 "$off_main" 2>/dev/null || true)"
+expect 1 "::error::a push run must be for a tag, not refs/heads/main" "a push of a branch is refused" \
+  check_ref push refs/heads/main main "$on_main"
+expect 0 "Dry run from main at $on_main" "a manual run from main passes" \
+  check_ref workflow_dispatch refs/heads/main main "$on_main"
+expect 0 "" "and prints no TAG_VERSION" \
+  test -z "$(check_ref workflow_dispatch refs/heads/main main "$on_main" 2>/dev/null)"
+expect 1 "::error::a dry run must be started from main, not refs/heads/side" "a manual run from another branch is refused" \
+  check_ref workflow_dispatch refs/heads/side side "$off_main"
+expect 1 "::error::unexpected event pull_request" "any other event is refused" \
+  check_ref pull_request refs/pull/1/merge 1/merge "$on_main"
 
 # The marker sleeps carry this run's process ID, so a concurrent run in another checkout can't be mistaken for one of
 # these. They end by themselves after 90 s, so a limit that does nothing fails here (status, time) rather than hangs.
