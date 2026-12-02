@@ -214,8 +214,8 @@ report() {
 MOUNT=""
 mount_dmg() {
   MOUNT=$(mktemp -d "${TMPDIR:-/tmp}/restorey-dmg.XXXXXX")
-  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$1" 2>/dev/null \
-    || die "couldn't mount $1 read-only"
+  # hdiutil also prints a deprecation notice for attach here; its errors matter more than the noise.
+  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$1" || die "couldn't mount $1 read-only"
 }
 detach_dmg() {
   if [[ -n "$MOUNT" ]]; then
@@ -246,21 +246,23 @@ gatekeeper_accepts() {
 
 # syspolicy_passes <app>: syspolicy_check distribution, read from its JSON findings. It runs the checks macOS runs at
 # launch, and wants a ticket stapled to the app itself, which this release deliberately doesn't do (only the DMG is
-# stapled). So "Notary Ticket Missing" is allowed, and only once spctl has just said the same app is a notarised
-# Developer ID item. Any other finding above Warning fails.
+# stapled). So "Notary Ticket Missing" is allowed, and only when spctl says the same app is a notarised Developer ID
+# item (it asks Apple, and finds the DMG's ticket). Any other finding above Warning fails.
 syspolicy_passes() {
-  local json
+  local json notarised=0
   json=$(mktemp "${TMPDIR:-/tmp}/restorey-syspolicy.XXXXXX")
   syspolicy_check distribution "$1" --json >"$json" 2>/dev/null || true
+  if spctl_exec "$1" >/dev/null; then notarised=1; fi
   local status=0
-  syspolicy_findings_pass "$json" || status=$?
+  syspolicy_findings_pass "$json" "$notarised" || status=$?
   rm -f "$json"
   return "$status"
 }
 
-# syspolicy_findings_pass <json>: the verdict on syspolicy_check's JSON, separate so it can be tried on canned output.
+# syspolicy_findings_pass <json> <1 when spctl accepts the app as notarised, else 0>: the verdict on syspolicy_check's
+# JSON, separate so it can be tried on canned output.
 syspolicy_findings_pass() {
-  local json="$1" i=0 level short blocking=0
+  local json="$1" notarised="$2" i=0 level short blocking=0
   if ! json_has "$json" output; then
     echo "syspolicy_check gave no readable findings:"
     sed 's/^/  /' "$json"
@@ -270,8 +272,8 @@ syspolicy_findings_pass() {
     level=$(json_value "$json" "output.$i.SyspolicyCheckErrorLevel")
     short=$(json_value "$json" "output.$i.SyspolicyCheckShortError")
     echo "syspolicy_check: $level: $short: $(json_value "$json" "output.$i.SyspolicyCheckLongError")"
-    if [[ "$short" == "Notary Ticket Missing" ]]; then
-      echo "  (expected: only the DMG is stapled, and spctl accepted the app as notarised)"
+    if [[ "$short" == "Notary Ticket Missing" && "$notarised" == 1 ]]; then
+      echo "  (expected: only the DMG is stapled, and spctl accepts the app as notarised)"
     elif [[ "$level" != "Warning" ]]; then
       blocking=$((blocking + 1))
     fi

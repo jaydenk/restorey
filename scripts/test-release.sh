@@ -55,11 +55,14 @@ clean=$(canned sp-clean.json '{"output": []}')
 ticket_missing=$(canned sp-ticket.json '{"output": [{"SyspolicyCheckShortError" : "Notary Ticket Missing", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "A Notarization ticket is not stapled to this application."}]}')
 warning=$(canned sp-warning.json '{"output": [{"SyspolicyCheckShortError" : "Adhoc Signed App", "SyspolicyCheckErrorLevel" : "Warning", "SyspolicyCheckLongError" : "This app is adhoc signed."}]}')
 fatal=$(canned sp-fatal.json '{"output": [{"SyspolicyCheckShortError" : "Notary Ticket Missing", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "A Notarization ticket is not stapled to this application."}, {"SyspolicyCheckShortError" : "Codesign Error", "SyspolicyCheckErrorLevel" : "Fatal", "SyspolicyCheckLongError" : "The code signature does not fully cover the bundle'"'"'s Info.plist."}]}')
-expect 0 "no findings" "no findings passes" syspolicy_findings_pass "$clean"
-expect 0 "only the DMG is stapled" "only Notary Ticket Missing passes (only the DMG is stapled)" syspolicy_findings_pass "$ticket_missing"
-expect 0 "Adhoc Signed App" "a Warning alone passes, and is shown" syspolicy_findings_pass "$warning"
-expect 1 "Codesign Error" "any other Fatal finding fails" syspolicy_findings_pass "$fatal"
-expect 1 "no readable findings" "output that isn't JSON fails" syspolicy_findings_pass "$malformed"
+expect 0 "no findings" "no findings passes" syspolicy_findings_pass "$clean" 1
+expect 0 "only the DMG is stapled" "only Notary Ticket Missing passes when spctl accepts the app as notarised" \
+  syspolicy_findings_pass "$ticket_missing" 1
+expect 1 "Notary Ticket Missing" "Notary Ticket Missing fails when spctl doesn't accept the app as notarised" \
+  syspolicy_findings_pass "$ticket_missing" 0
+expect 0 "Adhoc Signed App" "a Warning alone passes, and is shown" syspolicy_findings_pass "$warning" 1
+expect 1 "Codesign Error" "any other Fatal finding fails" syspolicy_findings_pass "$fatal" 1
+expect 1 "no readable findings" "output that isn't JSON fails" syspolicy_findings_pass "$malformed" 1
 
 echo "archive time limit:"
 expect 0 "" "a command that finishes in time keeps its status (0)" run_with_limit 5 "$WORK/run.log" true
