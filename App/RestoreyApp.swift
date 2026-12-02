@@ -44,7 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         MainMenu.install(
             canShowSettings: { [weak self] in self?.mode == .running },
-            showSettings: { [weak self] in self?.router.showSettings() })
+            showSettings: { [weak self] in self?.router.showSettings() },
+            canCreateDiagnosticReport: { [weak self] in self?.supervisor != nil },
+            createDiagnosticReport: { [weak self] in
+                guard let supervisor = self?.supervisor else { return }
+                Task { await DiagnosticReportFlow.run(supervisor: supervisor) }
+            })
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -164,6 +164,94 @@ struct RepositoryQueuesTests {
         #expect(await later.value() == 2)
     }
 
+    // MARK: Exclusive work (clearing restic's cache)
+
+    @Test(.timeLimit(.minutes(1))) func exclusiveWorkRunsWhenNothingIsQueued() async {
+        let queues = RepositoryQueues()
+        _ = await queues.run(repository: "k") { 1 }
+        let value = await queues.runExclusively { "cleared" }
+        #expect(value == "cleared")
+        #expect(await queues.pendingKeyCount == 0)
+        #expect(await queues.run(repository: "k") { 2 } == 2, "the queues work as before afterwards")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func exclusiveWorkIsRefusedWhileAnythingIsQueuedOrRunning() async {
+        let queues = RepositoryQueues()
+        let log = Log()
+        let firstStarted = Gate(), releaseFirst = Gate()
+        let secondStarted = Gate(), releaseSecond = Gate()
+        let first = await queues.enqueue(repository: "one") {
+            await firstStarted.open()
+            await releaseFirst.wait()
+        }
+        let second = await queues.enqueue(repository: "one") {
+            await secondStarted.open()
+            await releaseSecond.wait()
+        }
+        await firstStarted.wait()
+
+        // One job running, one queued behind it.
+        #expect(await queues.runExclusively { await log.add("exclusive ran") } == nil)
+        await releaseFirst.open()
+        await first.value()
+        await secondStarted.wait()
+        // The first is done and acknowledged; the second is running.
+        #expect(await queues.runExclusively { await log.add("exclusive ran") } == nil)
+        await releaseSecond.open()
+        await second.value()
+
+        #expect(await queues.runExclusively { await log.add("exclusive ran once idle") } != nil)
+        #expect(await log.events == ["exclusive ran once idle"], "refused work never ran")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSecondExclusiveCallIsRefusedWhileTheFirstRuns() async {
+        let queues = RepositoryQueues()
+        let started = Gate(), release = Gate()
+        let first = Task {
+            await queues.runExclusively {
+                await started.open()
+                await release.wait()
+                return 1
+            }
+        }
+        await started.wait()
+        #expect(await queues.runExclusively { 2 } == nil)
+        await release.open()
+        #expect(await first.value == 1)
+    }
+
+    /// Work enqueued while exclusive work runs, for a key seen before or a new one, waits for it, and keeps its own
+    /// key's order; `enqueue` itself still returns at once.
+    @Test(.timeLimit(.minutes(1))) func workEnqueuedDuringExclusiveWorkWaitsForIt() async {
+        let queues = RepositoryQueues()
+        let log = Log()
+        _ = await queues.run(repository: "seen") {}
+        let started = Gate(), release = Gate()
+        let exclusive = Task {
+            await queues.runExclusively {
+                await log.add("exclusive start")
+                await started.open()
+                await release.wait()
+                await log.add("exclusive end")
+            }
+        }
+        await started.wait()
+        let a = await queues.enqueue(repository: "seen") { await log.add("seen 1") }
+        let b = await queues.enqueue(repository: "new") { await log.add("new 1") }
+        let c = await queues.enqueue(repository: "seen") { await log.add("seen 2") }
+        #expect(await queues.pendingKeyCount == 2, "queued, not refused or lost")
+        await release.open()
+        #expect(await exclusive.value != nil)
+        await a.value()
+        await b.value()
+        await c.value()
+        let events = await log.events
+        #expect(Array(events.prefix(2)) == ["exclusive start", "exclusive end"])
+        #expect(Set(events.dropFirst(2)) == ["seen 1", "new 1", "seen 2"])
+        #expect(events.firstIndex(of: "seen 1")! < events.firstIndex(of: "seen 2")!)
+        #expect(await queues.pendingKeyCount == 0)
+    }
+
     // MARK: Keys
 
     @Test func twoPlansSameBucketShareKey() {

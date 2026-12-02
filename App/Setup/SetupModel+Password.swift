@@ -118,7 +118,7 @@ extension SetupModel {
         else { return }
         await act {
             let adopted = SetupAdoption.adopted(
-                saved, hostLabel: hostLabel.trimmingCharacters(in: .whitespaces), now: Date())
+                saved, hostLabel: hostLabel.trimmingCharacters(in: .whitespacesAndNewlines), now: Date())
             if let problem = await save(adopted) { return problem }
             switch await supervisor.connection.adopt(saved.id) {
             case .failure(let error): return error.description

@@ -3,10 +3,13 @@
 A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front end on
 [restic](https://restic.net).
 
-> **Status: v0.1 in testing on the owner's Mac.** There is no app to download yet. The engine (background agent,
-> scheduler, plans, Keychain secrets, check-ins and notifications) and the app (setup, the menu bar, the main window,
-> Settings, the recovery kit and Restore Files) run from a development build; the owner's live checks of the whole app are in
-> [docs/v0.1-measurements.md](docs/v0.1-measurements.md). Nothing here is ready to protect your data yet.
+> **Status: v0.1.0 is an alpha, being released for the owner's own Mac.** The release pipeline builds a Developer
+> ID-signed, notarised DMG from a tag as a draft GitHub Release, and the draft is published as a pre-release only after
+> the [release checklist](docs/release-checklist.md), which includes a real restore, has passed on that DMG.
+> Pre-releases, once published, are on the [Releases page](https://github.com/jaydenk/restorey/releases). The engine
+> (background agent, scheduler, plans, Keychain secrets, check-ins and notifications) and the app (setup, the menu bar,
+> the main window, Settings, the recovery kit and Restore Files) are built; the owner's live checks of the whole app are
+> in [docs/v0.1-measurements.md](docs/v0.1-measurements.md). It is an alpha: don't rely on it as your only backup yet.
 
 ## What it will do
 
@@ -33,6 +36,29 @@ because the App Store sandbox rules out the Full Disk Access a backup tool needs
 - [Platform spike plan](docs/superpowers/plans/2026-11-10-platform-spike.md)
 - [Platform spike findings](docs/spike-findings.md) (throwaway spike code in [`spike/`](spike/))
 - [v0.1 engine plan](docs/superpowers/plans/2026-11-10-v0.1-engine.md), [measurements](docs/v0.1-measurements.md) and [rulings](docs/v0.1-rulings.md) (R1–R78)
+
+## Install
+
+Restorey is an alpha and runs on Apple silicon Macs with macOS 27 or later (the bundled restic is built for
+`darwin_arm64`; there is no Intel build).
+
+1. Once a pre-release is published, it is on the [Releases page](https://github.com/jaydenk/restorey/releases):
+   download `Restorey-<version>.dmg` and `Restorey-<version>.dmg.sha256` into one folder.
+2. In that folder, check the download: `shasum -a 256 -c Restorey-<version>.dmg.sha256` must print `OK`.
+3. Open the DMG and drag Restorey to Applications in Finder, then open it from Applications. Restorey checks where it
+   is running. From the DMG, Downloads or anywhere else outside Applications, or as the read-only copy macOS makes of a
+   downloaded app (app translocation), it won't touch the background agent and offers "Move Restorey to Applications".
+
+The app and the DMG are signed with a Developer ID certificate, notarised by Apple and stapled. The first launch opens
+setup, which asks for Full Disk Access and then where to back up to, the repository password and a recovery kit; it is
+described under "Using Restorey" below. The release app is separate from a development build (`RestoreyDev`), so it
+doesn't see that build's plans: to carry on with an existing repository, give setup its location at "Where
+backups go", press Check, then enter its password and press "Open Repository" and "Use This Repository" on the password
+step, which keeps its history.
+
+To update for now, download the new DMG, drag Restorey over the old one in Applications and open it; the app and the
+background agent compare versions and the agent restarts on the new build once any backup in progress has finished.
+There is no in-app updater until v1.0. What each release changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Using Restorey
 
@@ -87,7 +113,8 @@ The main window:
   A plan's context menu has Back Up Now, Resume while it's paused, Pause (a submenu of For 1 Hour, For 4 Hours and
   Until Tomorrow) and Cancel Backup while it runs, Restore Files…, Show in History and Delete Plan….
   **Overview** (its state; Back Up Now, with Pause (a pull-down menu of the three lengths) and Cancel Backup beside it
-  while a backup runs, or Resume while paused; Restore Files…; the last and next backup; and
+  while a backup runs, or Resume while paused; Restore Files… and Copy as restic Command (below); the last and next
+  backup; and
   any iCloud files skipped); **Folders** (the name, folders, drives and exclusions; drag folders and drives from
   Finder into the Folders list or the exclusions list, and press Delete to remove the selected ones). The Folders list
   keeps three rules (`FolderDrop`, paths compared by whole components and by where a link leads): a folder inside one
@@ -114,8 +141,9 @@ The main window:
 
 Settings:
 
-- **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, and the logs
-  folder. While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
+- **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, the logs
+  folder, with Show in Finder and Create Diagnostic Report… (below), and restic's cache, with its size and Clear…
+  (below). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
   Restorey's icon and name and "Drag this into the list, then switch it on.", and Open System Settings; once it is on,
   it is one row with a green tick and "Full Disk Access is on".
 - **Notifications**: switches for Backup started, Backup finished and Problems with backups (each applies as it is
@@ -135,6 +163,58 @@ When files exist only in iCloud, not on this Mac, a backup skips them. The plan'
 files skipped" under the last backup, and its info button explains how many and how to include them. Restorey counts
 these itself in the iCloud Drive and CloudStorage folders your plan covers, giving up quietly after 10 seconds, so the
 number is an approximation.
+
+**Copy as restic Command**, in a plan's Overview, puts the plan's backup on the clipboard as a command for Terminal,
+as the background process would run it now: `export` lines, then restic's `backup` with the plan's folders,
+exclusions, host label, tag and upload limit. The command is Restorey's own restic by its full path inside the app (a
+stock restic would ignore the attributes Restorey leaves out, "What a backup leaves out"), it uses restic's own cache
+rather than Restorey's (so its first run downloads the repository's index once), and it prints restic's plain
+output. No secret is copied, so no Touch ID is asked: the password is
+`export RESTIC_PASSWORD='<repository password>'`, an S3 or B2 plan's keys are `'<access key ID>'` and
+`'<secret access key>'`, a plan's own environment values are `'<value of NAME>'`, and a user name and password in the
+repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
+apps mark as not for backup, a note says the copied command doesn't (that needs files Restorey makes for each
+backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
+▸ Privacy & Security) to run it, as a note in the copied text says: without it restic can't read some folders, and
+the snapshot, which goes into the plan's own history, is incomplete. The notes, and the first line naming the plan,
+are written as no-op `: '…'` lines rather than `#` comments, a repository address or folder with `=` after a `:` or
+at its start is quoted (zsh would read `=word` as a command's path), and the text is never offered when a folder,
+exclusion, repository address, host label or other value in it holds a control character (a Tab, a line break, an
+escape, U+0015 and the like) or a line or paragraph separator: a terminal's line editor reads those as keystrokes even
+inside quotes (bash and sh would discard the restic line typed so far and run the rest of the name; a Tab triggers
+completion; an escape sequence ends zsh's bracketed paste early), and no quoting stops that in every shell. The copy
+is refused instead, with a sentence under the button naming the item, each such character shown as �: "Restorey
+can’t copy this plan’s command: the folder “…” has a character in its name that a terminal would read as a keystroke.
+Rename the folder, or run the backup from Restorey." Backups from Restorey are unaffected. With those rules the text
+is safe to paste, in a UTF-8 locale (Terminal's default), into zsh (Terminal's default shell, which doesn't treat a
+pasted `#` line as a comment), bash and sh, and into fish: a test pastes it into each (fish when it is installed), and shows its harness running a control character
+in a quoted folder name as a keystroke in bash and sh, so the refusal is what keeps such text from being pasted.
+
+**Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
+attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.
+Nothing is sent anywhere. It holds Restorey’s logs from the last 14 days, crash reports and your plans’ settings.
+Those include the names and paths of files and folders the logs mention, your repository addresses and bucket names,
+the Wi-Fi names in your network settings and this Mac’s name. It never holds passwords, access keys or check-in URLs.
+Read the file before you post it anywhere public." Then a save panel (Downloads, `Restorey Diagnostics <date>.zip`),
+then the file shown in Finder and an alert with Open GitHub Issues. In the zip: `summary.txt` (what Copy Diagnostics
+copies, with the Mac's model and name), `agent.log` and `app.log` with those of their rotated files changed in the last
+14 days, the run logs started in the last 14 days (by the time in each file's name), the MetricKit crash and hang
+reports (`diagnostics/*.json`), and `plans.json`, made for the report: the plans, the network settings and the last 14
+days of run history, from the background process. If it doesn't answer within 5 seconds, or can't read its settings,
+`plans.json` says which and the logs are saved anyway. In every file your home folder is written `~` and the user name
+and password in any address are removed (in `plans.json` each plan's repository address is cleared field by field
+first, so even a password with a space in it goes); passwords, keys and check-in URLs are absent because the logs are
+never written with them (a test builds a report from logs written with each kind and fails if one is there). A link in
+the logs folder is never followed.
+
+**Clear…**, beside restic's cache in Settings ▸ General, empties the folder where restic keeps each repository's index
+and folder listings (`~/Library/Caches/<id root>/restic`), after asking "Clear restic’s cache? Backups aren’t affected.
+The next backup of each plan downloads its repository’s index and folder listings again, which takes longer and, on
+storage that charges for downloads, costs a little." Only what is inside the folder is removed, one entry at a time: a
+link in it is removed as a link and what it points to is left alone. While a backup or any other restic command is
+running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
+no backup starts while the folder is being emptied. The row then shows the size measured again. The next backup after
+a clear gives no folder-listings figure, so it never raises that alert.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
 
@@ -252,21 +332,25 @@ requirement for team `X72LEXP4DY`: Apple's anchor, the Developer ID intermediate
 
 `scripts/release.sh` turns a clean commit into `build/release/Restorey-<version>.dmg`, signed, notarised and
 stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree
-with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` (whose
-section becomes the release notes, through `scripts/changelog-section.sh`), a notary keychain profile it can't use,
+with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` or one with
+no entries (the section becomes the release notes, through `scripts/changelog-section.sh`), with a `TAG_VERSION` a
+version heading that still says `Unreleased` or isn't dated `YYYY-MM-DD`, a notary keychain profile it can't use,
 a keychain search list with no Developer ID identity for the team, and a `Config/Local.xcconfig` (git-ignored, but
 included by the build) that sets anything but `DEVELOPMENT_TEAM`, or any other ignored file under `Config/`. It then
 archives, as a clean build in its own derived data, with
 `CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
 waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
-`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted), staples it and
+`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted; each of the two
+notary waits is limited to 25 minutes), staples it and
 checks its signatures again, makes the DMG from the stapled app with `scripts/make-dmg.sh` and signs it, notarises and
 staples the DMG, and has Gatekeeper (`spctl`, `stapler validate`, `syspolicy_check`) assess the DMG and the app inside
 it. Both are stapled because `syspolicy_check distribution` fails an unstapled app inside a stapled DMG with "Notary
 Ticket Missing", and a stapled app passes Gatekeeper offline however it reaches a Mac. Each notary verdict is the
 status in `notarytool`'s JSON, never its exit status; `syspolicy_check` is read from its JSON and passes only with no
 finding above a warning. `scripts/test-release.sh`, run by `scripts/ci.sh`, tries the notary verdict, the wiring of
-the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading and the time limit on canned input.
+the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading, the version, tag and changelog
+refusals, the time limit, and the workflow's tag and branch check (`.github/scripts/check-release-ref.sh`, against a
+throwaway repository) on canned input.
 
 `.github/workflows/release.yml` runs `scripts/ci.sh` and then `scripts/release.sh` on a pushed `vX.Y.Z` tag on `main`
 and attaches the DMG to a draft pre-release; started by hand from `main`, it is a dry run that creates no release and
@@ -396,7 +480,9 @@ Style, Delete, Select All), a Window menu (Minimise, Zoom, Close, Bring All to F
 window that doesn't allow them, and there are no tab items: every window opts out of tabbing and full screen) and a
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
 the README's "Using Restorey" section on GitHub (<https://github.com/jaydenk/restorey#using-restorey>): Restorey has
-no Help Book, and the repository is public. The About panel shows the copyright line and `App/Credits.rtf`, which
+no Help Book, and the repository is public. "Create Diagnostic Report…" under it makes the report described in
+"Using Restorey" (`DiagnosticReport`, `DiagnosticReportFlow`); it is dimmed in a copy outside `/Applications`, which
+has no background process to ask. The About panel shows the copyright line and `App/Credits.rtf`, which
 carries restic's BSD 2-Clause licence (verbatim from its v0.20.0 LICENSE), a line saying restic is Restorey's own
 build with one change, and the EFF word list's attribution;
 `scripts/verify-bundle.sh` checks both are in every build, Release included. Each kind of window (setup, the main
@@ -1631,7 +1717,8 @@ isn't needed to restore, so answering the menu's "Add Check-In URL…" never sto
 plans). Passwords and keys show as dots. "Show Passwords and Keys" shows them and keeps them shown (the button
 becomes "Hide Passwords and Keys") until it is pressed again, the window stops being the key window, or it closes;
 holding Option shows them only while it is held, for a quick look (`SecretReveal`). Each command has a copy
-button that copies the real command. The first reveal or copy of a command that carries secrets (decided from the
+button that copies the real command, unless the command can't be pasted (see "Restoring without Restorey"), when the
+button is off and the reason is said under it. The first reveal or copy of a command that carries secrets (decided from the
 plan, so a copy before any reveal still asks and copies the real values) asks for Touch ID or your login password,
 once per opening, and the secrets are fetched only then and dropped when the window closes or another plan is
 picked. Approving through the button shows them at once: Restorey waits (up to a second) for the window to come
@@ -1664,6 +1751,18 @@ Mac's snapshots (`--host` is the kit's host label), and `restic restore latest` 
 folder called `Restored` in your home folder, under each file's original path. Every password and key is
 single-quoted so the shell reads it exactly, spaces, quote marks and non-ASCII letters included; the repository
 address and host label are quoted only when they hold characters the shell would treat specially.
+
+A command is not offered for pasting when a value in it holds a control character (a Tab, a line break, an escape,
+U+0015 and the like) or a line or paragraph separator: a terminal reads those as keystrokes even inside quotes, and no
+quoting stops that in every shell. Restorey's forms refuse them in a new or changed host label, repository location
+or bucket folder (a label saved before never blocks saving something else), but a value saved before, or a password
+or key, may hold one. The command is still listed, with each such character shown as �, but its copy button is
+turned off and a sentence names the value at fault (for a password or key, which kind, never the value): "Restorey
+doesn’t offer this command for pasting: the host label “…” has a character that a terminal would read as a keystroke.
+Type it into Terminal by hand, without pasting any of it." The recovery kit prints that sentence with the command, and
+still shows and prints the address, host label, password and keys as stored; a field among them holding such a
+character has no copy button either, and says so: "Restorey doesn’t offer the repository password for copying: it has
+a character that a terminal would read as a keystroke if pasted. Type it by hand where it’s needed."
 
 The password is the one restic knows. Restorey hands restic the stored password through
 `RESTIC_PASSWORD_COMMAND`, and restic trims white space from the ends of what that command prints, while it reads

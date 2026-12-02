@@ -37,6 +37,17 @@ import Testing
         #expect(SetupAdoption.thisMacNames(computerName: " ", localHostName: nil, hostName: nil) == [])
     }
 
+    /// A Mac name holding a control character (a Tab in the computer name, say) is passed over, so a new plan's label
+    /// never starts with one (`FormValidation.hostLabel` would refuse it, and the restore commands pass it).
+    @Test func thisMacNamesPassOverANameWithAControlCharacter() {
+        #expect(SetupAdoption.thisMacNames(computerName: "Jay\tMac", localHostName: "jay-mac", hostName: nil)
+            == ["jay-mac", "jay-mac.local"])
+        #expect(SetupAdoption.thisMacNames(computerName: "a\u{15}b", localHostName: nil, hostName: "h\u{2028}x.lan")
+            == [])
+        #expect(SetupAdoption.thisMacNames(computerName: "Jayden’s MacBook 👩‍💻", localHostName: nil, hostName: nil)
+            == ["Jayden’s MacBook 👩‍💻"])
+    }
+
     @Test func hostLabelDefaultsToTheMatchingHostAsTheSnapshotsSpellIt() {
         let thisMac = ["pepper", "pepper-2", "pepper.home.kerr.host"]
         // The snapshots' spelling wins, so --host keeps adding to that group.

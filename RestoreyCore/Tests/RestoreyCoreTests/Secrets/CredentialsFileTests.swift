@@ -65,6 +65,15 @@ import Testing
         #expect(names == ["\(plan.uuidString).ini"])
     }
 
+    /// Checked by Unicode scalar: a `#` or `;` with a combining mark after it is one Swift `Character`, yet still a raw
+    /// comment character in the file.
+    @Test(arguments: ["/tmp/a#\u{301}b/agent", "/tmp/a;\u{301}b/agent"])
+    func refusesCommentCharactersCarryingACombiningMark(path: String) {
+        #expect(throws: CredentialsFile.Error.pathContainsCommentCharacter(path)) {
+            try CredentialsFile.validateHelperPath(path)
+        }
+    }
+
     @Test(arguments: ["/tmp/a#b/agent", "/tmp/a;b/agent"])
     func refusesCommentCharacters(path: String) {
         let dir = Self.tempDirectory()

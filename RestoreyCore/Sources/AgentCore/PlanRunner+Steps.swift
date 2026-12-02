@@ -69,10 +69,7 @@ extension PlanRunner {
         }
 
         var context = session.context
-        if op == .backup {
-            context.repositoryLinkTarget = await repositoryLinkTarget(plan)
-            context.otherFileSystemMountPoints = await otherFileSystemMountPoints(plan)
-        }
+        if op == .backup { await addFolderLookUps(to: &context, plan: plan) }
         // About once a month the check also reads back a twelfth of the stored data (`CheckSubset`, spec §6.1).
         var readBackGroup: Int?
         if op == .check, let history = try? await deps.state.runInputs(plan.id).history {

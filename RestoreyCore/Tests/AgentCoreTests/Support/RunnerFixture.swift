@@ -30,6 +30,20 @@ enum ResticBinary {
     }
 }
 
+/// The fixture's store as the agent sees it: each read is counted, so a test can show a call reads no secret.
+final class CountingSecretStore: SecretStore {
+    let inner: InMemorySecretStore
+    let reads = Locked(0)
+    init(_ inner: InMemorySecretStore) { self.inner = inner }
+    func read(_ key: SecretKey) throws -> String? {
+        reads.mutate { $0 += 1 }
+        return try inner.read(key)
+    }
+    func write(_ value: String, for key: SecretKey) throws { try inner.write(value, for: key) }
+    func delete(_ key: SecretKey) throws { try inner.delete(key) }
+    func deleteAll(planID: UUID) throws { try inner.deleteAll(planID: planID) }
+}
+
 /// A value shared with the runner's injected closures. A class, so escaping closures can capture it.
 final class Locked<Value: Sendable>: Sendable {
     private let storage: Mutex<Value>
@@ -90,6 +104,9 @@ final class RunnerFixture: Sendable {
     let restic: URL
     let clock: FixtureClock
     let secrets: InMemorySecretStore
+    /// How many times the state and the runner have read `secrets`.
+    var secretReads: Int { countingSecrets.reads.value }
+    private let countingSecrets: CountingSecretStore
     let checkIn: RecordingCheckIn
     let fda: Locked<FDAProbeResult>
     let power: Locked<PowerState>
@@ -117,7 +134,8 @@ final class RunnerFixture: Sendable {
     let planID: UUID
 
     private init(
-        root: URL, restic: URL, clock: FixtureClock, secrets: InMemorySecretStore, checkIn: RecordingCheckIn,
+        root: URL, restic: URL, clock: FixtureClock, secrets: InMemorySecretStore, countingSecrets: CountingSecretStore,
+        checkIn: RecordingCheckIn,
         fda: Locked<FDAProbeResult>, power: Locked<PowerState>, network: Locked<NetworkState>,
         wiFiName: Locked<String?>, wiFiNameReads: Locked<Int>, speedTest: FakeSpeedTest, speedTester: SpeedTester,
         supervisor: SupervisedProcesses, state: AgentState, runner: PlanRunner, dependencies: RunnerDependencies, agentLog: Locked<[String]>,
@@ -137,6 +155,7 @@ final class RunnerFixture: Sendable {
         self.restic = restic
         self.clock = clock
         self.secrets = secrets
+        self.countingSecrets = countingSecrets
         self.checkIn = checkIn
         self.fda = fda
         self.power = power
@@ -234,6 +253,7 @@ final class RunnerFixture: Sendable {
 
         let clock = FixtureClock()
         let secrets = InMemorySecretStore()
+        let countingSecrets = CountingSecretStore(secrets)
         let checkIn = RecordingCheckIn(delay: pingDelay)
         let agentLog = Locked<[String]>([])
         let agentInfo = Locked<[String]>([])
@@ -251,7 +271,7 @@ final class RunnerFixture: Sendable {
         let support = root.appendingPathComponent("support")
         try await AgentState.configStore(in: support).save(ConfigFile(plans: [], network: networkSettings))
         let logStore = RunLogStore(root: root.appendingPathComponent("logs"), subsystem: "test.restorey")
-        let state = await AgentState(directory: support, secrets: secrets, runLogs: logStore, now: { clock.now })
+        let state = await AgentState(directory: support, secrets: countingSecrets, runLogs: logStore, now: { clock.now })
         let speedTest = FakeSpeedTest(now: { clock.now })
         let speedTester = SpeedTester(
             store: AgentState.uploadSpeedsStore(in: support), run: { await speedTest.run() }, now: { clock.now },
@@ -267,7 +287,7 @@ final class RunnerFixture: Sendable {
             plan: plan, secrets: [SecretEntry(key: .repositoryPassword(plan.id), value: password)]))
 
         let dependencies = RunnerDependencies(
-            state: state, secrets: secrets, queues: RepositoryQueues(), supervisor: supervisor,
+            state: state, secrets: countingSecrets, queues: RepositoryQueues(), supervisor: supervisor,
             logStore: logStore,
             checkIn: checkIn,
             resticExecutable: executable ?? restic, helperExecutable: helper,
@@ -303,7 +323,8 @@ final class RunnerFixture: Sendable {
         await state.attach(runner: runner)
 
         let fixture = RunnerFixture(
-            root: root, restic: restic, clock: clock, secrets: secrets, checkIn: checkIn, fda: fda,
+            root: root, restic: restic, clock: clock, secrets: secrets, countingSecrets: countingSecrets,
+            checkIn: checkIn, fda: fda,
             power: power, network: network, wiFiName: wiFiName, wiFiNameReads: wiFiNameReads, speedTest: speedTest,
             speedTester: speedTester, supervisor: supervisor, state: state, runner: runner, dependencies: dependencies,
             agentLog: agentLog, agentInfo: agentInfo, sleepAssertions: sleepAssertions, sleepPrevention: sleepPrevention,

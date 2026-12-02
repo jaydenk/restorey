@@ -210,6 +210,30 @@ struct ListingsRunnerTests {
         #expect(try #require(next.listingsStored) > 0)
     }
 
+    /// Settings' "Clear…" empties the whole cache, so the next backup downloads the parent snapshot's folder listings
+    /// again: no figure and no alert, as for a cache macOS purged (`aClearedCacheGivesNoFigure`). With every threshold at
+    /// 1 the same backup without the clear would be flagged (`aFlaggedBackupIsStillASuccess`).
+    @Test func aBackupAfterAClearRaisesNoListingsAlert() async throws {
+        let f = try await RunnerFixture.make(listingsThresholds: .init(minimumBytes: 1, earlyBytes: 1, ratio: 1))
+        defer { f.remove() }
+        try Self.addFolders(f, "one")
+        _ = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let id = try #require(await f.history().repositoryID)
+        #expect(await f.history().activeAlerts.isEmpty)
+
+        _ = try await f.state.clearResticCache()
+        try Self.addFolders(f, "two")
+        let afterClear = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        guard case .success = afterClear.outcome else {
+            Issue.record("expected success, got \(afterClear.outcome)")
+            return
+        }
+        #expect(afterClear.listingsStored == nil)
+        #expect(afterClear.listingsGrowth == nil, "not flagged, even with every threshold at 1")
+        #expect(await f.history().activeAlerts.isEmpty, "no folder-listings alert")
+        #expect(await f.history().repositoryID == id, "the ID is kept")
+    }
+
     @Test func noFigureForAFailedBackup() async throws {
         let f = try await RunnerFixture.make()
         defer { f.remove() }

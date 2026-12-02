@@ -131,6 +131,22 @@ struct FormValidationTests {
         #expect(FormValidation.hostLabel("two\nlines") == "The host label must be on one line.")
     }
 
+    /// Restore commands pass the host label, and a terminal reads a control character in a pasted command as a
+    /// keystroke (`PasteSafety`), so a new label can't hold one. Line breaks keep their own sentence; a Tab or line
+    /// break at either end is a pasting slip, trimmed as the label is when saved.
+    @Test func hostLabelRefusesControlCharacters() {
+        let refused = "The host label can’t have a tab or another control character in it."
+        for label in ["pep\u{15}per", "a\tb", "x\u{1B}[201~", "del\u{7F}", "c1\u{80}x", "\u{15}pepper"] {
+            #expect(FormValidation.hostLabel(label) == refused, "\(label.debugDescription)")
+        }
+        for label in ["a\u{2028}b", "a\u{2029}b", "a\u{85}b", "a\rb"] {
+            #expect(FormValidation.hostLabel(label) == "The host label must be on one line.", "\(label.debugDescription)")
+        }
+        for label in ["pepper\t", "pepper\n", " Jayden’s MacBook 👩‍💻 e\u{301} "] {
+            #expect(FormValidation.hostLabel(label) == nil, "\(label.debugDescription)")
+        }
+    }
+
     // MARK: Upload limit (MB/s typed, KiB/s stored)
 
     @Test func emptyUploadLimitMeansNone() {

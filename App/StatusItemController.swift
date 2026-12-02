@@ -102,7 +102,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
     // MARK: Content
 
     /// The icon and menu of a running copy: the one place either is decided.
-    private func content(_ supervisor: AgentSupervisor) -> MenuContent {
+    private static func content(_ supervisor: AgentSupervisor) -> MenuContent {
         MenuPresentation.make(
             health: supervisor.health,
             status: menuStatus(health: supervisor.health, live: supervisor.status, lastKnown: supervisor.lastKnownStatus),
@@ -118,7 +118,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
             setIcon(.error)
             item.button?.toolTip = "Restorey — \(message)"
         case .running(let supervisor, _):
-            let content = content(supervisor)
+            let content = Self.content(supervisor)
             setIcon(content.icon)
             // The state at a glance without opening the menu (audit T9); VoiceOver reads it as the button's help.
             item.button?.toolTip = content.toolTip
@@ -130,11 +130,16 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
     private func build(_ content: MenuContent, _ supervisor: AgentSupervisor) {
         MenuBuilder.build(
             content, into: menu, actions: self, developer: Self.developer,
-            diagnostics: showsDiagnostics ? diagnostics(supervisor) : nil)
+            diagnostics: showsDiagnostics ? Self.diagnostics(supervisor) : nil)
+    }
+
+    /// What Copy Diagnostics copies; the diagnostic report's summary starts with it (`DiagnosticReportFlow`).
+    static func diagnosticsText(_ supervisor: AgentSupervisor) -> String {
+        diagnostics(supervisor).text(content(supervisor))
     }
 
     /// What Option-click shows: this copy's and the agent's versions, and the logs.
-    private func diagnostics(_ supervisor: AgentSupervisor) -> MenuDiagnostics {
+    private static func diagnostics(_ supervisor: AgentSupervisor) -> MenuDiagnostics {
         let info = Bundle.main.infoDictionary ?? [:]
         return MenuDiagnostics(
             appVersion: info["CFBundleShortVersionString"] as? String ?? "unknown",
@@ -173,7 +178,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
         case .running(let supervisor, _):
             // Read as the menu is about to open, from the click that opened it.
             showsDiagnostics = NSEvent.modifierFlags.contains(.option)
-            build(content(supervisor), supervisor)
+            build(Self.content(supervisor), supervisor)
         }
     }
 
@@ -262,7 +267,7 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
         case .showLogsFolder:
             NSWorkspace.shared.activateFileViewerSelecting([supervisor.identity.logsDirectory()])
         case .copyDiagnostics:
-            let text = diagnostics(supervisor).text(content(supervisor))
+            let text = Self.diagnosticsText(supervisor)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case .quit:
@@ -304,6 +309,6 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
 
     /// The plans as the menu showed them, for "All Plans".
     private func choices(_ supervisor: AgentSupervisor) -> [PlanChoice] {
-        content(supervisor).actions.plans
+        Self.content(supervisor).actions.plans
     }
 }

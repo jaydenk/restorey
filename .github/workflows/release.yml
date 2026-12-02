@@ -21,7 +21,9 @@ jobs:
   release:
     runs-on: xcode-27
     environment: release
-    # ci.sh takes 9 to 14 minutes, the archive about 4, and the two notary waits usually a few minutes each.
+    # The limit, worst case: the tests (ci.sh, 9 to 14 minutes, up to about 25 on a slow runner), a clean archive
+    # (about 4 minutes), and two notary waits of at most 25 minutes each (release.sh's --timeout 25m; usually a few
+    # minutes): 25 + 4 + 25 + 25 = 79, which leaves 11 for the tools, the keychain steps and the upload.
     timeout-minutes: 90
     # One release at a time, and never one cut short by the next: a cancelled run can leave a notary submission
     # half-watched.
@@ -29,7 +31,7 @@ jobs:
       group: release
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The build number is the number of commits (release.sh), and the tag check needs main's history.
           fetch-depth: 0
@@ -39,34 +41,15 @@ jobs:
 
       # Before any tool is installed or any secret used: a tag must be vX.Y.Z on main's history, and a manual run must
       # be on main. This guards against a mistaken tag; a tag on a commit whose copy of this file was changed would
-      # skip it, which only someone who can push tags can do. TAG_VERSION is set only for a tag; release.sh refuses it
-      # unless it equals MARKETING_VERSION.
+      # skip it, which only someone who can push tags can do. The check is .github/scripts/check-release-ref.sh, tried
+      # by scripts/test-release.sh; its arguments are the runner's own variables, never expressions. It prints
+      # TAG_VERSION=<x.y.z> for a tag only, added to the environment here; release.sh refuses it unless it equals
+      # MARKETING_VERSION.
       - name: Check the tag or branch
         run: |
-          fail() { echo "::error::$*"; exit 1; }
-          case "$GITHUB_EVENT_NAME" in
-            push)
-              [[ "$GITHUB_REF" == refs/tags/* ]] || fail "a push run must be for a tag, not $GITHUB_REF"
-              tag="$GITHUB_REF_NAME"
-              [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-                || fail "the tag '$tag' isn't of the form vX.Y.Z (three numbers, for example v0.1.0)"
-              # Fetched explicitly: a tag-triggered checkout needn't have brought main's ref along.
-              git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-              commit=$(git rev-parse HEAD)
-              git merge-base --is-ancestor "$commit" origin/main \
-                || fail "the tag '$tag' is on commit $commit, which isn't on main; tag a commit on main"
-              echo "TAG_VERSION=${tag#v}" >> "$GITHUB_ENV"
-              echo "Release ${tag#v} from $commit, on main"
-              ;;
-            workflow_dispatch)
-              [[ "$GITHUB_REF" == refs/heads/main ]] \
-                || fail "a dry run must be started from main, not $GITHUB_REF"
-              echo "Dry run from main at $(git rev-parse HEAD): no release is created and no DMG is kept"
-              ;;
-            *)
-              fail "unexpected event $GITHUB_EVENT_NAME"
-              ;;
-          esac
+          tag_env=$(.github/scripts/check-release-ref.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_REF_NAME" \
+            "$(git rev-parse HEAD)")
+          if [[ -n "$tag_env" ]]; then echo "$tag_env" >> "$GITHUB_ENV"; fi
           # gh creates the release on a tag; a dry run checks it is here, so the first tag doesn't find out.
           gh --version
 
@@ -153,7 +136,7 @@ jobs:
       # signed-in GitHub user can download an artefact. Named files only, at build/release's top level.
       - name: Keep the logs and the signing report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-logs
           path: |

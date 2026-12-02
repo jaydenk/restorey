@@ -58,6 +58,61 @@ import TestSupport
         }
     }
 
+    /// A backslash is closed out of the quotes and escaped (`'\\'`), as an apostrophe is (`'\''`): sh reads the same
+    /// bytes either way, and fish, which takes `\\` and `\'` as escapes inside single quotes, does too.
+    @Test func shellQuotingTakesBackslashesOutsideTheQuotes() async throws {
+        #expect(shellQuoted(#"a\'b"#) == #"'a'\\''\''b'"#)
+        #expect(shellQuoted(#"ends\"#) == #"'ends'\\''"#)
+        #expect(shellQuoted(#"\\"#) == #"''\\''\\''"#)
+        for text in [#"a\'b"#, #"ends\"#, #"\\"#, #"\'"#, #"x\'; touch y #"#, #"Mum's \ Mac\'s \\"#] {
+            let printed = try await Self.sh("printf %s \(shellQuoted(text))")
+            #expect(printed == Data(text.utf8), "\(text.debugDescription)")
+        }
+    }
+
+    /// The escaping is by Unicode scalar, as the shell reads bytes: an apostrophe or a backslash followed by a combining
+    /// mark is one Swift `Character`, yet still a raw `'` or `\` to the shell. Compared as scalars, since `String`'s `==`
+    /// is canonical equivalence, not bytes.
+    @Test func shellQuotingEscapesByScalarNotByCharacter() async throws {
+        func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        #expect(scalars(shellQuoted("'\u{301}; touch x")) == scalars("'" + #"'\''"# + "\u{301}; touch x'"))
+        #expect(scalars(shellQuoted("\\\u{301}")) == scalars("'" + #"'\\'"# + "\u{301}'"))
+        #expect(scalars(shellQuoted("\r\n")) == scalars("'\r\n'"))
+        for text in ["'\u{301}; touch x", "\\\u{301}", "\r\n", "x'\u{301}\\\u{301}'"] {
+            let printed = try await Self.sh("printf %s \(shellQuoted(text))")
+            #expect(printed == Data(text.utf8), "\(text.debugDescription)")
+        }
+    }
+
+    /// Safe only if every scalar is: a letter with a combining mark, or `=` with one, is quoted.
+    @Test func displayQuotingDecidesByScalar() {
+        func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        #expect(scalars(displayQuoted("a\u{301}")) == scalars("'a\u{301}'"))
+        #expect(scalars(displayQuoted("=\u{301}x")) == scalars("'=\u{301}x'"))
+    }
+
+    /// A word starting with `=` is quoted: interactive zsh would read it as a command's path. A backslash already
+    /// makes a word quoted.
+    @Test func displayQuotingQuotesALeadingEqualsAndBackslashes() {
+        #expect(displayQuoted("=/Volumes/x") == "'=/Volumes/x'")
+        #expect(displayQuoted("a=b") == "a=b")
+        #expect(displayQuoted("--exclude=x") == "--exclude=x")
+        #expect(displayQuoted(#"a\b"#) == #"'a'\\'b'"#)
+    }
+
+    /// zsh expands `=word` after a `:` in an assignment's value too (`export R=sftp:nas:=backups` looks up a command
+    /// called backups and leaves R empty; `rclone:remote:=ls` becomes `rclone:remote:/bin/ls`): a word holding `:`
+    /// immediately followed by `=` is quoted. A `:` or `=` alone, or the two the other way round, leave it bare.
+    @Test func displayQuotingQuotesAColonFollowedByEquals() {
+        #expect(displayQuoted("sftp:nas:=backups") == "'sftp:nas:=backups'")
+        #expect(displayQuoted("rclone:remote:=ls") == "'rclone:remote:=ls'")
+        #expect(displayQuoted("a:=") == "'a:='")
+        #expect(displayQuoted("sftp:nas:/backups") == "sftp:nas:/backups")
+        #expect(displayQuoted("--exclude=a:b") == "--exclude=a:b")
+        #expect(displayQuoted("a=:b") == "a=:b")
+        #expect(displayQuoted("a:b=c") == "a:b=c")
+    }
+
     // MARK: The commands
 
     @Test func s3CommandsSetTheRepositoryAndKeysThenListAndRestoreThisMacsLatest() throws {
@@ -164,6 +219,123 @@ import TestSupport
         #expect(RestoreCommands.resticPassword("\u{00A0}pw\u{3000}") == "pw")
         #expect(RestoreCommands.resticPassword("pw \u{0301}") == "pw \u{0301}")
         #expect(RestoreCommands.resticPassword("plain") == "plain")
+    }
+
+    // MARK: A control character: not offered for pasting
+
+    static func pasteProblem(_ what: String) -> String {
+        "Restorey doesn’t offer this command for pasting: \(what) has a character that a terminal would read as a "
+            + "keystroke. Type it into Terminal by hand, without pasting any of it."
+    }
+
+    /// Displayed text never holds a character `PasteSafety` refuses: each is shown as U+FFFD, and the command's line
+    /// breaks are its own.
+    static func expectDisplaySafe(_ command: RestoreCommands.Command, sourceLocation: SourceLocation = #_sourceLocation) {
+        for text in [command.text, command.revealedDisplayText] {
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                #expect(PasteSafety.unsafeScalar(in: String(line)) == nil, "\(text.debugDescription)",
+                        sourceLocation: sourceLocation)
+            }
+        }
+    }
+
+    /// A host label stored before the form refused control characters: the two commands passing it can't be pasted, and
+    /// say so; what they would paste is unchanged, so `sh` still reads the label byte for byte.
+    @Test func aHostLabelWithAControlCharacterGivesCommandsThatCantBePasted() async throws {
+        let label = "pep\u{15}per"
+        let plan = Self.s3Plan(hostLabel: label)
+        let commands = RestoreCommands.make(plan: plan, secrets: Self.secrets(plan, password: "pw", secretKey: "sk"))
+        #expect(commands[0].pasteProblem == nil)
+        for command in commands.dropFirst() {
+            #expect(command.pasteProblem == Self.pasteProblem("the host label “pep\u{FFFD}per”"))
+            Self.expectDisplaySafe(command)
+        }
+        #expect(commands[1].text == "restic snapshots --host 'pep\u{FFFD}per'")
+        #expect(commands[1].revealedText == "restic snapshots --host " + shellQuoted(label))
+        #expect(commands[2].revealedText == "restic restore latest --host \(shellQuoted(label)) --target ~/Restored")
+        let printed = try await Self.sh("printf %s " + commands[1].revealedText.dropFirst("restic snapshots --host ".count))
+        #expect(printed == Data(label.utf8))
+    }
+
+    @Test func aRepositoryAddressWithAControlCharacterGivesASetupCommandThatCantBePasted() async throws {
+        let address = "sftp:nas:/x\u{1B}[201~y"
+        let plan = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: address, environmentNames: []), origin: .adopted,
+            hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        for secrets in [[], [SecretEntry(key: .repositoryPassword(plan.id), value: "pw")]] {
+            let commands = RestoreCommands.make(plan: plan, secrets: secrets)
+            #expect(commands[0].pasteProblem == Self.pasteProblem("the repository address “sftp:nas:/x\u{FFFD}[201~y”"))
+            #expect(commands.dropFirst().map(\.pasteProblem) == [nil, nil])
+            Self.expectDisplaySafe(commands[0])
+            #expect(commands[0].text.hasPrefix("export RESTIC_REPOSITORY='sftp:nas:/x\u{FFFD}[201~y'\n"))
+        }
+        let setup = RestoreCommands.make(plan: plan, secrets: [SecretEntry(key: .repositoryPassword(plan.id), value: "pw")])[0]
+        let printed = try await Self.sh(setup.revealedText + "\nprintf %s \"$RESTIC_REPOSITORY\"")
+        #expect(printed == Data(address.utf8))
+    }
+
+    /// A secret's paste problem names the kind of secret, never its value, and is known only once the secrets are here.
+    @Test func aSecretWithAControlCharacterIsNamedByKindNeverByValue() async throws {
+        let plan = Self.s3Plan()
+        let secret = "K005sec\u{15}ret-value"
+        #expect(RestoreCommands.make(plan: plan, secrets: [])[0].pasteProblem == nil)
+        let cases: [([SecretEntry], String)] = [
+            (Self.secrets(plan, password: "pw\u{9}x", secretKey: "sk"), "the repository password"),
+            (Self.secrets(plan, password: "pw", keyID: "id\u{7F}", secretKey: "sk"), "the key ID"),
+            (Self.secrets(plan, password: "pw", secretKey: secret), "the secret key"),
+        ]
+        for (secrets, kind) in cases {
+            let setup = RestoreCommands.make(plan: plan, secrets: secrets)[0]
+            #expect(setup.pasteProblem == Self.pasteProblem(kind))
+            Self.expectDisplaySafe(setup)
+            for entry in secrets { #expect(setup.pasteProblem?.contains(entry.value) == false) }
+        }
+        let raw = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: "rest:https://nas.local:8000/mac", environmentNames: ["RESTIC_REST_PASSWORD"]),
+            origin: .adopted, hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        let rawSetup = RestoreCommands.make(plan: raw, secrets: [
+            SecretEntry(key: .repositoryPassword(raw.id), value: "pw"),
+            SecretEntry(key: .environment(raw.id, name: "RESTIC_REST_PASSWORD"), value: secret),
+        ])[0]
+        #expect(rawSetup.pasteProblem == Self.pasteProblem("the value of RESTIC_REST_PASSWORD"))
+        // What would be pasted is unchanged: `sh` reads the secret byte for byte.
+        let setup = RestoreCommands.make(plan: plan, secrets: Self.secrets(plan, password: "pw", secretKey: secret))[0]
+        #expect(setup.revealedDisplayText.contains("export AWS_SECRET_ACCESS_KEY='K005sec\u{FFFD}ret-value'"))
+        let printed = try await Self.sh(setup.revealedText + "\nprintf %s \"$AWS_SECRET_ACCESS_KEY\"")
+        #expect(printed == Data(secret.utf8))
+        // Its description and mirror still never hold a revealed text.
+        var mirrored = ""
+        dump(setup, to: &mirrored)
+        #expect(!String(describing: setup).contains("K005"))
+        #expect(!mirrored.contains("K005"))
+    }
+
+    /// A raw plan's variable name with a control character (a hand-edited `config.json`; only the form checks names):
+    /// the setup command can't be pasted, the name shown safely, while `sh` would still read it as before.
+    @Test func aVariableNameWithAControlCharacterGivesASetupCommandThatCantBePasted() {
+        let name = "X\u{15}touch y\n"
+        let plan = Plan.newHotPlan(
+            name: "NAS", repository: .raw(repository: "rest:https://nas.local:8000/mac", environmentNames: [name]),
+            origin: .adopted, hostLabel: "pepper", sources: ["/Users/me"], exclusions: [], now: Date())
+        for secrets in [[], [SecretEntry(key: .repositoryPassword(plan.id), value: "pw"),
+                             SecretEntry(key: .environment(plan.id, name: name), value: "v")]] {
+            let commands = RestoreCommands.make(plan: plan, secrets: secrets)
+            #expect(commands[0].pasteProblem == Self.pasteProblem("the variable name “X\u{FFFD}touch y\u{FFFD}”"))
+            #expect(commands.dropFirst().map(\.pasteProblem) == [nil, nil])
+            Self.expectDisplaySafe(commands[0])
+            #expect(commands[0].revealedText.contains("export \(name)="))
+        }
+    }
+
+    /// Without a control character, nothing changes: no paste problem, and the revealed text displayed is the one copied.
+    @Test func commandsWithoutAControlCharacterAreUnchanged() {
+        let plan = Self.s3Plan(hostLabel: "Jayden’s MacBook Pro 👩‍💻")
+        let secrets = Self.secrets(plan, password: "correct horse", keyID: "0045f00dkeyid", secretKey: "K005 é \u{200E}")
+        for commands in [RestoreCommands.make(plan: plan, secrets: secrets), RestoreCommands.make(plan: plan, secrets: [])] {
+            #expect(commands.map(\.pasteProblem) == [nil, nil, nil])
+            #expect(commands.map(\.revealedDisplayText) == commands.map(\.revealedText))
+            #expect(commands[1].text == commands[1].revealedText)
+        }
     }
 
     // MARK: End to end

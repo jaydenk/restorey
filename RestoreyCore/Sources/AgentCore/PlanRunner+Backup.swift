@@ -107,7 +107,7 @@ extension PlanRunner {
         session: RunSession, trigger: RunTrigger, handle: RunHandle, fda: FDAProbeResult, startedAt: Date
     ) async -> StepResult {
         var pruned = false
-        defer { measureCacheSize(afterPrune: pruned) }
+        defer { measureCacheSize(force: pruned) }
         let plan = session.plan
         /// A backup that never started because the agent is winding down: stopped by the system when
         /// that is why (Ruling R67), otherwise skipped for the update.
@@ -138,9 +138,7 @@ extension PlanRunner {
         backupSession.context.markedReportFile = marked?.report
         // With a complete backup to go by, restic's scanner (a second walk of every folder, only for the totals) is
         // left out and the progress is measured against what that backup held.
-        if let last = try? await deps.state.runInputs(plan.id).history.completeBackup, last.files > 0, last.bytes > 0 {
-            backupSession.context.backupEstimate = last
-        }
+        backupSession.context.backupEstimate = await backupEstimate(plan)
         // Queued, not awaited: the notification centre never holds restic up.
         await deps.state.noteBackupStarted(plan, at: deps.now())
         // Listed as late as can be before restic starts: what the folder gains from here is what the backup stored. The
@@ -370,14 +368,30 @@ extension PlanRunner {
         return step.record.outcome
     }
 
+    /// What the last complete backup held, for a backup's estimate (`ResticContext.backupEstimate`): nil before the first,
+    /// or when it held nothing to measure against.
+    func backupEstimate(_ plan: Plan) async -> BackupSize? {
+        guard let last = try? await deps.state.runInputs(plan.id).history.completeBackup, last.files > 0, last.bytes > 0
+        else { return nil }
+        return last
+    }
+
+    /// What a backup's context gets from the disk: where a link to the plan's local repository leads and the other file
+    /// systems mounted inside its folders, each left out. Copy as restic Command asks the same, `quietly`: a file system
+    /// that doesn't answer then leaves no line in the agent log, which is about backups.
+    func addFolderLookUps(to context: inout ResticContext, plan: Plan, quietly: Bool = false) async {
+        context.repositoryLinkTarget = await repositoryLinkTarget(plan, quietly: quietly)
+        context.otherFileSystemMountPoints = await otherFileSystemMountPoints(plan, quietly: quietly)
+    }
+
     /// Where a link to the plan's local repository leads, for its exclusion. Following it reads the disk, which a volume
     /// that doesn't answer can hold up for good, so it goes through `deps.linkResolver` (final review round 2). Nil for
     /// a repository that isn't a local folder, or when the answer didn't come in time: the backup then excludes the
     /// path as given only.
-    func repositoryLinkTarget(_ plan: Plan) async -> String? {
+    func repositoryLinkTarget(_ plan: Plan, quietly: Bool = false) async -> String? {
         guard let repositoryPath = plan.repository.localFolderPath else { return nil }
         guard let target = await deps.linkResolver.resolve([repositoryPath])?.first else {
-            if !loggedStuckLinkCheck {
+            if !quietly, !loggedStuckLinkCheck {
                 loggedStuckLinkCheck = true
                 deps.agentInfo("Couldn’t find out where the repository folder of plan \(plan.id.uuidString) leads: the file "
                     + "system didn’t answer, so only the folder as given is left out of this backup (not logged again "
@@ -385,7 +399,7 @@ extension PlanRunner {
             }
             return nil
         }
-        loggedStuckLinkCheck = false
+        if !quietly { loggedStuckLinkCheck = false }
         return target
     }
 
@@ -393,12 +407,14 @@ extension PlanRunner {
     /// Finding them reads the disk, so it goes through `deps.linkResolver` like the repository's link. Empty with one
     /// file system off (restic then backs up what is inside them), or when the answer didn't come in time: the backup
     /// then runs as before this fix, with restic keeping the mount-point folders.
-    func otherFileSystemMountPoints(_ plan: Plan) async -> [String] {
+    func otherFileSystemMountPoints(_ plan: Plan, quietly: Bool = false) async -> [String] {
         guard plan.oneFileSystem else { return [] }
         let (sources, find) = (plan.sources, deps.otherFileSystems)
         guard let found = await deps.linkResolver.look({ _ in find(sources) }) else {
-            deps.agentInfo("Couldn’t list the other file systems mounted inside the folders of plan \(plan.id.uuidString): "
-                + "the file system didn’t answer, so restic keeps their mount-point folders in this backup")
+            if !quietly {
+                deps.agentInfo("Couldn’t list the other file systems mounted inside the folders of plan \(plan.id.uuidString): "
+                    + "the file system didn’t answer, so restic keeps their mount-point folders in this backup")
+            }
             return []
         }
         return found

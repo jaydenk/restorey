@@ -110,7 +110,12 @@ enum RecoveryKitExport {
             if section.title == RecoveryKitText.restoreSection { add(RecoveryKitText.restoreIntro, .systemFont(ofSize: 10.5), quiet) }
             for field in section.fields {
                 add(field.label, .systemFont(ofSize: 10, weight: .medium), quiet, after: 1)
-                add(field.value, mono, after: 8)
+                if let problem = field.pasteProblem {
+                    add(field.value, mono, after: 2)
+                    add(problem, .systemFont(ofSize: 10), quiet, after: 8)
+                } else {
+                    add(field.value, mono, after: 8)
+                }
             }
             add("", .systemFont(ofSize: 4), after: 4)
         }

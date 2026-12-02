@@ -20,6 +20,10 @@ import Foundation
 /// takes its turn, with cancellation delivered to the work (`Task.isCancelled` is true), and the
 /// work decides how to react; restic runs are cancellation-safe and return promptly. Skipping the
 /// job instead would force `run` to invent an error outside the work's own error type.
+///
+/// Exclusive work (`runExclusively`, for clearing restic's cache): starts only when no key has anything queued or
+/// running, and holds every key's queue while it runs. The check and the hold are one synchronous step on this actor, so
+/// no job can start in between; a job enqueued meanwhile is queued as usual and waits for the exclusive work.
 public actor RepositoryQueues {
     private struct Tail {
         let id: UInt64
@@ -28,6 +32,8 @@ public actor RepositoryQueues {
 
     private var tails: [String: Tail] = [:]
     private var nextID: UInt64 = 0
+    /// The exclusive work running now (`runExclusively`); nil when none is. A key's first job waits for it.
+    private var exclusive: Task<Void, Never>?
 
     public init() {}
 
@@ -61,7 +67,9 @@ public actor RepositoryQueues {
         repository key: String,
         _ work: @escaping @Sendable () async throws(E) -> T
     ) -> Job<T, E> {
-        let previous = tails[key]?.task
+        // A key with nothing queued waits for exclusive work in progress; one with a tail already waits for it through
+        // that tail, which was enqueued after the exclusive work started (it starts only when there are no tails).
+        let previous = tails[key]?.task ?? exclusive
         let task = Task.detached { () async -> Result<T, E> in
             await previous?.value
             do throws(E) { return .success(try await work()) } catch { return .failure(error) }
@@ -78,6 +86,23 @@ public actor RepositoryQueues {
     ) async throws(E) -> T {
         let job = enqueue(repository: key, work)
         return try await job.value()
+    }
+
+    /// Runs `work` only if nothing is queued or running for any repository; nil otherwise, and `work` never runs. Work
+    /// enqueued while it runs waits for it to finish, in its own key's order; `enqueue` stays synchronous. A second
+    /// call while one runs is refused too.
+    ///
+    /// "Nothing queued or running" is `tails` being empty: a job's entry goes only in `finished`, after its work has
+    /// returned and its caller has had the value, so an entry can outlast its work (refusing a moment longer than
+    /// needed) but never the reverse. The work runs off this actor, like a job's.
+    public func runExclusively<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T? {
+        guard tails.isEmpty, exclusive == nil else { return nil }
+        let task = Task.detached { await work() }
+        // Set before this call first suspends, so a job enqueued from here on finds it.
+        exclusive = Task { _ = await task.value }
+        let value = await task.value
+        exclusive = nil
+        return value
     }
 
     /// Drops the entry once nothing newer has been queued behind this job.

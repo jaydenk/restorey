@@ -159,7 +159,16 @@ public struct PlanEdit: Sendable, Equatable, CustomStringConvertible, CustomDebu
         return nil
     }
 
-    public var hostLabelProblem: String? { FormValidation.hostLabel(fields.hostLabel) }
+    /// The saved label, as it is or typed back with padding, is never a problem: one stored before the form refused
+    /// control characters (a Tab was allowed) must not block saving another change, such as a new storage key. The
+    /// rules apply to a label the user changes.
+    public var hostLabelProblem: String? {
+        let typed = fields.hostLabel
+        if typed == saved.hostLabel || typed.trimmingCharacters(in: .whitespacesAndNewlines) == saved.hostLabel {
+            return nil
+        }
+        return FormValidation.hostLabel(typed)
+    }
 
     /// Also a folder inside the plan's own local repository, by path, as the agent's validation judges it: v0.1 allowed
     /// one, so a plan saved then stops until it is taken off the list (final review I2), and this tab says which.

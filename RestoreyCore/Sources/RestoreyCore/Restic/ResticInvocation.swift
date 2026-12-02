@@ -323,6 +323,10 @@ let markedKeepFileVariable = "RESTIC_BACKUP_MARKED_KEEP_FILE"
 let markedReportFileVariable = "RESTIC_BACKUP_MARKED_REPORT_FILE"
 private let markedItemsVariables = [skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable]
 
+/// The version of the restic Restorey bundles, as `restic version` prints it: upstream 0.20.0 with Restorey's patch
+/// (`scripts/fetch-binaries.sh` pins it; `ResticInvocationAcceptanceTests` checks it against the vendored binary).
+public let bundledResticVersion = "0.20.0-restorey.2"
+
 /// The variable Restorey's build of restic reads the attribute names from: exact names, separated by commas.
 let excludedAttributesVariable = "RESTIC_BACKUP_EXCLUDE_XATTR"
 
@@ -400,9 +404,9 @@ private let visibleEnvironment: Set<String> = [
     skipMarkedVariable, markedKeepFileVariable, markedReportFileVariable,
 ]
 
-/// A shell-pasteable rendering of an invocation for "Copy as restic command". Every environment
-/// value is replaced with `<…>` except the progress rate and file paths, because values may be
-/// credentials, or repository URLs containing them.
+/// A shell-pasteable rendering of an invocation for run logs (Copy as restic Command has its own renderer,
+/// `ResticCommandText`). Every environment value is replaced with `<…>` except the progress rate and file paths,
+/// because values may be credentials, or repository URLs containing them.
 public func displayCommand(_ inv: ResticInvocation) -> String {
     let env = inv.environment.keys.sorted().map { key -> String in
         let value = visibleEnvironment.contains(key) ? displayQuoted(inv.environment[key] ?? "") : "<…>"
@@ -411,14 +415,35 @@ public func displayCommand(_ inv: ResticInvocation) -> String {
     return (env + ["restic"] + inv.arguments.map(displayQuoted)).joined(separator: " ")
 }
 
-/// Always single-quoted: `sh` reads every byte between single quotes as it is, newlines included, and a
-/// single quote is written `'\''`. Shared with `RestoreCommands`.
+/// Always single-quoted: `sh` reads every byte between single quotes as it is, newlines included. A single quote is
+/// written `'\''` and a backslash `'\\'` (the quote closed, the character escaped outside it, the quote reopened): in
+/// sh, bash and zsh that is the same bytes as a backslash inside the quotes, and fish, which takes `\'` and `\\` as
+/// escapes even inside single quotes, reads them the same way too. One pass over the Unicode scalars, never Swift
+/// `Character`s: an apostrophe with a combining mark after it is one `Character` that isn't `"'"`, yet still a raw
+/// `'` to the shell. Shared with `RestoreCommands`.
 func shellQuoted(_ s: String) -> String {
-    "'" + s.replacing("'", with: "'\\''") + "'"
+    var out = String.UnicodeScalarView()
+    out.append("'")
+    for scalar in s.unicodeScalars {
+        switch scalar {
+        case "'": out.append(contentsOf: #"'\''"#.unicodeScalars)
+        case "\\": out.append(contentsOf: #"'\\'"#.unicodeScalars)
+        default: out.append(scalar)
+        }
+    }
+    out.append("'")
+    return String(out)
 }
 
-/// Quoted only when the text has characters the shell would treat specially. Shared with `RestoreCommands`.
+/// Quoted unless every Unicode scalar is in a safe ASCII set (so a letter with a combining mark is quoted), when the
+/// text starts with `=`, which interactive zsh expands to a command's path (`=ls` is `/bin/ls`, in an assignment's
+/// value too), and when it holds `:` immediately followed by `=`, since zsh expands `=word` after a `:` in an
+/// assignment's value as well (`export R=rclone:remote:=ls` is `rclone:remote:/bin/ls`). Shared with `RestoreCommands`.
 func displayQuoted(_ s: String) -> String {
-    let safe = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-")
-    return !s.isEmpty && s.allSatisfy(safe.contains) ? s : shellQuoted(s)
+    let scalars = s.unicodeScalars
+    let colonEquals = zip(scalars, scalars.dropFirst()).contains { $0 == ":" && $1 == "=" }
+    let bare = !scalars.isEmpty && scalars.first != "=" && !colonEquals && scalars.allSatisfy(displaySafeScalars.contains)
+    return bare ? s : shellQuoted(s)
 }
+
+private let displaySafeScalars = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-".unicodeScalars)

@@ -284,6 +284,16 @@ extension AgentState {
         }
     }
 
+    /// The plan's backup as shell text for Terminal, every secret a placeholder (Copy as restic Command,
+    /// `PlanRunner.resticCommandText`). Reads no secret, starts nothing and records nothing. Answered while draining;
+    /// refused in the config-error state and for an unknown plan, as `history` is, and when the command holds a character
+    /// a terminal would read as a keystroke (`AgentError.commandNotCopyable`, whose sentence names the item at fault).
+    public func resticCommand(_ id: UUID) async throws -> ResticCommandReply {
+        try requireLoaded()
+        let plan = try requirePlan(id)
+        return ResticCommandReply(text: try await requireRunner().resticCommandText(plan))
+    }
+
     /// Saves the Mac-wide network rules (Ruling P2-6) beside the plans in `config.json`, Wi-Fi names
     /// trimmed, and pushes the status. Settings with any problem are refused with every reason and nothing
     /// is saved (Review Focus 5). They apply from the next restic step: a backup already uploading keeps

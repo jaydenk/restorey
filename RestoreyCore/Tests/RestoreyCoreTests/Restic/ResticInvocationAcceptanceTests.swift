@@ -42,6 +42,15 @@ import TestSupport
 
     private struct Snap: Decodable { let hostname: String; let tags: [String]? }
 
+    /// `bundledResticVersion`, which Copy as restic Command names, is the vendored restic's own (`scripts/fetch-binaries.sh`
+    /// pins it): `restic version` prints "restic 0.20.0-restorey.2 compiled with …".
+    @Test func theBundledVersionIsTheVendoredResticsOwn() async throws {
+        let restic = try TestBinaries.requireRestic()
+        let output = try await Tool.run(restic.path, ["version"])
+        #expect(output.status == 0)
+        #expect(String(decoding: output.stdout, as: UTF8.self).hasPrefix("restic \(bundledResticVersion) "))
+    }
+
     /// The vendored restic is Restorey's build (`scripts/fetch-binaries.sh`, `patches/`): a backup leaves out the
     /// attributes `DefaultExclusions.extendedAttributes` names and keeps every other one. An upstream restic would
     /// ignore the variable and store them all, about 1 GB a backup on a home folder, so this fails if one is swapped in.

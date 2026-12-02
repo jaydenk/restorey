@@ -22,3 +22,6 @@ The first release: an alpha, for Apple silicon Macs running macOS 27. Don't rely
 - Network rules: a shared upload limit, skipping backups on a phone hotspot or in Low Data Mode, and Wi-Fi networks to skip.
 - Shortcuts and Spotlight actions: Back Up Now, Pause Backups, Cancel Backup, Resume Backups and Get Last Backup.
 - Files that exist only in iCloud are skipped and counted, and the plan says so.
+- Copy as restic Command (a plan's Overview in the main window) copies a plan's backup as a Terminal command, with the secrets as placeholders.
+- Create Diagnostic Report (Help menu and Settings ▸ General) saves a zip of the logs, crash reports and plans where you choose, and sends nothing.
+- Clear restic's cache (Settings ▸ General), refused while restic is running.

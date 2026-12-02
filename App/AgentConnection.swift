@@ -108,6 +108,12 @@ final class AgentConnection {
         await statusCall(timeout: .seconds(120)) { $0.runUploadSpeedTest(withReply: $1) }
     }
 
+    /// Empties restic's cache folder; the status carries its new size. A refusal (a backup running) is the error.
+    /// Removing many small files can take a while on a large cache.
+    func clearResticCache() async -> Result<AgentStatus, AgentCallError> {
+        await statusCall(timeout: .seconds(300)) { $0.clearResticCache(withReply: $1) }
+    }
+
     func deletePlan(_ planID: UUID) async -> Result<AgentStatus, AgentCallError> {
         await statusCall(timeout: .seconds(60)) { $0.deletePlan(planID.uuidString, withReply: $1) }
     }
@@ -202,14 +208,20 @@ final class AgentConnection {
         return await statusCall(timeout: .seconds(60)) { $0.removeEarlierSnapshotsAfterNextBackup(data, withReply: $1) }
     }
 
-    /// One plan's run records, or every plan's when `planID` is nil, newest first.
-    func history(_ planID: UUID?) async -> Result<[RunRecord], AgentCallError> {
-        await call([RunRecord].self, timeout: .seconds(10)) { $0.history(planID?.uuidString, withReply: $1) }
+    /// One plan's run records, or every plan's when `planID` is nil, newest first. The diagnostic report waits less.
+    func history(_ planID: UUID?, timeout: Duration = .seconds(10)) async -> Result<[RunRecord], AgentCallError> {
+        await call([RunRecord].self, timeout: timeout) { $0.history(planID?.uuidString, withReply: $1) }
     }
 
     /// The plan's secrets for the recovery kit. Hold the reply only while the kit is shown.
     func recoveryKit(_ planID: UUID) async -> Result<RecoveryKitSecrets, AgentCallError> {
         await call(RecoveryKitSecrets.self, timeout: .seconds(30)) { $0.recoveryKit(planID.uuidString, withReply: $1) }
+    }
+
+    /// The plan's backup as shell text for Terminal, every secret a placeholder (Copy as restic Command). 30 seconds: a
+    /// folder on a disk that doesn't answer holds it up to the link look-up's deadline.
+    func resticCommand(_ planID: UUID) async -> Result<ResticCommandReply, AgentCallError> {
+        await call(ResticCommandReply.self, timeout: .seconds(30)) { $0.resticCommand(planID.uuidString, withReply: $1) }
     }
 
     func probeFullDiskAccess() async -> Result<AgentStatus, AgentCallError> {

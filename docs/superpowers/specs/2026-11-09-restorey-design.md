@@ -64,7 +64,7 @@ Restorey should never reimplement anything restic already does. Where restic fal
 - **No plain-text or CLI-compatible config required.** "If people wanted that they could use the restic cli." Plain text is acceptable if it falls out naturally, but it is not a requirement. **(decided)**
 - **No parsers for other tools' configs** (resticprofile, autorestic, Backrest) in v1. Import means "point at a repository." **(decided)**
 - **Mac only.** No Linux or Windows. Not distributed through the Mac App Store, because the sandbox rules out the Full Disk Access a backup tool needs. **(my call)**
-- **No restic fork or patches.** Use upstream release binaries only. **(my call)**
+- **No restic fork or patches.** Use upstream release binaries only. **(my call)** **(superseded, owner 24 Nov 2026: one small patch is carried; see §8 "Pinned version" and §12 item 9)**
 - **No price calculator.** The app tells users to check their provider's pricing and shows real counts and sizes, but never shows dollar figures, because prices change and differ by region. **(decided** that users must be told to check pricing; **my call** on not showing figures)
 
 ## 4. Anti-goals — failure even if it "works"
@@ -412,6 +412,7 @@ A failure of any check is an alert-worthy event, with the same severity as a fai
 - **Licence: MIT.** Compatible with the MIT code ported from Resticker and Restic Station, which keep their copyright notices in a `THIRD_PARTY_NOTICES` file, and with restic's BSD-2-Clause licence for the bundled binary.
 - **Releases:**
   - Developer ID-signed, notarised DMG on GitHub Releases.
+  - **(release, 2 Dec 2026) How CI signs it.** CI signs with a traditional Developer ID Application certificate held in the GitHub `release` environment's secrets, and notarises with the owner's Apple ID and an app-specific password. An App Store Connect API key can't drive Xcode's cloud-managed Developer ID certificate headlessly (Apple forum thread 776036), and a cloud-managed key can't be used by `codesign`, so the DMG itself could not be signed that way. The app and the DMG are each notarised and stapled. A tag `vX.Y.Z` produces a draft release, which the owner publishes as a pre-release after the release checklist (§10, "A real restore is part of the release checklist") has passed on that DMG. See `docs/superpowers/specs/2026-12-01-v0.1-release-design.md` and `docs/releasing.md`.
   - Homebrew cask `restorey`.
   - In-app updates via Sparkle with EdDSA-signed appcast.
   - Builds come from CI, not a laptop (owner rule).
@@ -473,6 +474,7 @@ Reviewed 9 Nov 2026 (read-only clones). Both are MIT-licensed. **Decision (decid
    - **What that means for the build:**
      - Accept extra internal complexity (a different process structure, or a different way of launching restic) before accepting extra user steps.
      - Never require re-granting after an update. Keep a stable Developer ID and designated requirement across releases, and test an update from N to N+1 as part of the spike.
+     - **(release, 2 Dec 2026)** How the release build is signed and notarised, and why not with Xcode's cloud-managed certificate, is in §9 (Releases) and in `docs/superpowers/specs/2026-12-01-v0.1-release-design.md`; the owner's steps are in `docs/releasing.md`.
      - Only if a single grant proves impossible on macOS 27: fall back to a guided two-item grant, where the app detects exactly which item lacks access and deep-links to the right Settings pane.
      - Document the spike's findings in `docs/`.
    - **Keychain is part of the same spike.** Confirm the bundled password helper (§7) reads data protection keychain items from launchd context without a prompt, both before and after an N→N+1 update.

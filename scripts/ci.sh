@@ -25,8 +25,9 @@ build() {
 step "Fetch vendored binaries (cached)"
 scripts/fetch-binaries.sh
 
-# release.sh's notary verdict, its reading of syspolicy_check and its archive time limit first run for real on a
-# release, so they are tried here on canned input (seconds; no Apple, keychain or build).
+# release.sh's notary verdict, its reading of syspolicy_check, its version, tag and changelog refusals, its archive time
+# limit and the workflow's tag check first run for real on a release, so they are tried here on canned input (seconds;
+# no Apple, keychain or build).
 step "Release script checks (canned input)"
 scripts/test-release.sh
 
@@ -90,6 +91,7 @@ if [[ -f Config/Local.xcconfig ]]; then
     fi
   done
   grep "^FAIL:" "$release_check_log"
+  echo "(full log: $release_check_log)"
 
   # The keychain tests need the agent's keychain-access-groups entitlement, so they run inside the
   # signed agent (README: "Why the keychain tests need a signed host"). The agent is launched, and

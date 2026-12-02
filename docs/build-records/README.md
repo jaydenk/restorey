@@ -29,3 +29,6 @@ Per-task briefs, reports, review diffs, CI logs and screenshots were working fil
   - `live-check.md`: the owner's live look.
 - `2026-11-27-backup-robustness/`: backup robustness, the marked-items restic patch, the folder-listings check and the
   test-suite fix (PR #5). `README.md` lists the parts; the two ledgers were rebuilt from the session transcript.
+- `2026-12-01-v0.1-release/`: the v0.1 release pipeline (a tag makes a signed, notarised, stapled DMG on a draft release)
+  and the three in-app items. The record of the pipeline's proof (`pipeline.md`) and of the first run of
+  `docs/release-checklist.md` on the 0.1.0 DMG (`checklist-0.1.0.md`) are to come, once those runs have happened.

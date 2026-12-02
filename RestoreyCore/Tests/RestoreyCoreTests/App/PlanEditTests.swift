@@ -199,6 +199,33 @@ struct PlanEditTests {
 
     // MARK: Problems
 
+    /// A host label stored before the form refused control characters (a Tab was allowed) never blocks a save: the rule
+    /// applies only to a label the user changes. A storage-key rotation saves, keeping the label; changing the label to
+    /// another value with a control character is still refused.
+    @Test func aStoredHostLabelWithAControlCharacterDoesntBlockSaving() throws {
+        var plan = Self.plan()
+        plan.hostLabel = "mac\tmini"
+        var edit = PlanEdit(plan: plan)
+        #expect(edit.hostLabelProblem == nil)
+        edit.setSecret("new-key-id", for: .s3AccessKeyID(plan.id))
+        edit.setSecret("new-secret", for: .s3SecretAccessKey(plan.id))
+        #expect(edit.problem == nil)
+        let request = try edit.request().get()
+        #expect(request.plan.hostLabel == "mac\tmini")
+        #expect(request.secrets.count == 2)
+
+        edit.fields.hostLabel = "mac\u{15}mini"
+        #expect(edit.hostLabelProblem == "The host label can’t have a tab or another control character in it.")
+        #expect(throws: FormValidation.Problem.self) { try edit.request().get() }
+        edit.fields.hostLabel = "mini"
+        #expect(edit.hostLabelProblem == nil)
+        // Typed back to the stored label, padding included or not, it is the stored one again.
+        edit.fields.hostLabel = " mac\tmini "
+        #expect(edit.hostLabelProblem == nil)
+        edit.fields.hostLabel = ""
+        #expect(edit.hostLabelProblem == "The host label can’t be empty.")
+    }
+
     @Test func eachProblemIsASentenceAndStopsTheRequest() {
         var edit = PlanEdit(plan: Self.plan())
         edit.fields.name = "  "

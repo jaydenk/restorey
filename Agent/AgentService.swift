@@ -109,6 +109,12 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func clearResticCache(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        // The runner logs the clear with what it freed ("Cleared restic’s cache: freed …"), so only a refusal is logged
+        // here, by `respond`.
+        respond(reply, "clearResticCache") { [state] in try await state.clearResticCache() }
+    }
+
     /// The Mac-wide upload limit as the log names it: "none", "2048 KiB/s", "50% of the measured upload speed".
     private static func describe(_ limit: MacUploadLimit) -> String {
         switch limit {
@@ -255,6 +261,15 @@ final class AgentService: NSObject, AgentXPC, Sendable {
             // The plan and a count only: the reply itself is never logged.
             log.info("Sent the recovery kit for plan \(planID) to the app (\(kit.secrets.count) secrets)")
             return kit
+        }
+    }
+
+    func resticCommand(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "resticCommand") { [state, log] in
+            let command = try await state.resticCommand(try Self.planID(planID))
+            // The plan only: the text holds no secret, but the plan's folders are the person's own.
+            log.info("Built the restic command for plan \(planID) for the app to copy")
+            return command
         }
     }
 

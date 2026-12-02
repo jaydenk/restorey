@@ -67,7 +67,8 @@ public enum CredentialsFile {
         if path.unicodeScalars.contains(where: { $0.properties.isWhitespace }) {
             throw Error.pathContainsWhitespace(path)
         }
-        if path.contains(where: { $0 == "#" || $0 == ";" }) {
+        // By scalar: a `#` or `;` with a combining mark after it is one Swift `Character`, yet a raw byte in the file.
+        if path.unicodeScalars.contains(where: { $0 == "#" || $0 == ";" }) {
             throw Error.pathContainsCommentCharacter(path)
         }
     }
