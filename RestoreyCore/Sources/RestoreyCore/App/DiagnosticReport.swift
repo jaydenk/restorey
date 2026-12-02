@@ -51,8 +51,9 @@ public enum DiagnosticReport {
     /// The home folder becomes `~` (only where it ends a path component: `/Users/samantha` isn't `/Users/sam`'s), and
     /// user-info goes from every URL. A URL is `://` and the non-space text after it, each on its own; everything after
     /// `://` up to and including that text's last `@` is removed, so a password holding `/`, `?` or `#` can't survive
-    /// (as Copy as restic Command masks it). An `@` later in a path with no user-info takes the host with it: the text
-    /// is then less useful, never a secret shown. Text without `://` (`sftp:sam@host:/p`) keeps its `@`.
+    /// (`AddressUserInfo`, the rule Copy as restic Command masks it by). An `@` later in a path with no user-info takes
+    /// the host with it: the text is then less useful, never a secret shown. Text without `://` (`sftp:sam@host:/p`)
+    /// keeps its `@`. A space ends a URL here, so `plans.json`'s addresses are also cleared by field before encoding.
     public static func redact(_ text: String, home: String) -> String {
         removingUserInfo(replacingHome(text, home: home))
     }
@@ -74,11 +75,24 @@ public enum DiagnosticReport {
     }
 
     private static func removingUserInfo(_ text: String) -> String {
-        text.replacing(#/:\/\/\S*/#) { match in
-            let token = match.output.dropFirst(3)
-            guard let at = token.lastIndex(of: "@") else { return String(match.output) }
-            return "://" + token[token.index(after: at)...]
+        text.replacing(#/:\/\/\S*/#) { match in AddressUserInfo.hiding(in: String(match.output), as: .removed) }
+    }
+
+    /// A plan with user-info removed from every address it carries (a raw plan's repository, an S3 plan's endpoint), by
+    /// field, before `plans.json` is encoded: the text pass then only adds a second layer, and a password holding a
+    /// space, which ends that pass's URL, can't keep its tail.
+    static func removingUserInfo(from plan: Plan) -> Plan {
+        var plan = plan
+        switch plan.repository {
+        case .raw(let repository, let names):
+            plan.repository = .raw(repository: AddressUserInfo.hiding(in: repository, as: .removed), environmentNames: names)
+        case .s3(var location):
+            let endpoint = AddressUserInfo.hiding(in: location.endpoint.absoluteString, as: .removed)
+            // Removing user-info leaves a URL; if it ever didn't, the endpoint goes rather than stays unmasked.
+            location.endpoint = URL(string: endpoint) ?? URL(string: "https://user-info-removed.invalid")!
+            plan.repository = .s3(location)
         }
+        return plan
     }
 
     // MARK: Contents
@@ -190,6 +204,7 @@ public enum DiagnosticReport {
         let data: Data
         if var plans {
             plans.history = plans.history.filter { $0.startedAt >= cutoff }
+            plans.plans = plans.plans.map(removingUserInfo(from:))
             data = try encoder.encode(plans)
         } else {
             data = try encoder.encode(["unavailable": unavailable.sentence])

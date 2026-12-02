@@ -174,7 +174,9 @@ output. No secret is copied, so no Touch ID is asked: the password is
 `'<secret access key>'`, a plan's own environment values are `'<value of NAME>'`, and a user name and password in the
 repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
 apps mark as not for backup, a comment says the copied command doesn't (that needs files Restorey makes for each
-backup). Only the backup is copied, not `forget`, `prune` or `check`.
+backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
+▸ Privacy & Security) to run it, as a comment in the copied text says: without it restic can't read some folders, and
+the snapshot, which goes into the plan's own history, is incomplete.
 
 **Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
 attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.
@@ -188,9 +190,10 @@ copies, with the Mac's model and name), `agent.log` and `app.log` with those of 
 reports (`diagnostics/*.json`), and `plans.json`, made for the report: the plans, the network settings and the last 14
 days of run history, from the background process. If it doesn't answer within 5 seconds, or can't read its settings,
 `plans.json` says which and the logs are saved anyway. In every file your home folder is written `~` and the user name
-and password in any address are removed; passwords, keys and check-in URLs are absent because the logs are never
-written with them (a test builds a report from logs written with each kind and fails if one is there). A link in the
-logs folder is never followed.
+and password in any address are removed (in `plans.json` each plan's repository address is cleared field by field
+first, so even a password with a space in it goes); passwords, keys and check-in URLs are absent because the logs are
+never written with them (a test builds a report from logs written with each kind and fails if one is there). A link in
+the logs folder is never followed.
 
 **Clear…**, beside restic's cache in Settings ▸ General, empties the folder where restic keeps each repository's index
 and folder listings (`~/Library/Caches/<id root>/restic`), after asking "Clear restic’s cache? Backups aren’t affected.

@@ -94,6 +94,32 @@ import Testing
         #expect(redact("from https://a:p1@one/x to https://b:p2@two/y") == "from https://one/x to https://two/y")
     }
 
+    /// `plans.json` is masked by field before it is encoded, the text pass then being the second layer: that pass reads
+    /// a URL only as far as the first space, so a password holding one would keep what follows it. Every place a plan
+    /// carries an address is covered: a raw plan's repository string and an S3 plan's endpoint.
+    @Test func plansJSONMasksEachRepositoryAddressByField() throws {
+        let logs = try Self.logsFolder()
+        defer { try? FileManager.default.removeItem(at: logs) }
+        let raw = Self.plan(repository: "rest:https://sam:hun ter@host/repo")
+        var s3 = Self.plan()
+        s3.repository = .s3(S3Location(
+            provider: .s3, endpoint: try #require(URL(string: "https://AKIAKEY:s3cr%20et@s3.example.com")),
+            bucket: "bucket", prefix: "macs"))
+        let entries = try Self.entries(logs, plans: Self.extract([raw, s3]))
+        let json = try #require(entries["plans.json"])
+        #expect(!json.contains("hun"))
+        #expect(!json.contains("ter@"))
+        #expect(!json.contains("AKIAKEY"))
+        #expect(!json.contains("s3cr"))
+        let plans = try Self.decodePlans(json).plans
+        #expect(plans.map(\.repository) == [
+            .raw(repository: "rest:https://host/repo", environmentNames: ["B2_ACCOUNT_KEY"]),
+            .s3(S3Location(
+                provider: .s3, endpoint: try #require(URL(string: "https://s3.example.com")), bucket: "bucket",
+                prefix: "macs")),
+        ])
+    }
+
     // MARK: Contents
 
     @Test func itHoldsTheLogsTheRecentRunLogsAndTheCrashFiles() throws {

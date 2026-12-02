@@ -186,6 +186,25 @@ import TestSupport
         #expect(!Self.render(keeps).contains("mark as not for backup"))
     }
 
+    /// Pasted into a Terminal without Full Disk Access, restic can't read some folders, and the incomplete snapshot lands
+    /// in the plan's own history: a `#` line says so, beside the other comment, before the command. The first line and
+    /// the command are as they were.
+    @Test func itSaysTerminalNeedsFullDiskAccess() throws {
+        let line = "# Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some "
+            + "folders and the snapshot is incomplete."
+        var keeps = Self.rawPlan()
+        keeps.skipsItemsMarkedNotForBackup = false
+        for plan in [Self.rawPlan(), keeps, Self.s3Plan()] {
+            let invocation = makeInvocation(.backup, plan: plan, context: Self.context())
+            let lines = Self.lines(Self.render(plan, invocation))
+            #expect(lines.filter { $0 == line }.count == 1)
+            #expect(lines.count >= 3 && lines[lines.count - 2] == line)
+            #expect(lines.first == "# Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “\(plan.name)”")
+            let kept = invocation.arguments.filter { $0 != "--json" && $0 != "--cache-dir" && $0 != Self.cache }
+            #expect(lines.last == "'\(Self.resticPath)' " + kept.map(displayQuoted).joined(separator: " "))
+        }
+    }
+
     @Test func anUnknownVariableFailsClosed() {
         let plan = Self.rawPlan()
         var invocation = makeInvocation(.backup, plan: plan, context: Self.context())

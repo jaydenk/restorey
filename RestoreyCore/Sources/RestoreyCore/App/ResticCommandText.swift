@@ -10,7 +10,9 @@ import Foundation
 /// - `RESTIC_PASSWORD_COMMAND` (the agent's helper, which answers only the agent's own restic) becomes a
 ///   `RESTIC_PASSWORD` placeholder; an S3 plan's credentials file (and the profile in it) becomes key placeholders; a
 ///   raw plan's Keychain-held variables, and any variable this renderer doesn't know, become `'<value of NAME>'`;
-/// - user-info in the repository address becomes `<user>:<password>@`;
+/// - user-info in the repository address becomes `<user>:<password>@` (`AddressUserInfo`, shared with the diagnostic
+///   report);
+/// - a comment says Terminal needs Full Disk Access, without which the snapshot is incomplete;
 /// - the marked-items keep and report files are per-run temporary files: left out, and with them the skip, which needs
 ///   both; a comment says so.
 ///
@@ -26,7 +28,7 @@ public enum ResticCommandText {
         // Only the environment carries the repository address (`makeInvocation`; pinned by
         // `userInfoInTheRepositoryAddressIsMasked`), so the arguments aren't masked.
         if let address = environment.removeValue(forKey: "RESTIC_REPOSITORY") {
-            lines.append("export RESTIC_REPOSITORY=\(displayQuoted(maskingUserInfo(address)))")
+            lines.append("export RESTIC_REPOSITORY=\(displayQuoted(AddressUserInfo.hiding(in: address, as: .masked)))")
         }
         // The secrets restic reads, in the recovery kit's order, each a placeholder whether or not the invocation has it.
         for (name, key) in RestoreCommands.variables(plan) {
@@ -41,6 +43,10 @@ public enum ResticCommandText {
         if plan.skipsItemsMarkedNotForBackup {
             lines.append("# Restorey’s own backups also skip items apps mark as not for backup. This command doesn’t.")
         }
+        // The snapshot goes into the plan's own history, so an incomplete one isn't harmless.
+        lines.append(
+            "# Terminal needs Full Disk Access (System Settings ▸ Privacy & Security), or restic can’t read some folders "
+                + "and the snapshot is incomplete.")
         lines.append(([shellQuoted(resticPath)] + arguments(invocation.arguments).map(displayQuoted)).joined(separator: " "))
         return lines.joined(separator: "\n")
     }
@@ -82,19 +88,6 @@ public enum ResticCommandText {
             index += 1
         }
         return kept
-    }
-
-    /// `scheme://user:password@host/…` → `scheme://<user>:<password>@host/…`, and a user alone (a token, say) →
-    /// `<user>@`. Fails closed: a password may hold an unencoded `/`, `?` or `#`, so everything after `://` up to the
-    /// last `@` is masked, wherever it is. An `@` in a path or query with no user-info is masked too: the copied address
-    /// is then wrong, never a secret shown. `<user>@` only when the masked part has no `:`, `/`, `?` or `#` and so can
-    /// only be a user. An address without `://` has none.
-    static func maskingUserInfo(_ address: String) -> String {
-        guard let scheme = address.range(of: "://") else { return address }
-        let rest = address[scheme.upperBound...]
-        guard let at = rest.lastIndex(of: "@") else { return address }
-        let userOnly = !rest[..<at].contains { ":/?#".contains($0) }
-        return String(address[..<scheme.upperBound]) + (userOnly ? "<user>" : "<user>:<password>") + String(rest[at...])
     }
 
     /// The plan's name on one line: a line break would end the comment and make the rest of the name a command.
