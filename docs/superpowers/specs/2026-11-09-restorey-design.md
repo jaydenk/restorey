@@ -64,7 +64,7 @@ Restorey should never reimplement anything restic already does. Where restic fal
 - **No plain-text or CLI-compatible config required.** "If people wanted that they could use the restic cli." Plain text is acceptable if it falls out naturally, but it is not a requirement. **(decided)**
 - **No parsers for other tools' configs** (resticprofile, autorestic, Backrest) in v1. Import means "point at a repository." **(decided)**
 - **Mac only.** No Linux or Windows. Not distributed through the Mac App Store, because the sandbox rules out the Full Disk Access a backup tool needs. **(my call)**
-- **No restic fork or patches.** Use upstream release binaries only. **(my call)**
+- **No restic fork or patches.** Use upstream release binaries only. **(my call)** **(superseded, owner 24 Nov 2026: one small patch is carried; see §8 "Pinned version" and §12 item 9)**
 - **No price calculator.** The app tells users to check their provider's pricing and shows real counts and sizes, but never shows dollar figures, because prices change and differ by region. **(decided** that users must be told to check pricing; **my call** on not showing figures)
 
 ## 4. Anti-goals — failure even if it "works"

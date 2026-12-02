@@ -42,8 +42,8 @@ because the App Store sandbox rules out the Full Disk Access a backup tool needs
 Restorey is an alpha and runs on Apple silicon Macs with macOS 27 or later (the bundled restic is built for
 `darwin_arm64`; there is no Intel build).
 
-1. On the [Releases page](https://github.com/jaydenk/restorey/releases), download `Restorey-<version>.dmg` and
-   `Restorey-<version>.dmg.sha256` into one folder.
+1. Once a pre-release is published, it is on the [Releases page](https://github.com/jaydenk/restorey/releases):
+   download `Restorey-<version>.dmg` and `Restorey-<version>.dmg.sha256` into one folder.
 2. In that folder, check the download: `shasum -a 256 -c Restorey-<version>.dmg.sha256` must print `OK`.
 3. Open the DMG and drag Restorey to Applications in Finder, then open it from Applications. Restorey checks where it
    is running. From the DMG, Downloads or anywhere else outside Applications, or as the read-only copy macOS makes of a
@@ -52,7 +52,9 @@ Restorey is an alpha and runs on Apple silicon Macs with macOS 27 or later (the 
 The app and the DMG are signed with a Developer ID certificate, notarised by Apple and stapled. The first launch opens
 setup, which asks for Full Disk Access and then where to back up to, the repository password and a recovery kit; it is
 described under "Using Restorey" below. The release app is separate from a development build (`RestoreyDev`), so it
-doesn't see that build's plans: adopt an existing repository through setup's "add an existing repository".
+doesn't see that build's plans: to carry on with an existing repository, give setup its location at "Where
+backups go", press Check, then enter its password and press "Open Repository" and "Use This Repository" on the password
+step, which keeps its history.
 
 To update for now, download the new DMG, drag Restorey over the old one in Applications and open it; the app and the
 background agent compare versions and the agent restarts on the new build once any backup in progress has finished.
@@ -174,7 +176,7 @@ repository address are `<user>:<password>`. Replace each placeholder before runn
 apps mark as not for backup, a comment says the copied command doesn't (that needs files Restorey makes for each
 backup). Only the backup is copied, not `forget`, `prune` or `check`.
 
-**Create Diagnostic Report…**, in the Help menu and beside Logs in Settings → General, saves a zip file for you to
+**Create Diagnostic Report…**, in the Help menu and beside Logs in Settings ▸ General, saves a zip file for you to
 attach to a GitHub issue yourself. First an alert says what it holds: "The report is a zip file saved where you choose.
 Nothing is sent anywhere. It holds Restorey’s logs from the last 14 days, crash reports and your plans’ settings.
 Those include the names and paths of files and folders the logs mention, your repository addresses and bucket names,
@@ -190,7 +192,7 @@ and password in any address are removed; passwords, keys and check-in URLs are a
 written with them (a test builds a report from logs written with each kind and fails if one is there). A link in the
 logs folder is never followed.
 
-**Clear…**, beside restic's cache in Settings → General, empties the folder where restic keeps each repository's index
+**Clear…**, beside restic's cache in Settings ▸ General, empties the folder where restic keeps each repository's index
 and folder listings (`~/Library/Caches/<id root>/restic`), after asking "Clear restic’s cache? Backups aren’t affected.
 The next backup of each plan downloads its repository’s index and folder listings again, which takes longer and, on
 storage that charges for downloads, costs a little." Only what is inside the folder is removed, one entry at a time: a

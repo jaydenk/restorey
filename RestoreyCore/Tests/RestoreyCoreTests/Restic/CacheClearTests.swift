@@ -28,6 +28,15 @@ struct CacheClearTests {
         try fm.contentsOfDirectory(atPath: folder.path)
     }
 
+    @Test func anEntryNameIsOnlyValidUTF8() {
+        #expect(CacheClear.entryName([0x61, 0xFF]) == nil)
+        #expect(CacheClear.entryName(Array("data".utf8)) == "data")
+        #expect(CacheClear.entryName(Array("café-日本".utf8)) == "café-日本")
+        // A truncated multi-byte sequence is invalid too, and an empty name decodes to an empty string.
+        #expect(CacheClear.entryName([0xE6, 0x97]) == nil)
+        #expect(CacheClear.entryName([]) == "")
+    }
+
     @Test func itEmptiesTheFolderAndKeepsIt() throws {
         let (root, cache, _) = try makeRoot()
         defer { try? fm.removeItem(at: root) }

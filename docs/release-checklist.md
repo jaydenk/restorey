@@ -10,7 +10,8 @@ kept with the release.
 The release app is `Restorey.app`, bundle ID `com.jaydenkerr.restorey`, with its logs in `~/Library/Logs/Restorey`
 (`agent.log` and `app.log`). It is separate from the development build, which keeps its logs in
 `~/Library/Logs/Restorey-Dev`, so the two sit side by side. The release app doesn't see the development build's plans:
-it takes over an existing repository through setup's "add an existing repository".
+it carries on with an existing repository through setup: the repository's location at "Where backups go" and Check,
+then its password and "Open Repository" and "Use This Repository" on the password step.
 
 The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets the deployment target to 27.0).
 
@@ -23,11 +24,16 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
 
   It must print `Restorey-<version>.dmg: OK`.
 
-- [ ] **2. It installs and opens as an ordinary download.** Open the DMG, drag Restorey to Applications in Finder
-  (the DMG holds `Restorey.app` and a link to `/Applications`), eject the DMG and open Restorey from Applications. Check:
+- [ ] **2. It installs and opens as an ordinary download.** Download the DMG in Safari or another browser for this
+  step (a download with `gh` or `curl` carries no quarantine flag, so Gatekeeper's first-open path wouldn't be
+  exercised), open it, drag Restorey to Applications in Finder
+  (the DMG holds `Restorey.app` and a link to `/Applications`), eject the DMG and open Restorey from Applications.
+  Check:
   - macOS shows only its ordinary first-open prompt for a downloaded app, with no warning that the app is damaged or
     from an unidentified developer.
-  - The quarantine flag is present, which is normal after a download:
+  - The quarantine flag is present, which is normal after a download. If `xattr -p` prints "No such xattr", the file
+    wasn't an ordinary browser download and this step hasn't tested Gatekeeper's first-open path: download it again
+    in a browser.
 
     ```sh
     xattr -p com.apple.quarantine /Applications/Restorey.app
@@ -36,15 +42,16 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
   - The app is not translocated. Setup would offer "Move Restorey to Applications" instead of going on if it were
     (the app refuses a copy that isn't inside `/Applications` or that runs from an `AppTranslocation` folder). To see it
     for yourself, `ps -ax -o command | grep '[R]estorey.app'` must show a path under `/Applications/Restorey.app/` and
-    none under `/private/var/folders/`, and `~/Library/Logs/Restorey/app.log` must end with a line like
-    `App 0.1.0 (<build>) started at /Applications/Restorey.app`.
+    none under `/private/var/folders/`, and `~/Library/Logs/Restorey/app.log` contains, from the minutes you opened the
+    app, a line like `App 0.1.0 (<build>) started at /Applications/Restorey.app`.
   - The agent registers: `~/Library/Logs/Restorey/agent.log` has an `Agent started` line from the minutes you opened
     the app, in the form `Agent started, label <label>, pid <pid>`.
 
-- [ ] **3. Setup works end to end.** Go through setup (README, "Using Restorey"): Full Disk Access, add the existing
-  repository (the release app has no plans of its own), save the recovery kit somewhere other than this Mac, then start
-  one backup. The backup must finish with success: the plan's Overview says so and its latest run in History is a
-  success, with a log that opens.
+- [ ] **3. Setup works end to end.** Go through setup (README, "Using Restorey"): Full Disk Access, then give it the
+  existing repository's location at "Where backups go" and press Check, enter its password and press "Open Repository"
+  and then "Use This Repository" on the password step (the release app has no plans of its own), save the recovery kit
+  somewhere other than this Mac, then start one backup. The backup must finish with success: the plan's Overview says so
+  and its latest run in History is a success, with a log that opens.
 
 - [ ] **4. A real restore.** Open the menu's "Restore Files…" and run its restic commands in Terminal, restoring into
   `~/Restored`. Pick three files from the restored tree whose size and modification time haven't changed on this Mac

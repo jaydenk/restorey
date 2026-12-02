@@ -75,12 +75,17 @@ public enum CacheClear {
             // A name that isn't valid UTF-8 can't be looked up again under the same bytes once it is a `String`, so it
             // would be missed and counted as already gone. It is never acted on and is reported as not removed instead
             // (the lossy decoding is only for naming it).
-            guard let name = String(validating: bytes, as: UTF8.self) else {
+            guard let name = entryName(bytes) else {
                 listing.undecodable.append(String(decoding: bytes, as: UTF8.self))
                 continue
             }
             if name != ".", name != ".." { listing.names.append(name) }
         }
+    }
+
+    /// A directory entry's name, or nil when its bytes aren't valid UTF-8.
+    static func entryName(_ bytes: [UInt8]) -> String? {
+        String(validating: bytes, as: UTF8.self)
     }
 
     /// What `readdir` found in a folder: the names to act on, and those that weren't valid UTF-8.
