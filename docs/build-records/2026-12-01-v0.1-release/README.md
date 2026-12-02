@@ -23,3 +23,7 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
   Command refuses such a command, naming the item; Restore Files and the recovery kit say a command can't be pasted
   instead of offering it; new host labels, typed locations and bucket folders refuse control characters: `ba5ed1a`,
   `505c991`, `d09fc30`) and the `:=` ticket (`0e18220`). The other two tickets stay open.
+- 2 Dec 2026, fix round 1 on that work: a stored host label with a control character no longer blocks saving
+  (`71f4cc1`, with setup's default label passing over such a Mac name); restore commands check variable names and
+  every line (`1089680`); the kit's plain fields holding one aren't copied (`246846c`); PasteSafety's comments and test
+  corrected (`b810cfa`).
