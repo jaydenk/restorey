@@ -67,6 +67,25 @@ if [[ -f Config/Local.xcconfig ]]; then
   build Debug build/DerivedData-signed -allowProvisioningUpdates
   scripts/verify-bundle.sh build/DerivedData-signed/Build/Products/Debug/RestoreyDev.app
 
+  # The release signature check must tell a development-signed build from a Developer ID one: on this Debug app it
+  # has to fail (no Developer ID authority, no secure timestamp, get-task-allow). Passing here means it checks nothing.
+  step "Release signature check rejects the development-signed Debug app (positive control)"
+  release_check_log=build/verify-release-signing-debug.log
+  if scripts/verify-release-signing.sh build/DerivedData-signed/Build/Products/Debug/RestoreyDev.app \
+      >"$release_check_log" 2>&1; then
+    cat "$release_check_log" >&2
+    echo "error: verify-release-signing.sh passed a development-signed Debug app" >&2
+    exit 1
+  fi
+  for expected in "signed by a Developer ID Application certificate" "secure timestamp" "no get-task-allow"; do
+    if ! grep -q "^FAIL: .*$expected" "$release_check_log"; then
+      cat "$release_check_log" >&2
+      echo "error: verify-release-signing.sh failed the Debug app, but not on '$expected' (log: $release_check_log)" >&2
+      exit 1
+    fi
+  done
+  grep "^FAIL:" "$release_check_log"
+
   # The keychain tests need the agent's keychain-access-groups entitlement, so they run inside the
   # signed agent (README: "Why the keychain tests need a signed host"). The agent is launched, and
   # macOS blocks a launch from ~/Documents (and Desktop, Downloads, iCloud Drive) on a privacy

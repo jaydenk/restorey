@@ -237,6 +237,15 @@ Debug builds use a separate identity (`com.jaydenkerr.restorey.dev`, `RestoreyDe
 Release install without sharing a launchd label, keychain group or on-disk state. GitHub Actions runs the
 unsigned path of `scripts/ci.sh` on every push and pull request.
 
+Debug builds sign automatically. A release is signed by hand with the Developer ID certificate and two Developer ID
+provisioning profiles, one each for the app and the agent ([Releasing](docs/releasing.md)). Each target takes its
+profile from the `RESTOREY_APP_PROFILE` or `RESTOREY_AGENT_PROFILE` setting, which is empty unless the release
+command line sets it, and the export follows `Config/ExportOptions.plist`. In a Release build, restic gets a secure
+timestamp when it is signed. `scripts/verify-release-signing.sh <Restorey.app>` checks every signature in the bundle:
+for the app, the agent and restic it checks for the Developer ID authority, team `X72LEXP4DY`, the hardened runtime,
+a secure timestamp and no `get-task-allow`. It also checks the keychain group, the agent's Location entitlement,
+restic's identifier and both embedded profiles. `scripts/ci.sh` runs it on the signed Debug app, where it must fail.
+
 ### What the app does with the agent
 
 The app is a menu bar item. When it runs from `/Applications` (any subfolder is fine) and isn't translocated,
