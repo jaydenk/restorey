@@ -3,7 +3,9 @@
 # Checks every signature in a Developer ID release bundle: the app, its agent (Contents/Helpers/RestoreyAgent.app)
 # and restic (Contents/Helpers/restic). Prints one "ok:" or "FAIL:" line per check and exits 1 after printing every
 # failure, so one run shows everything that is wrong. verify-bundle.sh covers the layout and identifiers; this
-# covers what only a release signature has: the Developer ID authority, a secure timestamp and no get-task-allow.
+# covers what only a release signature has: the Developer ID authority, a secure timestamp and no get-task-allow,
+# with codesign's own check that each item meets the requirement "anchor apple generic and certificate
+# leaf[subject.OU] = X72LEXP4DY" (an Apple-issued certificate of this team).
 # ci.sh runs it on the development-signed Debug app and requires it to fail (the positive control).
 set -euo pipefail
 
@@ -28,6 +30,12 @@ equals() { [[ "$1" == "$2" ]]; }
 # A secure timestamp shows as Timestamp=; a signature without one shows the signer's clock as Signed Time=.
 timestamped() { has_line "$1" "^Timestamp=" && lacks_line "$1" "^Signed Time="; }
 verifies() { codesign --verify --deep --strict "$1" 2>/dev/null; }
+# Entitlements can only be read from signed code: with no CodeDirectory there is nothing to read, and an empty reading
+# must not pass as "no get-task-allow".
+no_get_task_allow() { has_line "$1" "^CodeDirectory " && lacks_line "$2" "get-task-allow"; }
+# The team's own certificate, chained to Apple, checked by codesign itself rather than read from its report.
+TEAM_REQUIREMENT="anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\""
+meets_team_requirement() { codesign --verify --test-requirement="=$TEAM_REQUIREMENT" "$1" 2>/dev/null; }
 
 # The agent is looked for as whatever app sits in Contents/Helpers, so a bundle with the wrong agent name still has
 # its agent's signature checked (a Debug build's RestoreyDevAgent.app, in the positive control).
@@ -53,7 +61,9 @@ for part in "$APP" "$AGENT" "$RESTIC"; do
   check "$name: signed by a Developer ID Application certificate" has_line "$sig" "^Authority=Developer ID Application: "
   check "$name: hardened runtime (flags contain runtime)" has_line "$sig" "^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime"
   check "$name: secure timestamp (Timestamp= and no Signed Time=)" timestamped "$sig"
-  check "$name: no get-task-allow entitlement" lacks_line "$ent" "get-task-allow"
+  check "$name: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)" \
+    no_get_task_allow "$sig" "$ent"
+  check "$name: satisfies $TEAM_REQUIREMENT" meets_team_requirement "$part"
   if [[ "$part" != "$RESTIC" ]]; then
     check "$name: keychain-access-groups is exactly [$KEYCHAIN_GROUP] (is: $(ent_json "$ent" keychain-access-groups))" \
       equals "$(ent_json "$ent" keychain-access-groups)" "[\"$KEYCHAIN_GROUP\"]"

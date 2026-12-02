@@ -244,7 +244,23 @@ command line sets it, and the export follows `Config/ExportOptions.plist`. In a 
 timestamp when it is signed. `scripts/verify-release-signing.sh <Restorey.app>` checks every signature in the bundle:
 for the app, the agent and restic it checks for the Developer ID authority, team `X72LEXP4DY`, the hardened runtime,
 a secure timestamp and no `get-task-allow`. It also checks the keychain group, the agent's Location entitlement,
-restic's identifier and both embedded profiles. `scripts/ci.sh` runs it on the signed Debug app, where it must fail.
+restic's identifier and both embedded profiles, and has codesign confirm that each item meets the requirement
+`anchor apple generic and certificate leaf[subject.OU] = "X72LEXP4DY"`. `scripts/ci.sh` runs it on the signed Debug
+app, where it must fail.
+
+`scripts/release.sh` turns a clean commit into `build/release/Restorey-<version>.dmg`, signed, notarised and
+stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree
+with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` (whose
+section becomes the release notes, through `scripts/changelog-section.sh`), a notary keychain profile it can't use,
+and a keychain search list with no Developer ID identity for the team. It then archives with
+`CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
+waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
+`verify-release-signing.sh` on the export, makes the DMG with `scripts/make-dmg.sh` and signs it, notarises and
+staples only the DMG, and has Gatekeeper (`spctl`, `syspolicy_check`) assess the DMG and the app inside it. The
+notary verdict is the status in `notarytool`'s JSON, never its exit status. `syspolicy_check` wants a ticket stapled
+to the app itself, which a DMG-only staple doesn't give, so its "Notary Ticket Missing" is allowed once `spctl` has
+accepted the same app as notarised; any other finding above a warning fails. `scripts/test-release.sh`, run by
+`scripts/ci.sh`, tries the notary verdict, the `syspolicy_check` reading and the time limit on canned input.
 
 ### What the app does with the agent
 
