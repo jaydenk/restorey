@@ -64,6 +64,19 @@ import TestSupport
         #expect(!text.contains("\nrm -rf"))
     }
 
+    /// Line breaks are flattened by scalar: `"\r\n"` is one `Character`, and a combining mark after a line break
+    /// mustn't hide it.
+    @Test func lineBreaksInsideGraphemeClustersAreFlattenedToo() {
+        func first(_ name: String) -> [Unicode.Scalar] { Array((Self.lines(Self.render(Self.rawPlan(name: name))).first ?? "").unicodeScalars) }
+        func expected(_ shown: String) -> [Unicode.Scalar] {
+            Array(": 'Restorey 0.1.0 (restic 0.20.0-restorey.2): the backup of “\(shown)”'".unicodeScalars)
+        }
+        #expect(first("a\n\u{301}b") == expected("a \u{301}b"))
+        #expect(first("a\r\nb") == expected("a  b"))
+        #expect(Self.lines(Self.render(Self.rawPlan(name: "a\r\nb"))).count
+            == Self.lines(Self.render(Self.rawPlan(name: "ab"))).count)
+    }
+
     @Test func theCommandIsTheBundledResticByItsFullPath() throws {
         let text = Self.render(Self.rawPlan())
         let last = try #require(Self.lines(text).last)
@@ -261,6 +274,9 @@ import TestSupport
         #"ends in a backslash\"#,
         #"\\"#,
         #"Mum's \ Mac\'s \\ ’n' \"#,
+        // An apostrophe or backslash with a combining mark: one Swift Character, still a raw byte to the shell.
+        "x'\u{301}; touch injected-f #",
+        "y\\\u{301}'; touch injected-g #",
     ]
 
     /// Arguments that need the same care: a folder and an exclusion with `\'` or a final `\`, and a repository and a
@@ -269,7 +285,7 @@ import TestSupport
         rawPlan(
             repository: "=/Volumes/Backup/eq",
             sources: [#"/Users/me/a\'b"#, #"/Users/me/ends\"#, "=/Users/me/eq"],
-            exclusions: [#"/Users/me/x\'y/*"#, #"/Users/me/z\"#])
+            exclusions: [#"/Users/me/x\'y/*"#, #"/Users/me/z\"#, "/Users/me/q'\u{301}r", "/Users/me/s\\\u{301}'t"])
     }
 
     /// What happened when `text` was pasted into `shell`: what the stand-in restic recorded (one block per run), what
@@ -342,7 +358,8 @@ import TestSupport
                    "end", ""])
                 .joined(separator: "\n")
             let context = "\(shell.joined(separator: " ")), plan named \(name.debugDescription): \(pasted.output.text)"
-            #expect(pasted.record == expected, "\(context)")
+            // As bytes: `String`'s `==` would accept a canonically equivalent but different spelling.
+            #expect(Array(pasted.record.utf8) == Array(expected.utf8), "\(context)")
             #expect(pasted.leftInFolder.isEmpty, "something else ran: \(pasted.leftInFolder); \(context)")
             for complaint in ["parse error", "not found", "unmatched", "syntax error", "event not found"] {
                 #expect(!pasted.output.stderr.contains(complaint), "\(context)")

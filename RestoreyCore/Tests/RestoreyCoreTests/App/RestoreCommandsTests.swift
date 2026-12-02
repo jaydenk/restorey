@@ -70,6 +70,27 @@ import TestSupport
         }
     }
 
+    /// The escaping is by Unicode scalar, as the shell reads bytes: an apostrophe or a backslash followed by a combining
+    /// mark is one Swift `Character`, yet still a raw `'` or `\` to the shell. Compared as scalars, since `String`'s `==`
+    /// is canonical equivalence, not bytes.
+    @Test func shellQuotingEscapesByScalarNotByCharacter() async throws {
+        func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        #expect(scalars(shellQuoted("'\u{301}; touch x")) == scalars("'" + #"'\''"# + "\u{301}; touch x'"))
+        #expect(scalars(shellQuoted("\\\u{301}")) == scalars("'" + #"'\\'"# + "\u{301}'"))
+        #expect(scalars(shellQuoted("\r\n")) == scalars("'\r\n'"))
+        for text in ["'\u{301}; touch x", "\\\u{301}", "\r\n", "x'\u{301}\\\u{301}'"] {
+            let printed = try await Self.sh("printf %s \(shellQuoted(text))")
+            #expect(printed == Data(text.utf8), "\(text.debugDescription)")
+        }
+    }
+
+    /// Safe only if every scalar is: a letter with a combining mark, or `=` with one, is quoted.
+    @Test func displayQuotingDecidesByScalar() {
+        func scalars(_ s: String) -> [Unicode.Scalar] { Array(s.unicodeScalars) }
+        #expect(scalars(displayQuoted("a\u{301}")) == scalars("'a\u{301}'"))
+        #expect(scalars(displayQuoted("=\u{301}x")) == scalars("'=\u{301}x'"))
+    }
+
     /// A word starting with `=` is quoted: interactive zsh would read it as a command's path. A backslash already
     /// makes a word quoted.
     @Test func displayQuotingQuotesALeadingEqualsAndBackslashes() {

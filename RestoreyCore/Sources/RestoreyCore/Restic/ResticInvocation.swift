@@ -418,23 +418,30 @@ public func displayCommand(_ inv: ResticInvocation) -> String {
 /// Always single-quoted: `sh` reads every byte between single quotes as it is, newlines included. A single quote is
 /// written `'\''` and a backslash `'\\'` (the quote closed, the character escaped outside it, the quote reopened): in
 /// sh, bash and zsh that is the same bytes as a backslash inside the quotes, and fish, which takes `\'` and `\\` as
-/// escapes even inside single quotes, reads them the same way too. One pass, so neither replacement touches the
-/// other's output. Shared with `RestoreCommands`.
+/// escapes even inside single quotes, reads them the same way too. One pass over the Unicode scalars, never Swift
+/// `Character`s: an apostrophe with a combining mark after it is one `Character` that isn't `"'"`, yet still a raw
+/// `'` to the shell. Shared with `RestoreCommands`.
 func shellQuoted(_ s: String) -> String {
-    var out = "'"
-    for character in s {
-        switch character {
-        case "'": out += #"'\''"#
-        case "\\": out += #"'\\'"#
-        default: out.append(character)
+    var out = String.UnicodeScalarView()
+    out.append("'")
+    for scalar in s.unicodeScalars {
+        switch scalar {
+        case "'": out.append(contentsOf: #"'\''"#.unicodeScalars)
+        case "\\": out.append(contentsOf: #"'\\'"#.unicodeScalars)
+        default: out.append(scalar)
         }
     }
-    return out + "'"
+    out.append("'")
+    return String(out)
 }
 
-/// Quoted only when the text has characters the shell would treat specially, or starts with `=`, which interactive zsh
-/// expands to a command's path (`=ls` is `/bin/ls`, in an assignment's value too). Shared with `RestoreCommands`.
+/// Quoted unless every Unicode scalar is in a safe ASCII set (so a letter with a combining mark is quoted), and when the
+/// text starts with `=`, which interactive zsh expands to a command's path (`=ls` is `/bin/ls`, in an assignment's
+/// value too). Shared with `RestoreCommands`.
 func displayQuoted(_ s: String) -> String {
-    let safe = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-")
-    return !s.isEmpty && !s.hasPrefix("=") && s.allSatisfy(safe.contains) ? s : shellQuoted(s)
+    let scalars = s.unicodeScalars
+    let bare = !scalars.isEmpty && scalars.first != "=" && scalars.allSatisfy(displaySafeScalars.contains)
+    return bare ? s : shellQuoted(s)
 }
+
+private let displaySafeScalars = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-".unicodeScalars)

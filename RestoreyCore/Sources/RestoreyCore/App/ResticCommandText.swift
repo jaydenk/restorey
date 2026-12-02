@@ -102,7 +102,7 @@ public enum ResticCommandText {
     static func note(_ text: String) -> String { ": " + shellQuoted(text) }
 
     /// The plan's name on one line, so the first line stays one line (inside the quotes a line break would be data, but
-    /// a one-line note is the design).
+    /// a one-line note is the design). By scalar: `"\r\n"` is one `Character`, and so is a break with a mark after it.
     private static func oneLine(_ name: String) -> String {
         String(name.unicodeScalars.map { scalar -> Character in
             CharacterSet.newlines.contains(scalar) || CharacterSet.controlCharacters.contains(scalar)
