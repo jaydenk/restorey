@@ -2,10 +2,11 @@
 
 This is what the owner does with a release's DMG before anyone else can download it. [Releasing](releasing.md) makes the
 DMG as a draft on GitHub; this checklist runs on that exact file, on the owner's Mac beside the development build
-(`RestoreyDev`), including a real restore. Copy it into
-`docs/build-records/<date>-v<version>-release/checklist-<version>.md` as the run starts and record what each step
-showed there (for 0.1.0 that is `docs/build-records/2026-12-01-v0.1-release/checklist-0.1.0.md`), so the result is
-kept with the release.
+(`RestoreyDev`), including a real restore. Copy it into `checklist-<version>.md` in the build record of the plan that
+made the release, `docs/build-records/<date>-<plan>/` (named as [the other folders there](build-records/README.md)
+are: the date the plan started, then its short name), as the run starts, and record what each step showed there. For
+0.1.0 that is `docs/build-records/2026-12-01-v0.1-release/checklist-0.1.0.md`. The result is then kept with the
+release.
 
 The release app is `Restorey.app`, bundle ID `com.jaydenkerr.restorey`, with its logs in `~/Library/Logs/Restorey`
 (`agent.log` and `app.log`). It is separate from the development build, which keeps its logs in

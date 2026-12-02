@@ -134,9 +134,12 @@ catches a tag put on the wrong commit by mistake.
 
 1. Set `MARKETING_VERSION` in `project.yml` to the new version (for example `0.1.0`).
 2. Add a section for that version to `CHANGELOG.md`. The release notes are taken from it, and the release script
-   refuses a tag with no section.
-3. Merge both changes to `main` through a pull request.
-4. From an up-to-date `main`, tag and push:
+   refuses a tag with no section, an empty one, or one with sub-headings and nothing under them.
+3. In the commit that will be tagged, replace `Unreleased` in that version's heading with the release date, from
+   `date +%F` (for example `## [0.1.0] - 2026-12-02`). On a tag the release script refuses a heading that still says
+   `Unreleased` or whose date isn't in `YYYY-MM-DD` form.
+4. Merge these changes to `main` through a pull request.
+5. From an up-to-date `main`, tag and push:
 
    ```sh
    git tag vX.Y.Z
@@ -144,12 +147,15 @@ catches a tag put on the wrong commit by mistake.
    ```
 
    The tag must match `MARKETING_VERSION` and must be on `main`. The workflow refuses it otherwise.
-5. Watch the Release workflow in the repository's Actions tab. It first checks that the signing secrets work (a wrong
+6. Watch the Release workflow in the repository's Actions tab. It first checks that the signing secrets work (a wrong
    password fails the run in its first minutes, and the check removes everything it installed), runs the tests,
    installs the signing material afresh, builds, signs, notarises and staples the DMG, removes the signing material,
-   then creates a **draft** pre-release with the DMG, its `.sha256` file and the changelog section. A
-   notarisation wait can take a while. If it runs out, the job fails, and re-running the job submits again.
-6. Work through [docs/release-checklist.md](release-checklist.md) on the draft's DMG, then publish the draft as a
+   then creates a **draft** pre-release with the DMG, its `.sha256` file and the changelog section. Each of the two
+   notarisation waits (the app's, then the DMG's) is limited to 25 minutes, so both fit the job's 90-minute limit;
+   they usually take a few minutes. If one runs out, the job fails, and re-running the job submits again.
+7. Before starting the checklist, open the draft's page in a private browser window (signed out of GitHub) and check
+   that neither the draft nor its assets can be seen.
+8. Work through [docs/release-checklist.md](release-checklist.md) on the draft's DMG, then publish the draft as a
    pre-release, or note why not. If the draft fails the checklist, delete the draft and its tag
    (`git push origin :refs/tags/vX.Y.Z`), fix the problem and tag again.
 
@@ -159,7 +165,11 @@ A dry run does everything a release does except create the GitHub Release. Use i
 tag, or after changing the workflow or the script.
 
 1. On GitHub, go to Actions ▸ Release ▸ Run workflow, choose the `main` branch and run it.
-2. When it finishes, open the run. It keeps the logs, the SHA-256 checksum and the signing report for 7 days.
+2. When it finishes, open the run. It keeps the logs, the SHA-256 checksum and the signing report for 7 days, in the
+   `release-logs` artefact. A good dry run is green, creates no release (`gh release list` shows none new), and its
+   `signing-report.txt` contains exactly two `source=Notarized Developer ID` lines (the DMG, then the app inside it),
+   followed by the staple validation of the mounted app (`The validate action worked!`) and
+   `syspolicy_check: no findings`.
 3. It never keeps the DMG. The repository is public, and any signed-in GitHub user can download a workflow artefact,
    which would put a notarised DMG out before it passed its checklist.
 
@@ -167,8 +177,9 @@ A dry run can only run from `main`, because the `release` environment admits onl
 
 ### If a dry run fails
 
-The step that failed and its message say where to look. Two failures are expected possibilities on a new runner,
-each with a known fix in `.github/scripts/signing-material.sh`:
+The step that failed and its message say where to look. The first two failures are expected possibilities on a new
+runner, each with a known fix in `.github/scripts/signing-material.sh`; the other two are the runner's, not the
+build's:
 
 - **"Check the signing credentials" reports 0 valid identities.** The runner lacks Apple's Developer ID G2
   intermediate certificate, so the imported certificate doesn't chain to a trusted root. Download `DeveloperIDG2CA.cer`
@@ -177,8 +188,29 @@ each with a known fix in `.github/scripts/signing-material.sh`:
 - **The archive stalls until the 20-minute limit, or fails at code signing.** The key's access list is blocking the
   `codesign` that `xcodebuild` runs. In `signing-material.sh`'s `security import`, replace `-T /usr/bin/codesign`
   with `-A`.
+- **The final Gatekeeper check fails, with `spctl` printing `override=security disabled` instead of a `source=`
+  line.** Gatekeeper's assessments are turned off on the runner's image, so `spctl` reports that rather than a
+  verdict. That is the runner's setting, not the build: both notary verdicts (Accepted, in `notary-log-app.json` and
+  `notary-log.json`) and both staple validations (the app's and the DMG's) have passed by then, and they are what a
+  Mac checks. The fix is to make the `spctl` check in `release.sh` tolerate that one state on a runner only, as a
+  deliberate follow-up change through a pull request with its own test, not an ad hoc edit to get a run through.
+- **The DMG can't be attached on the runner** ("couldn't mount … read-only"). Disk images on this runner are known to
+  fail now and then (the note in `.github/workflows/ci.yml` about the disk image that vanished mid-test), never on a
+  Mac at a desk. Run the job again.
 
 Change it through a pull request, as for any change to the pipeline, then run the dry run again.
+
+### What a dry run cannot prove
+
+A dry run runs from `main`, never from a tag, so these first run for real on the first tag:
+
+- the workflow's check that the tag is `vX.Y.Z` and on `main`'s history (`.github/scripts/check-release-ref.sh`,
+  which `scripts/test-release.sh` tries against a throwaway repository);
+- `TAG_VERSION` matching `MARKETING_VERSION`, and the changelog heading's date (both tried on canned input by
+  `scripts/test-release.sh`);
+- `gh release create --draft --verify-tag`;
+- that the draft's assets can't be seen by someone signed out: check in a private browser window before starting the
+  checklist (Cutting a release, step 7).
 
 ## Running it at a desk
 
@@ -200,10 +232,12 @@ keychain. It needs no exported variables and takes no secret as an argument.
    `NOTARY_KEYCHAIN` (the path of a keychain file; unset means your default keychains) first. The workflow uses
    `NOTARY_KEYCHAIN` for its temporary keychain. A desk run doesn't need either.
 3. Optionally set `TAG_VERSION` (for example `TAG_VERSION=0.1.0`). The script then refuses to run unless it equals
-   `MARKETING_VERSION`. The workflow sets it from the tag.
+   `MARKETING_VERSION` and `CHANGELOG.md`'s heading for it carries the release date (`## [0.1.0] - 2026-12-02`, not
+   `Unreleased`). The workflow sets it from the tag.
 4. The script writes `build/release/Restorey-<version>.dmg`, signed, notarised and stapled, with its `.sha256` file
-   beside it, and prints the DMG's path. It notarises twice: first the app (sent as a zip, which is deleted
-   afterwards), whose ticket is stapled to the app before the DMG is made from it, then the DMG. Beside the DMG are
+   beside it, and prints the DMG's path. It notarises twice, waiting up to 25 minutes for each: first the app (sent
+   as a zip, which is deleted afterwards), whose ticket is stapled to the app before the DMG is made from it, then
+   the DMG. Beside the DMG are
    `notes.md` (the version's changelog section and the SHA-256), `notary-log-app.json` and `notary-log.json` (Apple's
    logs of the app's and the DMG's submissions, kept whatever the verdict) and `signing-report.txt` (the output of
    every signature and Gatekeeper check). It stops with a message at the first check that fails.

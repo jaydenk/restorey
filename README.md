@@ -320,21 +320,25 @@ requirement for team `X72LEXP4DY`: Apple's anchor, the Developer ID intermediate
 
 `scripts/release.sh` turns a clean commit into `build/release/Restorey-<version>.dmg`, signed, notarised and
 stapled ([Releasing](docs/releasing.md), "Running it at a desk"). Before building anything it refuses a working tree
-with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` (whose
-section becomes the release notes, through `scripts/changelog-section.sh`), a notary keychain profile it can't use,
+with changes, a `TAG_VERSION` other than `MARKETING_VERSION`, a version with no section in `CHANGELOG.md` or one with
+no entries (the section becomes the release notes, through `scripts/changelog-section.sh`), with a `TAG_VERSION` a
+version heading that still says `Unreleased` or isn't dated `YYYY-MM-DD`, a notary keychain profile it can't use,
 a keychain search list with no Developer ID identity for the team, and a `Config/Local.xcconfig` (git-ignored, but
 included by the build) that sets anything but `DEVELOPMENT_TEAM`, or any other ignored file under `Config/`. It then
 archives, as a clean build in its own derived data, with
 `CURRENT_PROJECT_VERSION` set to the number of commits, stopping the archive at 20 minutes (a keychain prompt left
 waiting makes codesign fail late with "timestamps differ"), exports, runs `verify-bundle.sh` and
-`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted), staples it and
+`verify-release-signing.sh` on the export, notarises the app (sent as a zip that is then deleted; each of the two
+notary waits is limited to 25 minutes), staples it and
 checks its signatures again, makes the DMG from the stapled app with `scripts/make-dmg.sh` and signs it, notarises and
 staples the DMG, and has Gatekeeper (`spctl`, `stapler validate`, `syspolicy_check`) assess the DMG and the app inside
 it. Both are stapled because `syspolicy_check distribution` fails an unstapled app inside a stapled DMG with "Notary
 Ticket Missing", and a stapled app passes Gatekeeper offline however it reaches a Mac. Each notary verdict is the
 status in `notarytool`'s JSON, never its exit status; `syspolicy_check` is read from its JSON and passes only with no
 finding above a warning. `scripts/test-release.sh`, run by `scripts/ci.sh`, tries the notary verdict, the wiring of
-the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading and the time limit on canned input.
+the two submissions (with `notarytool` stubbed), the `syspolicy_check` reading, the version, tag and changelog
+refusals, the time limit, and the workflow's tag and branch check (`.github/scripts/check-release-ref.sh`, against a
+throwaway repository) on canned input.
 
 `.github/workflows/release.yml` runs `scripts/ci.sh` and then `scripts/release.sh` on a pushed `vX.Y.Z` tag on `main`
 and attaches the DMG to a draft pre-release; started by hand from `main`, it is a dry run that creates no release and
