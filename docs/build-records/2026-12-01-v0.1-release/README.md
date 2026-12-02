@@ -1,0 +1,21 @@
+# v0.1 release: build record (1–2 Dec 2026)
+
+Plan 3 of v0.1: the release pipeline and three in-app items (Copy as restic Command, Create Diagnostic Report, Clear
+restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-design.md`; plan:
+`docs/superpowers/plans/2026-12-01-v0.1-release.md`. Pull request 6 (the pipeline) merged 2 Dec 2026.
+
+- [ledger.md](ledger.md): the controller's ledger: the pre-flight scan, every ruling made during the work, each task's
+  review outcome, deferred and parked findings, and the dry run's acceptance checks. Copied from the git-ignored plan
+  workspace so it outlives it.
+- `task-1-report.md` … `task-8-report.md`: each task's implementer report, with test and fix-round evidence.
+- [final-fix-wave-report.md](final-fix-wave-report.md): the fixes after the whole-branch review, including the shell
+  quoting work (notes as no-op lines; backslashes for fish; escaping by Unicode scalar).
+- [pipeline.md](pipeline.md): the dry runs of the release workflow.
+- `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG (to come).
+
+## Open when this record was written
+
+- A control character in a folder name, exclusion or host label is read as a keystroke when a copied command is pasted
+  into an interactive shell (found by the last review; the owner to decide whether it is fixed before the tag).
+- Tickets due 16 Dec 2026: zsh expands `:=` in a bare `export` value; rclone connection strings with embedded
+  credentials aren't masked; the log redactor's fallback path matches by Character.
