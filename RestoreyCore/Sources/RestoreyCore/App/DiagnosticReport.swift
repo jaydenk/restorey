@@ -75,7 +75,11 @@ public enum DiagnosticReport {
     }
 
     private static func removingUserInfo(_ text: String) -> String {
-        text.replacing(#/:\/\/\S*/#) { match in AddressUserInfo.hiding(in: String(match.output), as: .removed) }
+        // By Unicode scalar, as `AddressUserInfo` reads: with the default grapheme semantics `://` followed by a
+        // combining mark isn't found, and a whitespace scalar carrying a mark wouldn't end the token.
+        text.replacing(#/:\/\/\S*/#.matchingSemantics(.unicodeScalar)) { match in
+            AddressUserInfo.hiding(in: String(match.output), as: .removed)
+        }
     }
 
     /// A plan with user-info removed from every address it carries (a raw plan's repository, an S3 plan's endpoint), by

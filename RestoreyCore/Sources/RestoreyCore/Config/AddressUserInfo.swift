@@ -14,17 +14,35 @@ enum AddressUserInfo {
         case removed
     }
 
+    /// By Unicode scalar, never by Swift `Character`: restic reads bytes, so `://` or an `@` with a combining mark after
+    /// it (one `Character`) is still that punctuation to it, and must be to this rule too.
     static func hiding(in address: String, as form: Form) -> String {
-        guard let scheme = address.range(of: "://") else { return address }
-        let rest = address[scheme.upperBound...]
-        guard let at = rest.lastIndex(of: "@") else { return address }
-        let start = String(address[..<scheme.upperBound])
+        let scalars = Array(address.unicodeScalars)
+        guard let start = indexAfterSchemeSeparator(scalars), let at = scalars[start...].lastIndex(of: "@") else {
+            return address
+        }
+        let prefix = string(scalars[..<start])
         switch form {
         case .masked:
-            let userOnly = !rest[..<at].contains { ":/?#".contains($0) }
-            return start + (userOnly ? "<user>" : "<user>:<password>") + String(rest[at...])
+            let userOnly = !scalars[start..<at].contains { ":/?#".unicodeScalars.contains($0) }
+            return prefix + (userOnly ? "<user>" : "<user>:<password>") + string(scalars[at...])
         case .removed:
-            return start + String(rest[rest.index(after: at)...])
+            return prefix + string(scalars[(at + 1)...])
         }
+    }
+
+    /// The index just after the first `://`, nil when there is none.
+    private static func indexAfterSchemeSeparator(_ scalars: [Unicode.Scalar]) -> Int? {
+        guard scalars.count >= 3 else { return nil }
+        for index in 0...(scalars.count - 3) where scalars[index] == ":" && scalars[index + 1] == "/" && scalars[index + 2] == "/" {
+            return index + 3
+        }
+        return nil
+    }
+
+    private static func string(_ scalars: ArraySlice<Unicode.Scalar>) -> String {
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: scalars)
+        return String(view)
     }
 }
