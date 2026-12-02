@@ -9,7 +9,8 @@ import Foundation
 ///
 /// Unsafe: every Unicode control character (general category Cc: U+0000–U+001F, U+007F, U+0080–U+009F) and the line
 /// and paragraph separators (U+2028, U+2029), which terminals and editors may treat as line breaks. Decided by Unicode
-/// scalar, never by `Character`: `"\r\n"` is one `Character`, and so is a line break with a combining mark after it.
+/// scalar, never by `Character`: `"\r\n"` is one `Character` (UAX #29 GB3), which a check of single-scalar
+/// Characters misses. (Every other control breaks a cluster on both sides, GB4 and GB5.)
 public enum PasteSafety {
     public static func isUnsafe(_ scalar: Unicode.Scalar) -> Bool {
         scalar.properties.generalCategory == .control || scalar == "\u{2028}" || scalar == "\u{2029}"

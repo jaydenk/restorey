@@ -27,10 +27,14 @@ import Testing
         }
     }
 
-    /// By scalar: a line break followed by a combining mark is one `Character`, `"\r\n"` is another; both are found.
+    /// By scalar: `"\r\n"` is one `Character` (UAX #29 GB3), the only way a control scalar shares a cluster (GB4 and
+    /// GB5 break around every other control, so `"\n\u{301}"` is two), and a check matching single-scalar Characters
+    /// misses it. Checked on its own, inside text, and in the shown form, where each of the two scalars is replaced.
     @Test func itLooksAtScalarsNotCharacters() {
-        #expect(PasteSafety.unsafeScalar(in: "a\n\u{301}b") == "\n")
+        #expect("\r\n".count == 1)
+        #expect(PasteSafety.unsafeScalar(in: "\r\n") == "\r")
         #expect(PasteSafety.unsafeScalar(in: "a\r\nb") == "\r")
+        #expect(Array(PasteSafety.shown("a\r\nb").unicodeScalars) == ["a", "\u{FFFD}", "\u{FFFD}", "b"])
         #expect(PasteSafety.unsafeScalar(in: "x\u{1B}[201~") == "\u{1B}")
     }
 

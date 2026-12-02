@@ -84,8 +84,8 @@ import TestSupport
         #expect(!text.contains("\nrm -rf"))
     }
 
-    /// Line breaks are flattened by scalar: `"\r\n"` is one `Character`, and a combining mark after a line break
-    /// mustn't hide it.
+    /// Line breaks are flattened by scalar: `"\r\n"` is one `Character` with two scalars, each a space; a combining
+    /// mark after a line break (a cluster of its own) stays after the space.
     @Test func lineBreaksInsideGraphemeClustersAreFlattenedToo() {
         func first(_ name: String) -> [Unicode.Scalar] { Array((Self.lines(Self.render(Self.rawPlan(name: name))).first ?? "").unicodeScalars) }
         func expected(_ shown: String) -> [Unicode.Scalar] {
