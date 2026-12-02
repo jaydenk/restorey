@@ -36,8 +36,9 @@ if [[ -z "$body" ]]; then
   echo "error: $name's section for $version is empty" >&2
   exit 1
 fi
-# Sub-headings (### Added) with nothing under them say nothing about the release.
-if ! grep -qvE '^[[:space:]]*(#|$)' <<<"$body"; then
+# Sub-headings (### Added) with nothing under them say nothing about the release. A heading is #s then a space, as
+# Markdown has it, so an entry such as "#12 …" is still an entry.
+if ! grep -qvE '^[[:space:]]*(#+[[:space:]]|#+$|$)' <<<"$body"; then
   echo "error: $name's section for $version has no entries" >&2
   exit 1
 fi

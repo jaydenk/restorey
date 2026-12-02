@@ -166,6 +166,10 @@ prefixes=$(changelog prefixes "$top"'## [0.1.01] - 2026-12-02\n\n- Not this.\n\n
 expect 1 "CHANGELOG.md has no section for 0.1.0" "0.1.0 matches neither 0.1.01 nor 0.1.0-beta" section 0.1.0 "$prefixes"
 expect 0 "- The one." "behind those, the real 0.1.0 section is found" \
   section 0.1.0 "$(changelog behind "$top"'## [0.1.0-beta] - 2026-11-30\n\n- Not this.\n\n## [0.1.0] - 2026-12-02\n\n- The one.\n')"
+expect 0 "#12 The issue numbered 12 is fixed." "an entry starting with # but no space isn't a heading" \
+  section 0.1.0 "$(changelog issue "$top"'## [0.1.0] - 2026-12-02\n\n### Fixed\n\n#12 The issue numbered 12 is fixed.\n')"
+expect 0 "" "a real date passes, 29 February in a leap year too" with_tag 0.1.0 refuse_unless_changelog_dated 0.1.0 \
+  "$(changelog leap "$top"'## [0.1.0] - 2028-02-29\n\n- A thing.\n')"
 expect 1 "not found" "a changelog that isn't there fails" section 0.1.0 "$WORK/absent/CHANGELOG.md"
 unreleased=$(changelog unreleased "$top"'## [0.1.0] - Unreleased\n\n- A thing.\n')
 expect 0 "" "a dated heading passes with a tag" with_tag 0.1.0 refuse_unless_changelog_dated 0.1.0 "$good"
@@ -174,7 +178,7 @@ expect 0 "" "Unreleased passes without a tag (a desk run or a dry run)" \
 expect 1 "error: CHANGELOG.md's heading for 0.1.0 still says Unreleased; put the release date in it and tag that commit" \
   "Unreleased fails with a tag" with_tag 0.1.0 refuse_unless_changelog_dated 0.1.0 "$unreleased"
 for heading in '## [0.1.0] - 2 Dec 2026' '## [0.1.0] - 2026-12-2' '## [0.1.0]' '## [0.1.0] - 2026-12-02 (alpha)' \
-    '## [0.1.0] 2026-12-02'; do
+    '## [0.1.0] 2026-12-02' '## [0.1.0] - 2026-13-45' '## [0.1.0] - 2026-02-30' '## [0.1.0] - 2026-02-29'; do
   expect 1 "isn't dated YYYY-MM-DD" "with a tag, '$heading' fails" with_tag 0.1.0 refuse_unless_changelog_dated 0.1.0 \
     "$(changelog odd "$top$heading"'\n\n- A thing.\n')"
 done

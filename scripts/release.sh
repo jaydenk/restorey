@@ -127,8 +127,9 @@ refuse_unless_tag_matches() {
 }
 
 # refuse_unless_changelog_dated <version> [changelog]: with TAG_VERSION set, the version's heading must carry the
-# release date in YYYY-MM-DD form, as Keep a Changelog writes it, not "Unreleased": the tagged commit is the release.
-# Without TAG_VERSION (a desk run, a dry run) it checks nothing. The section itself is changelog-section.sh's to check.
+# release date, a real one in YYYY-MM-DD form, as Keep a Changelog writes it, not "Unreleased": the tagged commit is
+# the release. Without TAG_VERSION (a desk run, a dry run) it checks nothing. The section itself is
+# changelog-section.sh's to check.
 refuse_unless_changelog_dated() {
   local version="$1" file="${2:-CHANGELOG.md}" heading date
   [[ -n "${TAG_VERSION:-}" ]] || return 0
@@ -137,7 +138,10 @@ refuse_unless_changelog_dated() {
     die "$(basename "$file")'s heading for $version still says Unreleased; put the release date in it and tag that commit"
   fi
   date="${heading#"## [$version] - "}"
-  if [[ "$date" == "$heading" || ! "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  # A real date: date(1) refuses month 13 and rolls 30 February over to March, so only a date it prints back unchanged
+  # passes.
+  if [[ "$date" == "$heading" || ! "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ \
+      || "$(date -j -f %Y-%m-%d "$date" +%Y-%m-%d 2>/dev/null || true)" != "$date" ]]; then
     die "$(basename "$file")'s heading for $version isn't dated YYYY-MM-DD ('$heading'); put the release date in it and tag that commit"
   fi
 }

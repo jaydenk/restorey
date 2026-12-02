@@ -194,9 +194,8 @@ build's:
   `notary-log.json`) and both staple validations (the app's and the DMG's) have passed by then, and they are what a
   Mac checks. The fix is to make the `spctl` check in `release.sh` tolerate that one state on a runner only, as a
   deliberate follow-up change through a pull request with its own test, not an ad hoc edit to get a run through.
-- **The DMG can't be attached on the runner** ("couldn't mount … read-only"). Disk images on this runner are known to
-  fail now and then (the note in `.github/workflows/ci.yml` about the disk image that vanished mid-test), never on a
-  Mac at a desk. Run the job again.
+- **The DMG can't be attached on the runner** ("couldn't mount … read-only"). Disk images have failed on this runner
+  before (the note in `.github/workflows/ci.yml` about the disk image that vanished mid-test). Run the job again.
 
 Change it through a pull request, as for any change to the pipeline, then run the dry run again.
 
