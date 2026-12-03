@@ -152,3 +152,6 @@ Dispatched: implementer af983d26a42eab1a4 (opus), FIX_BASE 653985c; to push when
 - minor (deferred, ticket 16 Dec 2026): kit Environment variables section uses a raw plan's variable name unsanitised as field label/id/accessibility label and in print (hand-edited config.json only; Copy already refused).
 - Known limit (accepted): text selected from a printed kit field in the PDF carries the raw character; printed sentence warns. Adopting a snapshot group whose host label holds a control character is refused by the form (same as the existing newline rule).
 - Control-character fix: complete (commits 653985c..1f05122, review clean).
+- PR #7 CI green at 67fc89d (runs 46833541754, 46833551149); mergeable, clean. Waiting on the owner to merge.
+- 3 Dec 2026: owner said add reviewer + merge PR 7. release environment: required reviewer jaydenk (prevent_self_review false), main/v* rule and 7 secrets intact. PR #7 merged abfacc6. Acceptance dry run dispatched on main.
+- 3 Dec 2026: acceptance dry run 46976145089 on main abfacc6: success, all checks passed incl. required-reviewer wait; build 385; recorded in pipeline.md (branch v0.1.0-dry-run-record).

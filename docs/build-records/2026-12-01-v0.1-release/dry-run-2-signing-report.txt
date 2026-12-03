@@ -1,0 +1,105 @@
+Restorey 0.1.0 (build 385), commit abfacc632290df72662fb7cbd0d970b04711fee0
+made 2026-12-03T00:11:45Z
+
+$ scripts/verify-bundle.sh build/release/export/Restorey.app
+build/release/export/Restorey.app: valid on disk
+build/release/export/Restorey.app: satisfies its Designated Requirement
+team: X72LEXP4DY
+verify-bundle: OK build/release/export/Restorey.app
+
+$ scripts/verify-release-signing.sh build/release/export/Restorey.app
+ok: the only app in Contents/Helpers is RestoreyAgent.app (found: RestoreyAgent.app)
+ok: Restorey.app: TeamIdentifier=X72LEXP4DY
+ok: Restorey.app: signed by a Developer ID Application certificate
+ok: Restorey.app: hardened runtime (flags contain runtime)
+ok: Restorey.app: secure timestamp (Timestamp= and no Signed Time=)
+ok: Restorey.app: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: Restorey.app: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: Restorey.app: keychain-access-groups is exactly [X72LEXP4DY.com.jaydenkerr.restorey] (is: ["X72LEXP4DY.com.jaydenkerr.restorey"])
+ok: Restorey.app: Contents/embedded.provisionprofile exists
+ok: RestoreyAgent.app: TeamIdentifier=X72LEXP4DY
+ok: RestoreyAgent.app: signed by a Developer ID Application certificate
+ok: RestoreyAgent.app: hardened runtime (flags contain runtime)
+ok: RestoreyAgent.app: secure timestamp (Timestamp= and no Signed Time=)
+ok: RestoreyAgent.app: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: RestoreyAgent.app: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: RestoreyAgent.app: keychain-access-groups is exactly [X72LEXP4DY.com.jaydenkerr.restorey] (is: ["X72LEXP4DY.com.jaydenkerr.restorey"])
+ok: RestoreyAgent.app: Contents/embedded.provisionprofile exists
+ok: restic: TeamIdentifier=X72LEXP4DY
+ok: restic: signed by a Developer ID Application certificate
+ok: restic: hardened runtime (flags contain runtime)
+ok: restic: secure timestamp (Timestamp= and no Signed Time=)
+ok: restic: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: restic: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: restic: Identifier=com.jaydenkerr.restorey.restic (is: com.jaydenkerr.restorey.restic)
+ok: RestoreyAgent.app: has com.apple.security.personal-information.location
+ok: codesign --verify --deep --strict passes
+verify-release-signing: OK build/release/export/Restorey.app
+
+$ app_versions_are 0.1.0 385
+CFBundleShortVersionString=0.1.0 CFBundleVersion=385
+
+$ xcrun stapler validate build/release/export/Restorey.app
+Processing: /Users/runner/work/restorey/restorey/build/release/export/Restorey.app
+The validate action worked!
+
+$ scripts/verify-release-signing.sh build/release/export/Restorey.app
+ok: the only app in Contents/Helpers is RestoreyAgent.app (found: RestoreyAgent.app)
+ok: Restorey.app: TeamIdentifier=X72LEXP4DY
+ok: Restorey.app: signed by a Developer ID Application certificate
+ok: Restorey.app: hardened runtime (flags contain runtime)
+ok: Restorey.app: secure timestamp (Timestamp= and no Signed Time=)
+ok: Restorey.app: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: Restorey.app: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: Restorey.app: keychain-access-groups is exactly [X72LEXP4DY.com.jaydenkerr.restorey] (is: ["X72LEXP4DY.com.jaydenkerr.restorey"])
+ok: Restorey.app: Contents/embedded.provisionprofile exists
+ok: RestoreyAgent.app: TeamIdentifier=X72LEXP4DY
+ok: RestoreyAgent.app: signed by a Developer ID Application certificate
+ok: RestoreyAgent.app: hardened runtime (flags contain runtime)
+ok: RestoreyAgent.app: secure timestamp (Timestamp= and no Signed Time=)
+ok: RestoreyAgent.app: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: RestoreyAgent.app: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: RestoreyAgent.app: keychain-access-groups is exactly [X72LEXP4DY.com.jaydenkerr.restorey] (is: ["X72LEXP4DY.com.jaydenkerr.restorey"])
+ok: RestoreyAgent.app: Contents/embedded.provisionprofile exists
+ok: restic: TeamIdentifier=X72LEXP4DY
+ok: restic: signed by a Developer ID Application certificate
+ok: restic: hardened runtime (flags contain runtime)
+ok: restic: secure timestamp (Timestamp= and no Signed Time=)
+ok: restic: no get-task-allow entitlement (and the signature has a CodeDirectory to read it from)
+ok: restic: satisfies anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "X72LEXP4DY"
+ok: restic: Identifier=com.jaydenkerr.restorey.restic (is: com.jaydenkerr.restorey.restic)
+ok: RestoreyAgent.app: has com.apple.security.personal-information.location
+ok: codesign --verify --deep --strict passes
+verify-release-signing: OK build/release/export/Restorey.app
+
+$ dmg_signature_is_ours build/release/Restorey-0.1.0.dmg
+Identifier=com.jaydenkerr.restorey.dmg
+Authority=Developer ID Application: Jayden Kerr (X72LEXP4DY)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 3, 2026 at 12:15:41 AM
+TeamIdentifier=X72LEXP4DY
+
+$ dmg_holds_app_and_link
+the DMG holds Restorey.app and an Applications link to /Applications
+
+$ xcrun stapler validate build/release/Restorey-0.1.0.dmg
+Processing: /Users/runner/work/restorey/restorey/build/release/Restorey-0.1.0.dmg
+The validate action worked!
+
+$ spctl_open build/release/Restorey-0.1.0.dmg
+build/release/Restorey-0.1.0.dmg: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Jayden Kerr (X72LEXP4DY)
+
+$ spctl_exec /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T//restorey-dmg.ISCYqU/Restorey.app
+/var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T//restorey-dmg.ISCYqU/Restorey.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: Jayden Kerr (X72LEXP4DY)
+
+$ xcrun stapler validate /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T//restorey-dmg.ISCYqU/Restorey.app
+Processing: /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T//restorey-dmg.ISCYqU/Restorey.app
+The validate action worked!
+
+$ syspolicy_passes /var/folders/5n/5t77mfb93jd7q8v9s6f0dn0m0000gn/T//restorey-dmg.ISCYqU/Restorey.app
+syspolicy_check: no findings
