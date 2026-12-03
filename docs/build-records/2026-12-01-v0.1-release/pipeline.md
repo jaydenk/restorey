@@ -50,3 +50,27 @@
 Not proven by a dry run: the tag-format and ancestry check on a real tag, the tag matching the project's version, a
 dated changelog heading, `gh release create --draft --verify-tag`, and the draft's assets being invisible when signed
 out. The first tag is their first run.
+
+## The v0.1.0 tag run (3 Dec 2026)
+
+- Run: https://github.com/jaydenk/restorey/actions/runs/47010182886, started by pushing the tag `v0.1.0` on 830ded0
+  (the merge of pull request 8, which dated the changelog). Success, every step.
+- It waited for the owner's approval, as dry run 2 did. The steps a dry run can't prove ran here for the first time.
+
+| Check | Result |
+|---|---|
+| The tag's format and its place on `main` are checked | Passed ("Release 0.1.0 from 830ded0…, on main") |
+| The tag matches the project's version and the changelog heading is dated | Passed (`release.sh` ran to the end; the heading reads `## [0.1.0] - 2026-12-03`) |
+| Both notary verdicts are Accepted | Passed (the app, then the DMG) |
+| The signing report has exactly two `source=Notarized Developer ID` lines, then the staple validation and `syspolicy_check: no findings` | Passed ([the report](v0.1.0-signing-report.txt)) |
+| The build number equals the commit count (388) | Passed |
+| `gh release create --draft --prerelease --verify-tag` makes the release | Passed: "Restorey 0.1.0", a draft and a pre-release, on `v0.1.0` |
+| The draft holds the DMG and its checksum, and nothing else | Passed (`Restorey-0.1.0.dmg`, 21,521,132 bytes; `Restorey-0.1.0.dmg.sha256`) |
+| The draft's DMG, downloaded to another Mac, matches its checksum, validates its staple and passes Gatekeeper | Passed (`shasum -c` OK; "The validate action worked!"; `accepted`, `source=Notarized Developer ID`, team X72LEXP4DY) |
+| The draft is invisible when signed out | Passed (the release's API address answers 404 and the releases list is empty without a token) |
+| The signing material is removed; the artefact holds no DMG | Passed |
+| No e-mail address in the run log or the artefact; Gatekeeper assessments enabled on the runner | Passed |
+
+SHA-256 of the DMG: `d26fc8b76d0b81925bf48f7c995801cb675834c850ba87e34f15fd0640bb5d69`.
+
+Still to do, both the owner's: the release checklist on the draft's DMG (`checklist-0.1.0.md`), then publishing.
