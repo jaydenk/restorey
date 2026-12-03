@@ -155,3 +155,6 @@ Dispatched: implementer af983d26a42eab1a4 (opus), FIX_BASE 653985c; to push when
 - PR #7 CI green at 67fc89d (runs 46833541754, 46833551149); mergeable, clean. Waiting on the owner to merge.
 - 3 Dec 2026: owner said add reviewer + merge PR 7. release environment: required reviewer jaydenk (prevent_self_review false), main/v* rule and 7 secrets intact. PR #7 merged abfacc6. Acceptance dry run dispatched on main.
 - 3 Dec 2026: acceptance dry run 46976145089 on main abfacc6: success, all checks passed incl. required-reviewer wait; build 385; recorded in pipeline.md (branch v0.1.0-dry-run-record).
+- 3 Dec 2026: owner 'yes to all': changelog dated 2026-12-03, PR #8 merged 830ded0 (CI green at 587d904), tag v0.1.0 pushed on 830ded0.
+
+- 3 Dec 2026: owner approved release run 47010182886 (tag v0.1.0, 830ded0). Success, every step. Draft pre-release "Restorey 0.1.0" created with Restorey-0.1.0.dmg (21,521,132 bytes) and its .sha256; build 388. Checked on this Mac from the draft's own assets: checksum matches, staple validates, Gatekeeper accepts as Notarized Developer ID (X72LEXP4DY). Signed out, the release's API address returns 404 and the releases list is empty. Recorded in pipeline.md on branch v0.1.0-tag-run-record. Left to the owner: the release checklist on the draft's DMG, and publishing.
