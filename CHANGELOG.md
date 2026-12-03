@@ -4,7 +4,7 @@ All notable changes to Restorey are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). A release's notes are its section below.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-03
 
 The first release: an alpha, for Apple silicon Macs running macOS 27. Don't rely on it as your only backup yet.
 
