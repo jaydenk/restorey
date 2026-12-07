@@ -3,7 +3,7 @@
 A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front end on
 [restic](https://restic.net).
 
-> **Status: v0.1.0 is an alpha, being released for the owner's own Mac.** The release pipeline builds a Developer
+> **Status: v0.1.0 is an alpha for the owner's own Mac, published as a pre-release on 7 December 2026.** The release pipeline builds a Developer
 > ID-signed, notarised DMG from a tag as a draft GitHub Release, and the draft is published as a pre-release only after
 > the [release checklist](docs/release-checklist.md), which includes a real restore, has passed on that DMG.
 > Pre-releases, once published, are on the [Releases page](https://github.com/jaydenk/restorey/releases). The engine

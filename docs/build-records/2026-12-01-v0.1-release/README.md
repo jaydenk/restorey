@@ -15,7 +15,7 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
   meant for pasting, its review, and the one fix round that followed.
 - [pipeline.md](pipeline.md): the dry runs of the release workflow and the v0.1.0 tag run, with each one's signing
   report beside it.
-- `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG: steps 1 to 4 passed on 7 Dec 2026, step 4 with the departures it lists; publishing is not yet decided.
+- `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG: steps 1 to 4 passed on 7 Dec 2026, step 4 with the departures it lists; published as a pre-release that day.
 
 ## Open when this record was written
 

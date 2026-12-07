@@ -23,10 +23,10 @@ showed is below.
   - Seen in passing, not a failure of this step: after the restart on 7 Dec the app opened at login 18 seconds before
     launchd started the agent, so for about ten seconds it judged the agent not running
     (`Agent health: enabled, unreachable … → showNotRunning(canRepair: true)` at 21:28:23Z, then healthy at 21:28:33Z
-    without anyone doing anything). Whether the app showed its "not running" message in that time is to be confirmed.
+    without anyone doing anything). The owner doesn't recall the app showing its "not running" message in that time.
 
 - [x] **3. Setup works end to end.** Passed, 7 Dec 2026, from `agent.log` and the run's log; the owner
-  confirmed saving the recovery kit, on this Mac.
+  confirmed saving the recovery kit, and later copying it off this Mac.
   - "Where backups go" was B2, the development build's bucket (`restorey-full-test`). Check found
     `a repository its password doesn't open` (23:19:02Z); with the password, `a repository with 31 snapshots`
     (23:19:38Z); then `Read 31 snapshots … to adopt its repository` (23:20:33Z).
@@ -65,5 +65,6 @@ showed is below.
 
 - **5. An update keeps working.** Not applicable to 0.1.0: there is no earlier release.
 
-- [ ] **6. Publish, or don't.** The owner's decision; not yet made. Steps 1 to 4 passed, step 4 with the departures
-  listed under it.
+- [x] **6. Publish, or don't.** Published as a pre-release on 7 Dec 2026 (03:29:59Z), on the owner's instruction, after
+  steps 1 to 4 passed. Checked afterwards, signed out: the release page answers, and the DMG it serves has SHA-256
+  `d26fc8b76d0b81925bf48f7c995801cb675834c850ba87e34f15fd0640bb5d69`, the build the checklist ran on.
