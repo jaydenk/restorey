@@ -36,6 +36,25 @@ struct RedactorTests {
             == Redactor(secrets: secrets, checkInURLs: [], compile: Self.refusingSecrets).redact(text))
     }
 
+    /// A secret followed at once by a combining mark is one Character with it, so a match made Character by Character
+    /// misses the secret. Both paths match by Unicode scalar: the secret goes and the mark stays.
+    @Test func aSecretFollowedByACombiningMarkIsRedactedOnBothPaths() {
+        let text = "pw=hunter2\u{301} end, \u{1F600}hunter2\u{FE0F}"
+        let expected = "pw=[redacted]\u{301} end, \u{1F600}[redacted]\u{FE0F}"
+        #expect(Redactor(secrets: ["hunter2"]).redact(text) == expected)
+        #expect(Redactor(secrets: ["hunter2"], checkInURLs: [], compile: Self.refusingSecrets).redact(text) == expected)
+    }
+
+    /// "Longest first" counts Unicode scalars: a secret that is another plus a combining mark has the same number of
+    /// Characters, and must still be tried first so the mark goes with it.
+    @Test func aSecretThatIsAnotherPlusACombiningMarkIsRemovedWhole() {
+        let secrets = ["hunter2", "hunter2\u{301}"]
+        #expect(Redactor(secrets: secrets).redact("pw=hunter2\u{301} end") == "pw=[redacted] end")
+        #expect(
+            Redactor(secrets: secrets, checkInURLs: [], compile: Self.refusingSecrets).redact("pw=hunter2\u{301} end")
+                == "pw=[redacted] end")
+    }
+
     @Test func redactsLongestSecretFirst() {
         let r = Redactor(secrets: ["hunter", "hunter2-long"])
         #expect(r.redact("pw=hunter2-long end") == "pw=[redacted] end")

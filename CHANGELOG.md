@@ -11,6 +11,8 @@ All notable changes to Restorey are listed here. The format follows
 - A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing
   `config.json` by hand) is now reported as a problem with the plan, naming the entry. Before, every backup of that
   plan failed with restic's error.
+- A secret followed at once by a combining mark or variation selector is removed from logs and failure pings on
+  the fallback path too, and a secret that is another secret plus such a mark is removed whole.
 
 ## [0.1.0] - 2026-12-03
 

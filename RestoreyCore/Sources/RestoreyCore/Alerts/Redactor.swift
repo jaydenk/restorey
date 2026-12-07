@@ -43,8 +43,9 @@ public struct Redactor: Sendable {
             if trimmed.isEmpty { continue }
             for form in [secret, trimmed] { variants.formUnion(Self.variants(of: form)) }
         }
-        // Longest first; ties broken alphabetically so the result is deterministic.
-        self.secrets = variants.sorted { ($0.count, $1) > ($1.count, $0) }
+        // Longest first, by Unicode scalar: both passes match scalar by scalar, and a secret that is another plus a
+        // combining mark has the same number of Characters. Ties broken alphabetically so the result is deterministic.
+        self.secrets = variants.sorted { ($0.unicodeScalars.count, $1) > ($1.unicodeScalars.count, $0) }
 
         var hosts: [String] = ["hc-ping.com"]
         for url in checkInURLs {
@@ -136,20 +137,24 @@ public struct Redactor: Sendable {
 
     /// The same single pass as the alternation, without a regular expression: at each position the
     /// longest secret that starts there (`secrets` is longest first) is replaced, and the scan carries on
-    /// after it, so a short secret can't match inside an inserted placeholder.
+    /// after it, so a short secret can't match inside an inserted placeholder. By Unicode scalar, as the regular
+    /// expression matches: by Character, a secret followed at once by a combining mark is a different Character at its
+    /// last position and would be left in.
     static func literalRedaction(_ s: String, secrets: [String]) -> String {
-        var out = ""
-        var index = s.startIndex
-        while index < s.endIndex {
-            if let secret = secrets.first(where: { s[index...].hasPrefix($0) }) {
-                out += placeholder
-                index = s.index(index, offsetBy: secret.count)
+        let text = Array(s.unicodeScalars)
+        let candidates = secrets.map { Array($0.unicodeScalars) }
+        var out = String.UnicodeScalarView()
+        var index = 0
+        while index < text.count {
+            if let secret = candidates.first(where: { text[index...].starts(with: $0) }) {
+                out.append(contentsOf: placeholder.unicodeScalars)
+                index += secret.count
             } else {
-                out.append(s[index])
-                index = s.index(after: index)
+                out.append(text[index])
+                index += 1
             }
         }
-        return out
+        return String(out)
     }
 
     private static func replace(_ regex: NSRegularExpression, in s: String, with template: String) -> String {
