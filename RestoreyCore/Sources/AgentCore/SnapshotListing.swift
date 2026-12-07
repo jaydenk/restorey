@@ -5,7 +5,8 @@ import RestoreyCore
 /// Restore Files list's entries. The one parser of that output.
 enum SnapshotListing {
     struct Entry: Decodable {
-        let time: String
+        /// Nil when restic gives none: adoption then counts the snapshot as its oldest, and the list leaves it out.
+        let time: String?
         let hostname: String
         let paths: [String]
         /// Nil only in a listing written without it (a test's); restic always gives one.
@@ -21,7 +22,7 @@ enum SnapshotListing {
     static func report(from line: String, hostLabel: String) throws -> AdoptReport {
         let entries = try JSONDecoder().decode([Entry].self, from: Data(line.utf8))
         let newest = entries.filter { $0.hostname == hostLabel }
-            .max { (date($0.time) ?? .distantPast) < (date($1.time) ?? .distantPast) }
+            .max { ($0.time.flatMap(date) ?? .distantPast) < ($1.time.flatMap(date) ?? .distantPast) }
         return AdoptReport(
             hosts: Set(entries.map(\.hostname)).sorted(),
             latestPathsForHost: newest?.paths ?? [],
@@ -39,7 +40,7 @@ enum SnapshotListing {
         let listed = try JSONDecoder().decode([Entry].self, from: Data(line.utf8))
         let ownTag = "restorey:\(plan.id.uuidString)"
         let entries = listed.compactMap { entry -> SnapshotEntry? in
-            guard let id = entry.id, SnapshotEntry.isValidID(id), let time = date(entry.time) else { return nil }
+            guard let id = entry.id, SnapshotEntry.isValidID(id), let time = entry.time.flatMap(date) else { return nil }
             let tags = entry.tags ?? []
             let origin: SnapshotOrigin =
                 if tags.contains(ownTag) {

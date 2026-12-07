@@ -31,18 +31,23 @@ public struct RestoreSnapshotList: Sendable, Equatable {
 
     /// The answer to the request made for `planID`. Ignored when this list is another plan's: the plan shown changed
     /// while it was being fetched. Chosen at first: the newest this plan made, or the newest of all if it made none.
+    /// An answer after the first (the list can be asked for twice for one plan) keeps the choice already made, as long
+    /// as the newer list still holds it.
     public mutating func arrived(_ answer: Answer, for planID: UUID) {
         guard planID == self.planID else { return }
+        let kept = selectedID
         selectedID = nil
         switch answer {
         case .list(let reply) where reply.entries.isEmpty:
             state = .unavailable(Self.emptyText)
         case .list(let reply):
             state = .listed(reply.entries)
-            selectedID = (reply.entries.first { $0.origin == .thisPlan } ?? reply.entries.first)?.id
+            selectedID =
+                reply.entries.contains { $0.id == kept }
+                ? kept : (reply.entries.first { $0.origin == .thisPlan } ?? reply.entries.first)?.id
         case .failed(let sentence):
-            state = .unavailable(
-                "Restorey couldn’t list this plan’s backups, so these commands restore the latest one. \(sentence)")
+            // The sentence says what went wrong, in the agent's words or the connection's; this adds what follows.
+            state = .unavailable("\(sentence) These commands restore the latest backup instead.")
         }
     }
 

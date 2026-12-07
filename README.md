@@ -1720,7 +1720,7 @@ isn't needed to restore, so answering the menu's "Add Check-In URL…" never sto
 **Restore Files…** in the menu opens the same commands for the chosen plan (a plan picker switches between
 plans), under a list headed "Backup to restore": every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
-has no Restorey tag and is no later than the day the plan adopted the repository) or "another install or plan". The
+has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The
 newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID
 (`restic restore <id> --target ~/Restored`), so "latest" never quietly means a backup another install made under the
 same label; a fourth command restores one folder from it (`--include`, with a path you replace), which arrives

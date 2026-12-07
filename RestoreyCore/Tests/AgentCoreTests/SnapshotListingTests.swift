@@ -84,6 +84,17 @@ struct SnapshotListingTests {
         #expect(dropped == 4)
     }
 
+    /// One snapshot without a time doesn't cost the person the whole list: it is left out and counted.
+    @Test func aSnapshotWithNoTimeIsDroppedAndTheRestListed() throws {
+        let line = """
+            [{"id":"\(Self.id("a"))","hostname":"pepper","paths":["/Users/me"]},\
+            \(Self.snapshot(Self.id("b"), time: Self.time(1_795_000_000)))]
+            """
+        let (entries, dropped) = try SnapshotListing.entries(from: line, plan: Self.plan())
+        #expect(entries.map(\.id) == [Self.id("b")])
+        #expect(dropped == 1)
+    }
+
     @Test func nineFractionalDigitsAndAnOffsetParse() throws {
         let line = Self.line([Self.snapshot(Self.id("a"), time: "2026-11-11T03:11:48.216226123+10:30")])
         let entry = try #require(try SnapshotListing.entries(from: line, plan: Self.plan()).entries.first)

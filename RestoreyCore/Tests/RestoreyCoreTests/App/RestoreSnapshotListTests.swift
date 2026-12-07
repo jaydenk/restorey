@@ -75,8 +75,10 @@ struct RestoreSnapshotListTests {
 
         var failed = RestoreSnapshotList(planID: Self.planID)
         failed.arrived(.failed("Restorey’s background process isn’t answering."), for: Self.planID)
+        // The sentence that came says what went wrong (the agent's own begins "Restorey couldn’t list this plan’s
+        // backups"), so only the consequence is added.
         #expect(failed.state == .unavailable(
-            "Restorey couldn’t list this plan’s backups, so these commands restore the latest one. Restorey’s background process isn’t answering."))
+            "Restorey’s background process isn’t answering. These commands restore the latest backup instead."))
         #expect(chosen(failed) == nil)
         #expect(rows(failed).isEmpty)
     }
@@ -93,6 +95,28 @@ struct RestoreSnapshotListTests {
         list.select(Self.id("a"))
         #expect(list.selectedID == Self.id("a"))
         #expect(chosen(list)?.id == Self.id("a"))
+    }
+
+    /// The list can be asked for twice for one plan (the plan was switched away and back while a backup held both
+    /// requests up): the second answer must not undo a choice made after the first.
+    @Test func aSecondAnswerKeepsAChoiceThatIsStillListed() {
+        let entries = [Self.entry("a", .thisPlan), Self.entry("b", .thisPlan, minutesEarlier: 60)]
+        var list = Self.listed(entries)
+        list.select(Self.id("b"))
+        list.arrived(.list(SnapshotListReply(entries: [Self.entry("c", .thisPlan, minutesEarlier: -5)] + entries)), for: Self.planID)
+        #expect(list.selectedID == Self.id("b"))
+        #expect(rows(list).count == 3)
+    }
+
+    /// A choice that the newer list no longer holds (tidied away since) can't stand: the first choice is made again.
+    /// A failure after a list leaves nothing chosen.
+    @Test func aSecondAnswerWithoutTheChosenBackupChoosesAgain() {
+        var list = Self.listed([Self.entry("a", .thisPlan), Self.entry("b", .thisPlan, minutesEarlier: 60)])
+        list.select(Self.id("b"))
+        list.arrived(.list(SnapshotListReply(entries: [Self.entry("a", .thisPlan)])), for: Self.planID)
+        #expect(list.selectedID == Self.id("a"))
+        list.arrived(.failed("Restorey’s background process isn’t answering."), for: Self.planID)
+        #expect(list.selectedID == nil)
     }
 
     @Test func selectingAnUnknownIDChangesNothing() {
