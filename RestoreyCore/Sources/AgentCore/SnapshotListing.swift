@@ -1,12 +1,16 @@
 import Foundation
 import RestoreyCore
 
-/// Reads `restic snapshots --json` output (one JSON array on one line) into what `adopt` reports.
+/// Reads `restic snapshots --json` output (one JSON array on one line): into what `adopt` reports, and into the
+/// Restore Files list's entries. The one parser of that output.
 enum SnapshotListing {
     struct Entry: Decodable {
         let time: String
         let hostname: String
         let paths: [String]
+        /// Nil only in a listing written without it (a test's); restic always gives one.
+        let id: String?
+        let tags: [String]?
     }
 
     /// True for the line that carries the listing; restic prints nothing else starting with `[`.
@@ -22,6 +26,34 @@ enum SnapshotListing {
             hosts: Set(entries.map(\.hostname)).sorted(),
             latestPathsForHost: newest?.paths ?? [],
             snapshotCount: entries.count)
+    }
+
+    /// The listing's snapshots for the Restore Files list, newest first, and how many were left out: one whose ID isn't
+    /// `SnapshotEntry.isValidID` (it would go into a command a person pastes) or whose time can't be read (it would be
+    /// listed at a date it wasn't made). Throws when `line` is not a snapshot listing.
+    ///
+    /// A snapshot is this plan's when it carries the plan's tag; from before this plan when it has no Restorey tag and
+    /// is no later than the plan's adoption; otherwise another's. That is looser than `EarlierSnapshots`, which also
+    /// wants the plan's own folders: this only describes a row, and removes nothing.
+    static func entries(from line: String, plan: Plan) throws -> (entries: [SnapshotEntry], dropped: Int) {
+        let listed = try JSONDecoder().decode([Entry].self, from: Data(line.utf8))
+        let ownTag = "restorey:\(plan.id.uuidString)"
+        let entries = listed.compactMap { entry -> SnapshotEntry? in
+            guard let id = entry.id, SnapshotEntry.isValidID(id), let time = date(entry.time) else { return nil }
+            let tags = entry.tags ?? []
+            let origin: SnapshotOrigin =
+                if tags.contains(ownTag) {
+                    .thisPlan
+                } else if !tags.contains(where: { $0.hasPrefix("restorey:") }), let adoptedAt = plan.adoptedAt, time <= adoptedAt {
+                    .beforeThisPlan
+                } else {
+                    .other
+                }
+            return SnapshotEntry(id: id, time: time, paths: entry.paths, origin: origin)
+        }
+        // Newest first; the ID settles two made in the same instant, so the order never depends on restic's.
+        let sorted = entries.sorted { ($0.time, $0.id) > ($1.time, $1.id) }
+        return (sorted, listed.count - entries.count)
     }
 
     /// restic writes RFC 3339 with up to nine fractional digits (`2026-11-11T03:11:48.216226123+10:30`);

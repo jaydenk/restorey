@@ -26,6 +26,31 @@ struct MessagesTests {
         String(decoding: try XPCCoding.encode(value), as: UTF8.self)
     }
 
+    @Test func theSnapshotListRoundTrips() throws {
+        try roundTrip(SnapshotListReply(entries: [
+            SnapshotEntry(
+                id: String(repeating: "a", count: 64), time: Self.now, paths: ["/Users/me", "/Volumes/Photos"],
+                origin: .beforeThisPlan),
+            SnapshotEntry(id: String(repeating: "b", count: 64), time: Self.now, paths: [], origin: .thisPlan),
+        ]))
+        try roundTrip(SnapshotListReply(entries: []))
+    }
+
+    /// The ID goes into a command a person pastes: 64 of 0-9 and a-f, by Unicode scalar, and nothing else.
+    @Test func aSnapshotIDIsSixtyFourLowerCaseHexCharacters() {
+        let good = String(repeating: "a", count: 64)
+        #expect(SnapshotEntry.isValidID(good))
+        #expect(SnapshotEntry.isValidID(String(repeating: "0123456789abcdef", count: 4)))
+        #expect(!SnapshotEntry.isValidID(String(good.dropLast())))
+        #expect(!SnapshotEntry.isValidID(good + "a"))
+        #expect(!SnapshotEntry.isValidID(String(repeating: "A", count: 64)))
+        #expect(!SnapshotEntry.isValidID(String(repeating: "g", count: 64)))
+        #expect(!SnapshotEntry.isValidID(String(repeating: "a", count: 63) + "a\u{301}"))
+        #expect(!SnapshotEntry.isValidID(String(repeating: "a", count: 62) + "a\u{301}"))
+        #expect(!SnapshotEntry.isValidID(String(repeating: "a", count: 63) + "\u{FF41}"), "a full-width a")
+        #expect(!SnapshotEntry.isValidID(""))
+    }
+
     @Test func helloRoundTrips() throws {
         try roundTrip(HelloRequest(appVersion: "0.1.0", appBuild: "7"))
         try roundTrip(HelloReply(
