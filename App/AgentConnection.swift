@@ -187,6 +187,12 @@ final class AgentConnection {
         return await call(RepositoryProbe.self, timeout: .seconds(1200)) { $0.probeRepositoryCredentials(data, withReply: $1) }
     }
 
+    /// The plan's snapshots for the Restore Files list. 20 minutes, like the earlier-snapshots preview and for its
+    /// reason: it waits its turn in the repository's queue, and restic retries an unreachable backend for up to 15.
+    func listSnapshots(_ planID: UUID) async -> Result<SnapshotListReply, AgentCallError> {
+        await call(SnapshotListReply.self, timeout: .seconds(1200)) { $0.listSnapshots(planID.uuidString, withReply: $1) }
+    }
+
     /// What the plan's retention would remove from its earlier snapshots (Task 14b). 20 minutes, like the probes: it
     /// waits its turn in the repository's queue, and restic retries an unreachable backend for up to 15.
     func previewEarlierSnapshots(_ planID: UUID) async -> Result<EarlierSnapshotsPreview, AgentCallError> {

@@ -10,8 +10,8 @@ import Foundation
 /// `createRepository`, `saveNetworkSettings`, `runUploadSpeedTest`, `dismissOffMacNote`,
 /// `removeEarlierSnapshotsAfterNextBackup`, `clearResticCache`) reply with
 /// the new `AgentStatus`. While a config error is reported, all of them are refused, and so are `history`, `recoveryKit`,
-/// `resticCommand` and the earlier-snapshots calls. While draining, all of them, `adopt`, `probeRepository` and the
-/// earlier-snapshots calls are refused, except `pause` and `cancel`: the user can still stop a long first backup,
+/// `resticCommand`, `listSnapshots` and the earlier-snapshots calls. While draining, all of them, `adopt`,
+/// `probeRepository`, `listSnapshots` and the earlier-snapshots calls are refused, except `pause` and `cancel`: the user can still stop a long first backup,
 /// the run then ends paused, the drain completes and the next agent honours `pausedUntil`.
 ///
 /// Only `recoveryKit` replies with secrets, and only to this connection, which the listener accepts from
@@ -67,6 +67,10 @@ import Foundation
     /// before an adoption, and of previous folder lists). A `forget --dry-run` that takes no lock: nothing is removed
     /// and nothing is recorded.
     func previewEarlierSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// → `SnapshotListReply`: the snapshots under the plan's host label, newest first, for the Restore Files list. Each
+    /// ID is restic's full one and nothing else (`SnapshotEntry.isValidID`). `restic snapshots` in the repository's
+    /// queue, so it waits behind a backup; nothing is changed or recorded, and no secret is in the reply.
+    func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// `EarlierSnapshotsRequest` → `EarlierSnapshotsRemoval` (Task 14b): removes the confirmed snapshots a fresh preview
     /// still puts in the confirmation's action, and nothing else. Recorded in History. Waits its turn in the repository's
     /// queue and for another client's lock (`--retry-lock`), so it can take minutes.

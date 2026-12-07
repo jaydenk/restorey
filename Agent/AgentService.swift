@@ -220,6 +220,15 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "listSnapshots") { [state, log] in
+            let list = try await state.listSnapshots(try Self.planID(planID))
+            // The count only: the IDs and folders are in the reply.
+            log.info("Listed \(list.entries.count) snapshots for plan \(planID) for the app’s Restore Files window")
+            return list
+        }
+    }
+
     func previewEarlierSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         respond(reply, "previewEarlierSnapshots") { [state, log] in
             let preview = try await state.previewEarlierSnapshots(try Self.planID(planID))
