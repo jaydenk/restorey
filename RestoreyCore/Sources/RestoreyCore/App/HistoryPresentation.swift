@@ -214,6 +214,7 @@ public enum HistoryPresentation {
         // Never recorded (a dry run records nothing), but named in case one ever is.
         case .forgetPreview: "Earlier snapshots counted"
         case .forgetSnapshots(let ids): EarlierSnapshotsText.historyOutcome(removed: ids.count)
+        case .restore(let selection): selection.itemName.map { "Restored “\($0)”" } ?? "Restored everything"
         }
     }
 
@@ -228,6 +229,7 @@ public enum HistoryPresentation {
         case .initRepository: "Create"
         case .snapshots: "Snapshots"
         case .catConfig: "Probe"
+        case .restore: "Restore"
         }
     }
 

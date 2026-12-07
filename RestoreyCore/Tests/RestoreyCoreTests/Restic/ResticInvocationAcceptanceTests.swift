@@ -332,6 +332,67 @@ import TestSupport
     /// for a home folder whose path has glob characters in it (so its escaping is exercised): folder
     /// patterns anchor at the home folder, `*` stands for one component, file types match at any depth,
     /// in any case, and take a matching bundle directory whole. Logs elsewhere are kept.
+    /// A restore's invocation under the vendored restic (design of 8 Dec 2026): one item arrives directly under the
+    /// target and alone, whatever pattern characters its name holds; everything arrives at its full path.
+    @Test func aRestoreBringsBackExactlyTheItemNamed() async throws {
+        let restic = try TestBinaries.requireRestic()
+        let fm = FileManager.default
+        // Resolved, so the snapshot's paths are the ones the test names (`/var` leads to `/private/var`).
+        let dir = URL(fileURLWithPath: fm.temporaryDirectory.resolvingSymlinksInPath().path)
+            .appendingPathComponent("restorey-accept-restore-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let helper = dir.appendingPathComponent("helper.sh")
+        try "#!/bin/sh\necho test-password-not-a-secret\n".write(to: helper, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        let source = dir.appendingPathComponent("source/d")
+        try fm.createDirectory(at: source.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        let odd = #"we[i]rd *?\ é.txt"#
+        try "odd".write(to: source.appendingPathComponent(odd), atomically: true, encoding: .utf8)
+        try "plain".write(to: source.appendingPathComponent("weird.txt"), atomically: true, encoding: .utf8)
+        try "i".write(to: source.appendingPathComponent("i"), atomically: true, encoding: .utf8)
+        try "x".write(to: source.appendingPathComponent("sub/x"), atomically: true, encoding: .utf8)
+
+        let plan = Plan.newHotPlan(
+            name: "T", repository: .raw(repository: dir.appendingPathComponent("repo").path, environmentNames: []),
+            origin: .created, hostLabel: "testhost", sources: [source.path], exclusions: [], now: Date())
+        var context = ResticContext(
+            cacheDirectory: dir.appendingPathComponent("cache"), helperExecutable: helper,
+            credentialsFile: nil, rawEnvironment: [:], homeDirectory: dir)
+        for (name, op) in [("init", ResticOperation.initRepository), ("backup", .backup)] {
+            let r = try await run(restic, makeInvocation(op, plan: plan, context: context), dir: dir, tag: name)
+            #expect(r.status == 0, "\(name): \(r.stderr)")
+        }
+        let listed = try await run(
+            restic, makeInvocation(.snapshots(allHosts: false), plan: plan, context: context), dir: dir, tag: "snapshots")
+        struct Listed: Decodable { let id: String }
+        let id = try #require(try JSONDecoder().decode([Listed].self, from: Data(listed.stdout.utf8)).first?.id)
+
+        func restore(_ path: String?, into name: String) async throws -> URL {
+            let target = dir.appendingPathComponent(name)
+            context.restoreTarget = target
+            let selection = try #require(RestoreSelection(snapshotID: id, path: path))
+            let r = try await run(restic, makeInvocation(.restore(selection), plan: plan, context: context), dir: dir, tag: name)
+            #expect(r.status == 0, "\(name): \(r.stderr)")
+            #expect(!r.stderr.contains("unknown flag"), "\(name): \(r.stderr)")
+            return target
+        }
+        func contents(_ url: URL) throws -> [String] {
+            try fm.subpathsOfDirectory(atPath: url.path).sorted()
+        }
+
+        let file = try await restore(source.appendingPathComponent(odd).path, into: "one-file")
+        #expect(try contents(file) == [odd])
+        #expect(try String(contentsOf: file.appendingPathComponent(odd), encoding: .utf8) == "odd")
+
+        let folder = try await restore(source.appendingPathComponent("sub").path, into: "one-folder")
+        #expect(try contents(folder) == ["sub", "sub/x"])
+
+        let everything = try await restore(nil, into: "everything")
+        let full = everything.appendingPathComponent(String(source.path.dropFirst()))
+        #expect(try contents(full) == ["i", "sub", "sub/x", odd, "weird.txt"].sorted())
+    }
+
     @Test func defaultExclusionsMatchUnderRealRestic() async throws {
         let restic = try TestBinaries.requireRestic()
         let fm = FileManager.default
