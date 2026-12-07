@@ -3,7 +3,7 @@
 A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front end on
 [restic](https://restic.net).
 
-> **Status: v0.1.0 is an alpha, being released for the owner's own Mac.** The release pipeline builds a Developer
+> **Status: v0.1.0 is an alpha for the owner's own Mac, published as a pre-release on 7 December 2026.** The release pipeline builds a Developer
 > ID-signed, notarised DMG from a tag as a draft GitHub Release, and the draft is published as a pre-release only after
 > the [release checklist](docs/release-checklist.md), which includes a real restore, has passed on that DMG.
 > Pre-releases, once published, are on the [Releases page](https://github.com/jaydenk/restorey/releases). The engine
@@ -172,7 +172,8 @@ rather than Restorey's (so its first run downloads the repository's index once),
 output. No secret is copied, so no Touch ID is asked: the password is
 `export RESTIC_PASSWORD='<repository password>'`, an S3 or B2 plan's keys are `'<access key ID>'` and
 `'<secret access key>'`, a plan's own environment values are `'<value of NAME>'`, and a user name and password in the
-repository address are `<user>:<password>`. Replace each placeholder before running it. When the plan skips items
+repository address are `<user>:<password>` (in an `rclone:` address with rclone's own parameters, such as
+`rclone::sftp,host=…,pass=…:path`, every parameter's value is `<value>`). Replace each placeholder before running it. When the plan skips items
 apps mark as not for backup, a note says the copied command doesn't (that needs files Restorey makes for each
 backup). Only the backup is copied, not `forget`, `prune` or `check`. Terminal needs Full Disk Access (System Settings
 ▸ Privacy & Security) to run it, as a note in the copied text says: without it restic can't read some folders, and
@@ -203,7 +204,9 @@ reports (`diagnostics/*.json`), and `plans.json`, made for the report: the plans
 days of run history, from the background process. If it doesn't answer within 5 seconds, or can't read its settings,
 `plans.json` says which and the logs are saved anyway. In every file your home folder is written `~` and the user name
 and password in any address are removed (in `plans.json` each plan's repository address is cleared field by field
-first, so even a password with a space in it goes); passwords, keys and check-in URLs are absent because the logs are
+first, so even a password with a space in it goes), and so are the values of rclone's own parameters in an `rclone:`
+address (`rclone::sftp,host=,pass=:path`: the names stay, and the host goes with the rest, since any value may be the
+secret); passwords, keys and check-in URLs are absent because the logs are
 never written with them (a test builds a report from logs written with each kind and fails if one is there). A link in
 the logs folder is never followed.
 
@@ -242,7 +245,8 @@ against its published SHA-256).
    ending in a NUL byte, that are backed up anyway (an entry, what is inside it, and the folders holding it), and
    `RESTIC_BACKUP_MARKED_REPORT_FILE` names an existing file that restic appends each skipped path to, NUL-terminated,
    once per item (restic's scanner, which only totals the backup up, skips the same items without reporting them). A
-   "back up anyway" entry that isn't absolute fails the backup.
+   "back up anyway" entry that isn't absolute fails the backup, so Restorey refuses a plan holding one (only a
+   hand-edited `config.json` can) and says which entry, rather than run it.
    The patch's Go tests (`go test ./internal/archiver -run 'Marked|TimeMachine'`) run before the build, and a failure
    stops it. It is built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
    itself as `restic 0.20.0-restorey.2`, which is also the `program_version` of every snapshot it makes. Go fetches

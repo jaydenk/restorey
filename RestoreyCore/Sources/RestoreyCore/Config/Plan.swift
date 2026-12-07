@@ -239,6 +239,9 @@ public enum PlanValidationError: Error, Equatable, Sendable {
     /// Every retention count is 0: no policy at all. restic refuses to `forget` with none ("no policy was specified"),
     /// so the plan's snapshots would never be thinned and every tidy would be recorded as a failure.
     case retentionKeepsNothing
+    /// A "Back up anyway" entry that isn't empty and doesn't start with `/`. The sheet adds only absolute paths, so
+    /// this is a hand-edited `config.json`; restic fails the whole backup on one (`MarkedNotForBackup.keepFileData`).
+    case relativeBackUpAnyway(String)
 }
 
 extension PlanValidationError {
@@ -256,6 +259,8 @@ extension PlanValidationError {
             "“\(FolderDrop.name(path))” is inside this plan’s backup repository. Choose a different folder"
         case .retentionOutOfRange: "Each number of backups to keep must be a whole number from 0 to 9999"
         case .retentionKeepsNothing: "Keep at least one snapshot: set one of the numbers to keep above 0"
+        case .relativeBackUpAnyway(let entry):
+            "“Back up anyway” has “\(entry)”, which isn’t a full path starting with /"
         }
     }
 }
@@ -298,6 +303,9 @@ extension Plan {
         }
         for type in fileTypeExclusions where Self.normalisedFileType(type) == nil {
             errors.append(.invalidFileType(type))
+        }
+        for entry in backUpAnyway where !entry.isEmpty && !entry.hasPrefix("/") {
+            errors.append(.relativeBackUpAnyway(entry))
         }
         if let uploadLimitKiB, uploadLimitKiB <= 0 { errors.append(.uploadLimitNotPositive(kiB: uploadLimitKiB)) }
         // The app's form checks these too (`ScheduleForm.retention`), but the agent never trusts a client for them.

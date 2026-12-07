@@ -157,6 +157,13 @@ import TestSupport
     }
 
     /// The address is carried in `RESTIC_REPOSITORY` (`makeInvocation`), never as an argument.
+    @Test func rcloneConnectionStringValuesAreMasked() {
+        let text = Self.render(Self.rawPlan(repository: "rclone::sftp,host=nas.example,user=sam,pass=hunter2:backups/mac"))
+        #expect(Self.lines(text).contains(
+            "export RESTIC_REPOSITORY='rclone::sftp,host=<value>,user=<value>,pass=<value>:backups/mac'"))
+        #expect(!text.contains("hunter2"))
+    }
+
     @Test func userInfoInTheRepositoryAddressIsMasked() {
         let plan = Self.rawPlan(repository: "rest:https://sam:hunter2@host/repo")
         let invocation = makeInvocation(.backup, plan: plan, context: Self.context())
