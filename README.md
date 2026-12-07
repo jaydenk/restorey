@@ -1034,8 +1034,8 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   have its own action). A submenu stays available when none of its items can act, with those items disabled (HIG
   Menus). They appear only while the agent is healthy.
 - **Restore Files…** (a submenu of plans when there are several; an unfinished plan isn't listed, having no
-  recovery kit and perhaps no repository yet), which opens the plan's restic restore commands (see "The recovery
-  kit").
+  recovery kit and perhaps no repository yet), which opens the plan's backups by date and the restic commands that
+  restore the one you choose (see "The recovery kit").
 - **Diagnostics**, only when the icon is Option-clicked (as Apple's Wi-Fi and Bluetooth extras do): "Restorey 0.1.0
   (11)", the background process's version or state, "restic cache: 38 GB" (the size of restic's whole cache
   folder, which grows with the repository's size; "not measured yet" until the background process has measured it,
@@ -1718,7 +1718,17 @@ only a new address or key can cure one. Adding, changing or removing the check-i
 isn't needed to restore, so answering the menu's "Add Check-In URL…" never stops backups.
 
 **Restore Files…** in the menu opens the same commands for the chosen plan (a plan picker switches between
-plans). Passwords and keys show as dots. "Show Passwords and Keys" shows them and keeps them shown (the button
+plans), under a list headed "Backup to restore": every snapshot in the repository under the plan's host label, newest
+first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
+has no Restorey tag and is no later than the day the plan adopted the repository) or "another install or plan". The
+newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID
+(`restic restore <id> --target ~/Restored`), so "latest" never quietly means a backup another install made under the
+same label; a fourth command restores one folder from it (`--include`, with a path you replace), which arrives
+inside `Restored` at its full path. The list comes from the repository when the window opens: it waits its turn behind
+a backup that is running, asks for no password, and changes and records nothing. Until it arrives, and when it can't be
+had (the repository can't be reached, there are no snapshots yet, or the background process is winding down for an
+update), a sentence says why and the commands are the kit's three, restoring the latest. Only an ID in restic's own
+form (64 characters of `0-9a-f`) is ever put into a command. Passwords and keys show as dots. "Show Passwords and Keys" shows them and keeps them shown (the button
 becomes "Hide Passwords and Keys") until it is pressed again, the window stops being the key window, or it closes;
 holding Option shows them only while it is held, for a quick look (`SecretReveal`). Each command has a copy
 button that copies the real command, unless the command can't be pasted (see "Restoring without Restorey"), when the
@@ -1755,6 +1765,11 @@ Mac's snapshots (`--host` is the kit's host label), and `restic restore latest` 
 folder called `Restored` in your home folder, under each file's original path. Every password and key is
 single-quoted so the shell reads it exactly, spaces, quote marks and non-ASCII letters included; the repository
 address and host label are quoted only when they hold characters the shell would treat specially.
+
+The recovery kit always gives these three commands, with `latest`: it is a printed page for a Mac that may have no
+Restorey, so it can't hold a list. To restore an earlier backup from the kit alone, take an ID from what
+`restic snapshots` prints and put it where `latest --host pepper` is; add `--include /full/path/of/a/folder` to restore
+only that folder.
 
 A command is not offered for pasting when a value in it holds a control character (a Tab, a line break, an escape,
 U+0015 and the like) or a line or paragraph separator: a terminal reads those as keystrokes even inside quotes, and no
