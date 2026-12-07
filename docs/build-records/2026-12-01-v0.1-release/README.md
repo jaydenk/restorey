@@ -13,8 +13,9 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
 - [control-characters-fix-report.md](control-characters-fix-report.md) and
   [control-characters-fix-review.md](control-characters-fix-review.md): the fix for control characters in commands
   meant for pasting, its review, and the one fix round that followed.
-- [pipeline.md](pipeline.md): the dry runs of the release workflow, with each one's signing report beside it.
-- `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG (to come).
+- [pipeline.md](pipeline.md): the dry runs of the release workflow and the v0.1.0 tag run, with each one's signing
+  report beside it.
+- `checklist-0.1.0.md`: the release checklist's first run on the draft's DMG: steps 1 to 4 passed on 7 Dec 2026, step 4 with the departures it lists; publishing is not yet decided.
 
 ## Open when this record was written
 
@@ -30,3 +31,5 @@ restic’s cache). Design: `docs/superpowers/specs/2026-12-01-v0.1-release-desig
   (`71f4cc1`, with setup's default label passing over such a Mac name); restore commands check variable names and
   every line (`1089680`); the kit's plain fields holding one aren't copied (`246846c`); PasteSafety's comments and test
   corrected (`b810cfa`).
+- 3 Dec 2026: `v0.1.0` tagged on `830ded0`; the tag run made the draft pre-release with the DMG and its checksum. The
+  release checklist and publishing are the owner's and still to do.
