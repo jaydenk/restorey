@@ -459,4 +459,43 @@ struct MessagesTests {
             + #""snapshotIDs":["\#(id)"]},"planID":"6F1C2E1A-0000-4000-8000-000000000001"}"#)
         #expect(try json(EarlierSnapshotsRemoval(removed: 12, leftAlone: 1)) == #"{"leftAlone":1,"removed":12}"#)
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    private static let selection = RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: "/a/b")!
+    private static let report = RestoreReport(
+        selection: selection, snapshotTime: now, destination: "/Users/me/Downloads/Restored b", startedAt: now,
+        endedAt: now.addingTimeInterval(5), ending: .restored(items: 3, bytes: 10))
+
+    @Test func aPlansRestoreRoundTrips() throws {
+        var plan = PlanStatus(plan: Self.plan(), phase: .idle, lastRecord: nil, nextRunAt: nil, alerts: [])
+        #expect(plan.restore == nil && plan.lastRestore == nil)
+        plan.restore = RestoreState(
+            selection: Self.selection, startedAt: Self.now, waiting: false,
+            progress: RestoreStatus(percentDone: 0.5, totalFiles: 4, filesRestored: 2, totalBytes: 10, bytesRestored: 5))
+        plan.lastRestore = Self.report
+        let data = try XPCCoding.encode(plan)
+        let decoded = try XPCCoding.decode(PlanStatus.self, from: data)
+        #expect(decoded == plan)
+    }
+
+    @Test func aStatusWithoutARestoreDecodes() throws {
+        let plan = PlanStatus(plan: Self.plan(), phase: .idle, lastRecord: nil, nextRunAt: nil, alerts: [])
+        let object = try #require(try JSONSerialization.jsonObject(with: XPCCoding.encode(plan)) as? [String: Any])
+        #expect(object["restore"] == nil && object["lastRestore"] == nil)
+    }
+
+    /// A later build may end a restore in a way this one doesn't know: the report goes, the status stays.
+    @Test func aRestoreThisBuildCannotReadIsDroppedNotTheStatus() throws {
+        var plan = PlanStatus(plan: Self.plan(), phase: .idle, lastRecord: nil, nextRunAt: nil, alerts: [])
+        plan.lastRestore = Self.report
+        var object = try #require(try JSONSerialization.jsonObject(with: XPCCoding.encode(plan)) as? [String: Any])
+        var report = try #require(object["lastRestore"] as? [String: Any])
+        report["ending"] = ["someLaterEnding": [String: Any]()]
+        object["lastRestore"] = report
+        object["restore"] = ["selection": ["snapshotID": "latest"]]
+        let decoded = try XPCCoding.decode(PlanStatus.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.lastRestore == nil && decoded.restore == nil)
+        #expect(decoded.plan == plan.plan)
+    }
 }

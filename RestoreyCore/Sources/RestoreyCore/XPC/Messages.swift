@@ -238,6 +238,12 @@ public struct PlanStatus: Codable, Sendable, Equatable {
     /// removed: 412 files couldn’t be read, up from 3 last time."), while that is the plan's newest tidy; nil otherwise,
     /// and in a status from before it existed. Information only: no alert, no menu icon.
     public var tidyHeldBack: String?
+    /// The plan's restore under way (design of 8 Dec 2026): waiting its turn or running. Beside the phase, never a
+    /// phase: Restorey 0.1.0 fails a whole status on a phase it doesn't know. Nil when none is, and in a status from
+    /// before it existed.
+    public var restore: RestoreState?
+    /// How the plan's newest restore ended (`PlanRunHistory.lastRestore`). Nil when there has been none.
+    public var lastRestore: RestoreReport?
 
     /// `setupState` nil derives it from the plan (`PlanSetupState(plan:)`).
     public init(
@@ -263,7 +269,7 @@ public struct PlanStatus: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case plan, phase, lastRecord, nextRunAt, alerts, lastBackup, repositorySize, setupState, latestBackupRecord
-        case latestBackupVerdict, earlierRemovalProblem, tidyHeldBack
+        case latestBackupVerdict, earlierRemovalProblem, tidyHeldBack, restore, lastRestore
     }
 
     private static func backupRecord(_ record: RunRecord?) -> RunRecord? {
@@ -292,6 +298,9 @@ public struct PlanStatus: Codable, Sendable, Equatable {
         setupState = try c.decodeIfPresent(PlanSetupState.self, forKey: .setupState) ?? PlanSetupState(plan: plan)
         earlierRemovalProblem = try c.decodeIfPresent(String.self, forKey: .earlierRemovalProblem)
         tidyHeldBack = try c.decodeIfPresent(String.self, forKey: .tidyHeldBack)
+        // Only for showing: one a later build wrote that this one can't read is dropped, never the status with it.
+        restore = (try? c.decodeIfPresent(RestoreState.self, forKey: .restore)) ?? nil
+        lastRestore = (try? c.decodeIfPresent(RestoreReport.self, forKey: .lastRestore)) ?? nil
     }
 }
 

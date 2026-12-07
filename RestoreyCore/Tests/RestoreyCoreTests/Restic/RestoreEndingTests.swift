@@ -1,0 +1,122 @@
+import Foundation
+import Testing
+@testable import RestoreyCore
+
+/// How a restore ended, read from what restic said (design of 8 Dec 2026). The messages are restic 0.20.0's own.
+struct RestoreEndingTests {
+    private static let id = String(repeating: "ab", count: 32)
+    private static let item = RestoreSelection(snapshotID: id, path: "/a/b/name")!
+    private static let everything = RestoreSelection(snapshotID: id, path: nil)!
+
+    private func read(
+        _ outcome: RunOutcome, summary: RestoreSummary? = nil, errors: [ResticItemError] = [], dropped: Int = 0,
+        exit: String? = nil, selection: RestoreSelection = RestoreEndingTests.item
+    ) -> RestoreEnding {
+        RestoreEnding.read(
+            outcome: outcome, summary: summary, errors: errors, droppedErrors: dropped, exitErrorMessage: exit,
+            selection: selection, failureSentence: "It failed.")
+    }
+
+    private func summary(_ restored: Int, bytes: Int = 10) -> RestoreSummary {
+        RestoreSummary(totalFiles: 5, filesRestored: restored, filesSkipped: 0, totalBytes: 10, bytesRestored: bytes)
+    }
+
+    private func error(_ item: String?, _ message: String = "boom", during: String? = "restore") -> ResticItemError {
+        ResticItemError(message: message, during: during, item: item)
+    }
+
+    @Test func itemsRestoredIsRestored() {
+        #expect(read(.success(snapshotID: nil), summary: summary(5)) == .restored(items: 5, bytes: 10))
+    }
+
+    @Test func nothingRestoredIsNothingThere() {
+        // restic prints a bare summary, which is no restore summary at all.
+        #expect(read(.success(snapshotID: nil)) == .nothingThere)
+        #expect(read(.success(snapshotID: nil), summary: summary(0, bytes: 0)) == .nothingThere)
+    }
+
+    @Test(arguments: [
+        "path private/tmp/r/missing: not found",
+        "path private/tmp/r/src/d/three: not a directory",
+    ])
+    func aPathResticCannotFollowIsNothingThere(_ message: String) {
+        #expect(read(.failed(exitCode: 1, reason: message), exit: message) == .nothingThere)
+    }
+
+    @Test func anotherFailureIsTheSentenceGiven() {
+        let message = "Fatal: unable to open config file: not found"
+        #expect(read(.failed(exitCode: 1, reason: message), exit: message) == .failed("It failed."))
+        for outcome in [RunOutcome.wrongPassword, .repositoryMissing, .locked, .credentialsUnavailable] {
+            #expect(read(outcome) == .failed("It failed."))
+        }
+    }
+
+    @Test func stopsAreCancelledOrInterrupted() {
+        #expect(read(.cancelled, errors: [error("/x")]) == .cancelled)
+        for outcome in [RunOutcome.paused, .interrupted, .stoppedBySystem] {
+            #expect(read(outcome, summary: summary(2)) == .interrupted)
+        }
+    }
+
+    /// The failed fixture's shape: several lines for one item, named from the folder restic was given.
+    @Test func failedItemsAreListedOnceEachByFullPath() {
+        let errors = [
+            error("/d/three", "lchown"), error("/d/one", "first"), error("/d/sub/two"), error("/d/one", "second"),
+            error("/d/sub/two"), error("/d/three"), error(nil, "ReadFull", during: nil),
+        ]
+        let ending = read(
+            .failed(exitCode: 1, reason: "Fatal: There were 6 errors"), summary: summary(2), errors: errors,
+            exit: "Fatal: There were 6 errors")
+        #expect(ending == .withFailures(
+            items: 2,
+            failed: [
+                RestoreFailedItem(path: "/a/b/d/three", message: "lchown"),
+                RestoreFailedItem(path: "/a/b/d/one", message: "first"),
+                RestoreFailedItem(path: "/a/b/d/sub/two", message: "boom"),
+            ], more: 0))
+    }
+
+    @Test func failedItemsOfAWholeRestoreKeepTheirPaths() {
+        let ending = read(.failed(exitCode: 1, reason: "x"), errors: [error("/Users/k/a")], selection: Self.everything)
+        #expect(ending == .withFailures(items: 0, failed: [RestoreFailedItem(path: "/Users/k/a", message: "boom")], more: 0))
+        let top = RestoreSelection(snapshotID: Self.id, path: "/Volumes")!
+        #expect(read(.failed(exitCode: 1, reason: "x"), errors: [error("/Volumes/a")], selection: top)
+            == .withFailures(items: 0, failed: [RestoreFailedItem(path: "/Volumes/a", message: "boom")], more: 0))
+    }
+
+    @Test func onlySoManyFailedItemsAreKept() {
+        let errors = (0...RestoreEnding.failedItemLimit).map { error("/f\($0)") }
+        guard case .withFailures(_, let failed, let more) = read(.failed(exitCode: 1, reason: "x"), errors: errors, dropped: 7)
+        else {
+            Issue.record("not failures")
+            return
+        }
+        #expect(failed.count == RestoreEnding.failedItemLimit)
+        #expect(more == 8)
+    }
+
+    @Test func errorsWithNoItemAreAFailureNotFailedItems() {
+        #expect(read(.failed(exitCode: 1, reason: "x"), errors: [error(nil, "Load failed", during: nil)]) == .failed("It failed."))
+    }
+
+    @Test func whatIsKeptAndMarked() {
+        let failures = RestoreEnding.withFailures(items: 1, failed: [], more: 0)
+        let kept: [RestoreEnding] = [.restored(items: 1, bytes: 1), failures, .cancelled, .interrupted]
+        #expect(kept.allSatisfy { $0.keepsFolder })
+        #expect(!RestoreEnding.nothingThere.keepsFolder && !RestoreEnding.failed("x").keepsFolder)
+        let marked: [RestoreEnding] = [failures, .cancelled, .interrupted]
+        #expect(marked.allSatisfy { $0.marksIncomplete })
+        #expect(!RestoreEnding.restored(items: 1, bytes: 1).marksIncomplete)
+    }
+
+    @Test func aReportRoundTrips() throws {
+        let report = RestoreReport(
+            selection: Self.item, snapshotTime: Date(timeIntervalSince1970: 1_794_000_000),
+            destination: "/Users/k/Downloads/Restored name", startedAt: Date(timeIntervalSince1970: 1_794_000_100),
+            endedAt: Date(timeIntervalSince1970: 1_794_000_200),
+            ending: .withFailures(items: 3, failed: [RestoreFailedItem(path: "/a", message: "m")], more: 2))
+        #expect(try JSONDecoder().decode(RestoreReport.self, from: JSONEncoder().encode(report)) == report)
+        let request = RestoreRequest(planID: UUID(), selection: Self.item, snapshotTime: report.snapshotTime)
+        #expect(try JSONDecoder().decode(RestoreRequest.self, from: JSONEncoder().encode(request)) == request)
+    }
+}
