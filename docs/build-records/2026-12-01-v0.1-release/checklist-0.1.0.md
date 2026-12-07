@@ -25,8 +25,8 @@ showed is below.
     (`Agent health: enabled, unreachable … → showNotRunning(canRepair: true)` at 21:28:23Z, then healthy at 21:28:33Z
     without anyone doing anything). Whether the app showed its "not running" message in that time is to be confirmed.
 
-- [x] **3. Setup works end to end.** Passed, 7 Dec 2026, from `agent.log` and the run's log; where the recovery kit
-  was saved is the owner's to confirm.
+- [x] **3. Setup works end to end.** Passed, 7 Dec 2026, from `agent.log` and the run's log; the owner
+  confirmed saving the recovery kit, on this Mac.
   - "Where backups go" was B2, the development build's bucket (`restorey-full-test`). Check found
     `a repository its password doesn't open` (23:19:02Z); with the password, `a repository with 31 snapshots`
     (23:19:38Z); then `Read 31 snapshots … to adopt its repository` (23:20:33Z).
@@ -37,7 +37,8 @@ showed is below.
     `Finished: Succeeded, snapshot d1fdd982f61b1cf65cb2e18105f3c66ddfaaef03428393f841ee1393b99f5926`. restic read
     13 GB from disk and wrote 1.6 GB. The agent's state records the run with outcome `success`.
 
-- [x] **4. A real restore.** Passed, 7 Dec 2026, with three departures from the step as written, listed below. The
+- [x] **4. A real restore.** Passed, 7 Dec 2026, on two restores, with the departures from the step as written listed
+  below. The
   owner ran the "Restore Files…" commands in Terminal; the comparisons were run afterwards on the restored tree.
   - Restored: `/Users/kerrj/Documents/FabFilter` only (4,646 files, 22 MB), by adding
     `--include /Users/kerrj/Documents/FabFilter` to the window's restore command. A whole-snapshot restore would have
@@ -53,8 +54,13 @@ showed is below.
     for `latest --host pepper`, and the development build, which backs up to the same repository under the same host
     label, made `e11f9466` at 23:32:38Z, four minutes after the release app's backup ended. So this restore shows the
     release app's commands and the repository work; it does not show that the snapshot the release build wrote reads
-    back.
-  - Departure 2, the place: the files landed in `~/Desktop/Restored`, not `~/Restored`. Why is the owner's to say.
+    back. The second restore, below, does.
+  - Second restore: the owner ran `restic restore d1fdd982 --target ~/Restored --include
+    /Users/kerrj/Documents/FabFilter`, naming the release build's snapshot. The same three files, still unchanged in
+    size and modification time, each compared clean (`diff -r` printed nothing, exit 0), as did the whole folder
+    (4,646 files).
+  - Departure 2, the place: the first restore went to `~/Desktop/Restored`, the owner's choice of target; the second
+    went to `~/Restored`. Both folders were deleted after the comparisons.
   - Departure 3, `--include`, as above.
 
 - **5. An update keeps working.** Not applicable to 0.1.0: there is no earlier release.
