@@ -12,8 +12,15 @@ import RestoreyCore
 @Observable
 final class RestoreFilesModel {
     var planID: UUID {
-        didSet { if planID != oldValue { dropSecrets() } }
+        didSet {
+            guard planID != oldValue else { return }
+            dropSecrets()
+            // A list being fetched for the plan shown before answers for that plan, and is ignored.
+            snapshots = RestoreSnapshotList(planID: planID)
+        }
     }
+    /// The plan's backups to choose from (`loadSnapshots`); the commands restore the one chosen.
+    private(set) var snapshots: RestoreSnapshotList
     /// What shows: the button's kept reveal and Option's peek.
     private(set) var reveal = SecretReveal()
     private(set) var working = false
@@ -36,6 +43,7 @@ final class RestoreFilesModel {
 
     init(planID: UUID, supervisor: AgentSupervisor) {
         self.planID = planID
+        self.snapshots = RestoreSnapshotList(planID: planID)
         self.supervisor = supervisor
     }
 
@@ -50,7 +58,38 @@ final class RestoreFilesModel {
 
     var commands: [RestoreCommands.Command] {
         guard let plan else { return [] }
-        return RestoreCommands.make(plan: plan, secrets: hasSecrets ? secrets?.secrets ?? [] : [])
+        return RestoreCommands.make(
+            plan: plan, secrets: hasSecrets ? secrets?.secrets ?? [] : [],
+            snapshot: snapshots.chosen(calendar: .current, locale: .current))
+    }
+
+    /// The list's rows, in local time, with folders named against this Mac's home folder.
+    var snapshotRows: [RestoreSnapshotList.Row] {
+        snapshots.rows(home: NSHomeDirectory(), calendar: .current, locale: .current)
+    }
+
+    /// A backup of the plan shown is running, so the list, which waits its turn in the repository's queue, follows it.
+    var backupRunning: Bool {
+        guard let status = supervisor.lastKnownStatus?.plans.first(where: { $0.plan.id == planID }) else { return false }
+        if case .running = status.phase { return true }
+        return false
+    }
+
+    /// Asks the agent for the plan's backups, when the window opens and when the plan shown changes. No secret comes
+    /// back and nothing asks for Touch ID. The answer is for the plan asked about: if another is shown by then, the
+    /// list ignores it. An agent that can't be reached or doesn't know the request leaves the commands restoring the
+    /// latest backup, with the sentence for why.
+    func loadSnapshots() async {
+        let asked = planID
+        guard plan != nil else { return }
+        switch await supervisor.connection.listSnapshots(asked) {
+        case .success(let reply): snapshots.arrived(.list(reply), for: asked)
+        case .failure(let error): snapshots.arrived(.failed(FormValidation.sentence(error.description)), for: asked)
+        }
+    }
+
+    func select(snapshot id: String) {
+        snapshots.select(id)
     }
 
     var revealed: Bool { reveal.visible && hasSecrets }

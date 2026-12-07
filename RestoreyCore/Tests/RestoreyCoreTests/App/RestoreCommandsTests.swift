@@ -43,6 +43,68 @@ import TestSupport
         return output.stdout
     }
 
+    // MARK: A chosen snapshot
+
+    static let snapshotID = String(repeating: "0123456789abcdef", count: 4)
+
+    @Test func withoutASnapshotTheCommandsAreAsBefore() {
+        let plan = Self.s3Plan()
+        let commands = RestoreCommands.make(plan: plan, secrets: [])
+        #expect(commands == RestoreCommands.make(plan: plan, secrets: [], snapshot: nil))
+        #expect(commands.count == 3)
+        #expect(commands[2].title == "Restore the latest snapshot to Restored in your home folder")
+        #expect(commands[2].text == "restic restore latest --host pepper --target ~/Restored")
+    }
+
+    @Test func aChosenSnapshotIsRestoredByItsID() {
+        let plan = Self.s3Plan()
+        let chosen = RestoreCommands.ChosenSnapshot(id: Self.snapshotID, when: "7 Dec 2026, 09:51")
+        let commands = RestoreCommands.make(plan: plan, secrets: Self.secrets(plan), snapshot: chosen)
+        #expect(commands.count == 4)
+        #expect(Array(commands[..<2]) == Array(RestoreCommands.make(plan: plan, secrets: Self.secrets(plan))[..<2]))
+        #expect(commands[2].title == "Restore the backup from 7 Dec 2026, 09:51 to Restored in your home folder")
+        #expect(commands[2].text == "restic restore \(Self.snapshotID) --target ~/Restored")
+        #expect(commands[3].title == "Or restore one folder from it")
+        #expect(commands[3].text
+            == "restic restore \(Self.snapshotID) --target ~/Restored --include '/full/path/of/the/folder'")
+        for command in commands[2...] {
+            #expect(command.revealedText == command.text)
+            #expect(command.revealedDisplayText == command.text)
+            #expect(!command.needsSecrets)
+            #expect(command.pasteProblem == nil)
+        }
+        #expect(Set(commands.map(\.id)).count == 4, "each command is its own row")
+    }
+
+    /// Only restic's own form of an ID goes into a command; anything else restores the latest, as before.
+    @Test func anInvalidSnapshotIDFallsBackToLatest() {
+        let plan = Self.s3Plan()
+        for id in ["latest; rm -rf ~", String(repeating: "A", count: 64), "01234567", ""] {
+            let commands = RestoreCommands.make(
+                plan: plan, secrets: [], snapshot: .init(id: id, when: "7 Dec 2026, 09:51"))
+            #expect(commands == RestoreCommands.make(plan: plan, secrets: []), "\(id)")
+        }
+    }
+
+    /// The date is words in a title, never part of a command, and is shown safely.
+    @Test func theDateGoesOnlyIntoTheTitleShownSafely() {
+        let chosen = RestoreCommands.ChosenSnapshot(id: Self.snapshotID, when: "7 Dec\u{1B}[201~ 2026")
+        let commands = RestoreCommands.make(plan: Self.s3Plan(), secrets: [], snapshot: chosen)
+        #expect(commands[2].title == "Restore the backup from 7 Dec\u{FFFD}[201~ 2026 to Restored in your home folder")
+        #expect(!commands.contains { $0.text.contains("7 Dec") || $0.revealedText.contains("7 Dec") })
+    }
+
+    /// The printed kit can't hold a list, so it keeps the latest snapshot and has no one-folder command.
+    @Test func theRecoveryKitsCommandsAreUnchanged() {
+        let plan = Self.s3Plan()
+        let document = RecoveryKitDocument.make(
+            RecoveryKitSecrets(plan: plan, secrets: Self.secrets(plan)), createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+        let fields = document.sections.first { $0.title == "Restore without Restorey" }?.fields ?? []
+        #expect(fields.count == 3)
+        #expect(fields.contains { $0.value == "restic restore latest --host pepper --target ~/Restored" })
+        #expect(!fields.contains { $0.value.contains("--include") })
+    }
+
     // MARK: Quoting
 
     @Test func shellQuotingRoundTripsByteForByte() async throws {

@@ -233,7 +233,8 @@ extension PlanRunner {
     /// `body` in its own turn of the plan's repository queue, registered with the state only once the turn comes (so a
     /// drain waits for it and a delete stops it), as `checkCredentials` is. Refused as draining when the agent began
     /// winding down while it waited, and as an unknown plan when the plan was deleted.
-    private func inRepositoryTurn<T: Sendable>(
+    /// Shared with the snapshot list (`PlanRunner+SnapshotList`).
+    func inRepositoryTurn<T: Sendable>(
         planID: UUID, _ body: @escaping @Sendable (RunSession, RunHandle) async -> Result<T, AgentError>
     ) async -> Result<T, AgentError> {
         let handle = RunHandle()

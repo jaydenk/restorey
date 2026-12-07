@@ -603,6 +603,48 @@ public struct ResticCommandReply: Codable, Sendable, Equatable {
     }
 }
 
+/// Who made a snapshot, as the Restore Files list says it.
+public enum SnapshotOrigin: String, Codable, Sendable, Equatable {
+    /// It carries this plan's tag (`restorey:<plan id>`).
+    case thisPlan
+    /// No Restorey tag, and no later than the plan's adoption of the repository.
+    case beforeThisPlan
+    /// Another plan's or install's, or one nothing says is from before this plan.
+    case other
+}
+
+/// One of a repository's snapshots, for the Restore Files list.
+public struct SnapshotEntry: Codable, Sendable, Equatable, Identifiable {
+    /// restic's full ID. The agent sends only one that `isValidID`: it goes into a command a person pastes.
+    public var id: String
+    public var time: Date
+    public var paths: [String]
+    public var origin: SnapshotOrigin
+
+    public init(id: String, time: Date, paths: [String], origin: SnapshotOrigin) {
+        self.id = id
+        self.time = time
+        self.paths = paths
+        self.origin = origin
+    }
+
+    /// Exactly 64 characters of `0-9` and `a-f`, as restic writes a snapshot's ID. By Unicode scalar: a hex digit with
+    /// a combining mark after it is one `Character`, and not a hex digit to a shell.
+    public static func isValidID(_ id: String) -> Bool {
+        let scalars = id.unicodeScalars
+        return scalars.count == 64 && scalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+}
+
+/// `listSnapshots`' reply: the snapshots under the plan's host label, newest first.
+public struct SnapshotListReply: Codable, Sendable, Equatable {
+    public var entries: [SnapshotEntry]
+
+    public init(entries: [SnapshotEntry]) {
+        self.entries = entries
+    }
+}
+
 /// `prepareForRestart`'s reply, `{"drained":true}`, sent only once no run is in flight.
 public struct DrainReply: Codable, Sendable, Equatable {
     public var drained: Bool

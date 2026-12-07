@@ -83,6 +83,12 @@ public enum DisplayFormat {
         formatter(template: "dMMM", calendar: calendar, locale: locale).string(from: date)
     }
 
+    /// "7 Dec 2026 at 09:51" in Australian English (the locale joins the date and time its own way): the day with its
+    /// year and a 24-hour clock, in the calendar's time zone.
+    public static func dateAndTime(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        formatter(template: "dMMMyHmm", calendar: calendar, locale: locale).string(from: date)
+    }
+
     /// "3 days ago", "5 hours ago", "just now" within the last minute.
     public static func age(of date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
         if now.timeIntervalSince(date) < 60 { return "just now" }

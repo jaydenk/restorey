@@ -11,6 +11,12 @@ struct DisplayFormatTests {
         return calendar
     }()
 
+    /// 23:21:59 UTC on 6 Dec is 09:21 on 7 Dec in Brisbane: the calendar's day and a 24-hour clock, with the year.
+    @Test func aDateAndTime() {
+        let date = Date(timeIntervalSince1970: 1_796_599_319)
+        #expect(DisplayFormat.dateAndTime(date, calendar: Self.calendar, locale: Self.locale) == "7 Dec 2026 at 09:21")
+    }
+
     @Test func sizes() {
         #expect(DisplayFormat.size(486_000_000_000, locale: Self.locale) == "486 GB")
         #expect(DisplayFormat.size(1_200_000_000, locale: Self.locale) == "1.2 GB")

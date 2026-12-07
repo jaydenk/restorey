@@ -67,6 +67,14 @@ extension AgentState {
         return try await requireRunner().previewEarlierSnapshots(planID: id)
     }
 
+    /// The snapshots under the plan's host label, newest first, for the Restore Files list. Reads no secret into the
+    /// reply, changes nothing and records nothing; waits its turn in the repository's queue. Refused like the
+    /// earlier-snapshots preview: while draining, in the config-error state, and for a plan that can't run.
+    public func listSnapshots(_ id: UUID) async throws -> SnapshotListReply {
+        try requireRunnable(id)
+        return try await requireRunner().listSnapshots(planID: id)
+    }
+
     /// Removes the confirmed earlier snapshots that a fresh preview still puts in the confirmation's action, and
     /// records it (Task 14b). A confirmation the plan can't have (`EarlierSnapshotsConfirmation.problem`) is refused
     /// before restic runs.

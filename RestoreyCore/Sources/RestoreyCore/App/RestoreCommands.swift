@@ -63,10 +63,31 @@ public enum RestoreCommands {
     /// The folder in the home folder the restore goes to. Left unquoted in the command so the shell expands `~`.
     public static let target = "~/Restored"
 
+    /// The backup picked in the Restore Files window's list.
+    public struct ChosenSnapshot: Sendable, Equatable {
+        /// restic's full ID (`SnapshotEntry.isValidID`); any other text is not used.
+        public var id: String
+        /// When it was made, as the list shows it: "7 Dec 2026 at 09:51". Words for a title, never part of a command.
+        public var when: String
+
+        public init(id: String, when: String) {
+            self.id = id
+            self.when = when
+        }
+    }
+
+    /// What stands for the folder in the one-folder command until the person puts their own path there.
+    public static let folderPlaceholder = "/full/path/of/the/folder"
+
     /// The commands for `plan`. `secrets` are the plan's (the recovery kit's reply). A secret the plan needs that
     /// isn't among them stays `mask` in `revealedText` too: it can't be revealed, and an empty value would be a
     /// command that looks right and fails.
-    public static func make(plan: Plan, secrets: [SecretEntry]) -> [Command] {
+    ///
+    /// Without `snapshot` (the recovery kit, and the window until its list arrives): three commands, the last
+    /// restoring the host label's latest snapshot. With one: the last restores that snapshot by its ID, and a fourth
+    /// restores one folder from it. A snapshot whose ID isn't restic's own form is as none: only that form goes into
+    /// a command.
+    public static func make(plan: Plan, secrets: [SecretEntry], snapshot: ChosenSnapshot? = nil) -> [Command] {
         let values = Dictionary(secrets.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first })
         let address = plan.repository.resticRepository
         var masked = ["export RESTIC_REPOSITORY=\(displayQuoted(PasteSafety.shown(address)))"]
@@ -105,7 +126,7 @@ public enum RestoreCommands {
         setupProblem = setupProblem ?? caughtLine(plain)
         let listingProblem = hostProblem ?? caughtLine([snapshots(label)])
         let restoreProblem = hostProblem ?? caughtLine([restore(label)])
-        return [
+        var commands = [
             Command(
                 title: "Tell restic where the repository is", text: masked.joined(separator: "\n"),
                 revealedText: revealed.joined(separator: "\n"), needsSecrets: !secretVariables.isEmpty,
@@ -118,6 +139,17 @@ public enum RestoreCommands {
                 revealedText: restore(label), needsSecrets: false, pasteProblem: restoreProblem,
                 revealedDisplayText: restore(shownLabel)),
         ]
+        guard let snapshot, SnapshotEntry.isValidID(snapshot.id) else { return commands }
+        // The ID is hexadecimal digits and names one snapshot, so no host label and nothing to quote.
+        let whole = "restic restore \(snapshot.id) --target \(target)"
+        let folder = "\(whole) --include \(shellQuoted(folderPlaceholder))"
+        commands[2] = Command(
+            title: "Restore the backup from \(PasteSafety.shown(snapshot.when)) to Restored in your home folder",
+            text: whole, revealedText: whole, needsSecrets: false, pasteProblem: caughtLine([whole]))
+        commands.append(Command(
+            title: "Or restore one folder from it", text: folder, revealedText: folder, needsSecrets: false,
+            pasteProblem: caughtLine([folder])))
+        return commands
     }
 
     /// The sentence for a command that `value` makes unsafe to paste, or nil. `what` names the value, shown safely.

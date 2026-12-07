@@ -6,6 +6,13 @@ All notable changes to Restorey are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Restore Files lists the repository's backups for the plan's host label by date and time, with each one's folders and
+  who made it (this plan, before this plan, or another install or plan). The restore command restores the one you
+  choose, by its ID, and a second command restores one folder from it. When the list can't be had, the window gives
+  the earlier commands, restoring the latest. The recovery kit's commands are unchanged.
+
 ### Fixed
 
 - A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing
