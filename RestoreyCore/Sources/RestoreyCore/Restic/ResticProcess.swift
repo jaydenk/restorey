@@ -28,6 +28,8 @@ public struct ResticTermination: Sendable, Equatable {
     /// were drained, so they aren't de-duplicated by item (a whole-volume failure is the only way to reach the limit).
     public var droppedArchivalErrorCount: Int
     public var summary: BackupSummary?
+    /// A restore's summary. Nil for every other command, and for a restore that restored nothing or never got that far.
+    public var restoreSummary: RestoreSummary?
     public var pid: pid_t
     /// What restic used, as last read while it ran (`ProcessUsageSampler`): complete when read at its summary, else a
     /// lower bound. Nil when it was never read after spawn (restic never started, exited before the agent could confirm
@@ -39,7 +41,7 @@ public struct ResticTermination: Sendable, Equatable {
         neverStarted: Bool = false, interruptIntent: InterruptIntent? = nil,
         exitErrorMessage: String? = nil, stderrTail: [String] = [], messages: [ResticItemError] = [],
         droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t,
-        usage: ProcessUsageReading? = nil
+        usage: ProcessUsageReading? = nil, restoreSummary: RestoreSummary? = nil
     ) {
         self.exitCode = exitCode
         self.terminatedBySignal = terminatedBySignal
@@ -52,6 +54,7 @@ public struct ResticTermination: Sendable, Equatable {
         self.droppedErrorCount = droppedErrorCount
         self.droppedArchivalErrorCount = droppedArchivalErrorCount
         self.summary = summary
+        self.restoreSummary = restoreSummary
         self.pid = pid
         self.usage = usage
     }
@@ -173,8 +176,8 @@ public actor ResticProcess {
         // prints before it exits, since `Process` reaps it at once and the kernel then forgets its usage.
         let forward: @Sendable (ResticMessage) -> Void = { [sampler] message in
             switch message {
-            case .status: sampler?.sample(force: false)
-            case .summary: sampler?.sample(force: true)
+            case .status, .restoreStatus: sampler?.sample(force: false)
+            case .summary, .restoreSummary: sampler?.sample(force: true)
             default: break
             }
             onMessage(message)
@@ -218,7 +221,8 @@ public actor ResticProcess {
             stderrTail: stderrResult.tail,
             messages: messages, droppedErrorCount: droppedErrors, droppedArchivalErrorCount: droppedArchival,
             summary: stdoutResult.summary ?? stderrResult.summary,
-            pid: pid, usage: sampler?.result
+            pid: pid, usage: sampler?.result,
+            restoreSummary: stdoutResult.restoreSummary ?? stderrResult.restoreSummary
         )
     }
 
@@ -262,6 +266,7 @@ public actor ResticProcess {
         var droppedErrors = 0
         var droppedArchivalErrors = 0
         var summary: BackupSummary?
+        var restoreSummary: RestoreSummary?
         var exitErrorMessage: String?
     }
 
@@ -303,6 +308,7 @@ public actor ResticProcess {
                             if error.during == "archival" { result.droppedArchivalErrors += 1 }
                         }
                     case .summary(let summary): result.summary = summary
+                    case .restoreSummary(let summary): result.restoreSummary = summary
                     case .exitError(_, let text): result.exitErrorMessage = text
                     default: break
                     }

@@ -9,6 +9,11 @@ public enum ResticMessage: Sendable, Equatable {
     case status(BackupStatus)
     /// A backup summary, from `backup --json`.
     case summary(BackupSummary)
+    /// A restore's progress (`restic restore --json`): a `status` carrying a restore's own count. Its first lines,
+    /// before anything is restored, carry only the totals and arrive as `.status` with nothing done.
+    case restoreStatus(RestoreStatus)
+    /// A restore's `summary`. One that restored nothing has no keys at all and arrives as `.unparseable`.
+    case restoreSummary(RestoreSummary)
     case error(ResticItemError)
     case exitError(code: Int, message: String)
     /// A `check --json` summary. Its shape differs from the backup summary: see `ResticMessageParser`.
@@ -183,6 +188,76 @@ public struct BackupSummary: Codable, Sendable, Equatable {
 
 /// The result of `check --json`: `{"message_type":"summary","num_errors":0,"broken_packs":null,
 /// "suggest_repair_index":false,"suggest_prune":false}`.
+/// A restore's progress, from a `status` line of `restic restore --json`. restic leaves out a count that is zero, so
+/// a missing key reads as 0. Its counts are of items: folders are among them.
+public struct RestoreStatus: Codable, Sendable, Equatable {
+    public var percentDone: Double
+    public var totalFiles: Int
+    public var filesRestored: Int
+    public var totalBytes: Int
+    public var bytesRestored: Int
+    public var secondsElapsed: Int?
+
+    public init(
+        percentDone: Double, totalFiles: Int, filesRestored: Int, totalBytes: Int, bytesRestored: Int,
+        secondsElapsed: Int? = nil
+    ) {
+        self.percentDone = percentDone
+        self.totalFiles = totalFiles
+        self.filesRestored = filesRestored
+        self.totalBytes = totalBytes
+        self.bytesRestored = bytesRestored
+        self.secondsElapsed = secondsElapsed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case percentDone = "percent_done", totalFiles = "total_files", filesRestored = "files_restored"
+        case totalBytes = "total_bytes", bytesRestored = "bytes_restored", secondsElapsed = "seconds_elapsed"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        percentDone = try c.decodeIfPresent(Double.self, forKey: .percentDone) ?? 0
+        totalFiles = try c.decodeIfPresent(Int.self, forKey: .totalFiles) ?? 0
+        filesRestored = try c.decodeIfPresent(Int.self, forKey: .filesRestored) ?? 0
+        totalBytes = try c.decodeIfPresent(Int.self, forKey: .totalBytes) ?? 0
+        bytesRestored = try c.decodeIfPresent(Int.self, forKey: .bytesRestored) ?? 0
+        secondsElapsed = try c.decodeIfPresent(Int.self, forKey: .secondsElapsed)
+    }
+}
+
+/// A restore's `summary` line. A missing key reads as 0, as for `RestoreStatus`.
+public struct RestoreSummary: Codable, Sendable, Equatable {
+    public var totalFiles: Int
+    public var filesRestored: Int
+    /// Left alone because of the overwrite setting. Restorey restores into a new folder, so always 0.
+    public var filesSkipped: Int
+    public var totalBytes: Int
+    public var bytesRestored: Int
+
+    public init(totalFiles: Int, filesRestored: Int, filesSkipped: Int, totalBytes: Int, bytesRestored: Int) {
+        self.totalFiles = totalFiles
+        self.filesRestored = filesRestored
+        self.filesSkipped = filesSkipped
+        self.totalBytes = totalBytes
+        self.bytesRestored = bytesRestored
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case totalFiles = "total_files", filesRestored = "files_restored", filesSkipped = "files_skipped"
+        case totalBytes = "total_bytes", bytesRestored = "bytes_restored"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        totalFiles = try c.decodeIfPresent(Int.self, forKey: .totalFiles) ?? 0
+        filesRestored = try c.decodeIfPresent(Int.self, forKey: .filesRestored) ?? 0
+        filesSkipped = try c.decodeIfPresent(Int.self, forKey: .filesSkipped) ?? 0
+        totalBytes = try c.decodeIfPresent(Int.self, forKey: .totalBytes) ?? 0
+        bytesRestored = try c.decodeIfPresent(Int.self, forKey: .bytesRestored) ?? 0
+    }
+}
+
 public struct CheckSummary: Sendable, Equatable {
     public var numErrors: Int
     /// Pack IDs, null when none are broken.
@@ -392,8 +467,12 @@ public enum ResticMessageParser {
         do {
             switch probe.messageType {
             case "status":
+                if probe.hasRestoreMarker { return .restoreStatus(try decoder.decode(RestoreStatus.self, from: data)) }
                 return .status(try decoder.decode(StatusWire.self, from: data).value)
             case "summary":
+                if !probe.hasBackupMarker, probe.hasRestoreMarker || probe.hasTotalFiles {
+                    return .restoreSummary(try decoder.decode(RestoreSummary.self, from: data))
+                }
                 if probe.hasBackupMarker {
                     return .summary(try decoder.decode(BackupSummary.self, from: data))
                 }
@@ -483,10 +562,16 @@ public enum ResticMessageParser {
         let hasBackupMarker: Bool
         /// The key is present with a non-null value (its type is checked when the check summary decodes).
         let hasNumErrors: Bool
+        /// A count only a restore reports (`files_restored`, `bytes_restored`, `files_skipped`, `bytes_skipped`).
+        let hasRestoreMarker: Bool
+        /// `total_files`: on a summary, only a restore's (a backup's says `total_files_processed`).
+        let hasTotalFiles: Bool
         private enum CodingKeys: String, CodingKey {
             case messageType = "message_type", numErrors = "num_errors"
             case filesNew = "files_new", snapshotID = "snapshot_id"
             case totalFilesProcessed = "total_files_processed", dataAdded = "data_added"
+            case filesRestored = "files_restored", bytesRestored = "bytes_restored"
+            case filesSkipped = "files_skipped", bytesSkipped = "bytes_skipped", totalFiles = "total_files"
         }
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -494,6 +579,8 @@ public enum ResticMessageParser {
             func has(_ key: CodingKeys) -> Bool { c.contains(key) && ((try? c.decodeNil(forKey: key)) == false) }
             hasBackupMarker = has(.filesNew) || has(.snapshotID) || has(.totalFilesProcessed) || has(.dataAdded)
             hasNumErrors = has(.numErrors)
+            hasRestoreMarker = has(.filesRestored) || has(.bytesRestored) || has(.filesSkipped) || has(.bytesSkipped)
+            hasTotalFiles = has(.totalFiles)
         }
     }
 

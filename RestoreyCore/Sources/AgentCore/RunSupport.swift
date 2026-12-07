@@ -104,8 +104,10 @@ final class StepLog: Sendable {
     /// and the UI already shows them.
     static func text(for message: ResticMessage) -> String? {
         switch message {
-        case .status, .verboseStatus:
+        case .status, .verboseStatus, .restoreStatus:
             return nil
+        case .restoreSummary(let s):
+            return "Summary: restored \(s.filesRestored) of \(s.totalFiles) items, \(s.bytesRestored) of \(s.totalBytes) bytes"
         case .summary(let s):
             return "Summary: \(s.filesNew) new, \(s.filesChanged) changed and \(s.filesUnmodified) unchanged files, "
                 + "\(s.dataAdded) bytes added, snapshot \(s.snapshotID ?? "none (nothing changed)")"

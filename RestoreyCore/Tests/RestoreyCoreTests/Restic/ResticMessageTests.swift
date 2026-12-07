@@ -310,4 +310,52 @@ struct ResticMessageTests {
         ])
         #expect(throws: (any Error).self) { try ForgetReport.groups(from: #"[{"keep":[{"short_id":"x"}]}]"#) }
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    /// The summary line is as restic 0.20.0 printed it; the two status lines are written from restic's manual (a
+    /// restore of the fixture's size ends before restic prints one).
+    @Test func parsesARestoresStatusAndSummary() throws {
+        let all = try messages("restore.ndjson")
+        #expect(all == [
+            .restoreStatus(RestoreStatus(
+                percentDone: 0.4, totalFiles: 5, filesRestored: 2, totalBytes: 500_003, bytesRestored: 200_001,
+                secondsElapsed: 1)),
+            // No `files_restored` or `bytes_restored` yet: restic leaves out a zero. Not a restore's by its keys, so a
+            // backup's status with nothing done, which a restore's feed reads the totals from all the same.
+            .status(BackupStatus(
+                percentDone: 0, totalFiles: 5, filesDone: 0, totalBytes: 500_003, bytesDone: 0, secondsRemaining: nil,
+                errorCount: 0, currentFiles: [], secondsElapsed: nil)),
+            .restoreSummary(RestoreSummary(
+                totalFiles: 5, filesRestored: 5, filesSkipped: 0, totalBytes: 500_003, bytesRestored: 500_003)),
+        ])
+    }
+
+    @Test func aFailedRestoresSummaryLeavesOutWhatIsZero() throws {
+        let all = try messages("restore-failed.stdout.ndjson")
+        #expect(all == [.restoreSummary(RestoreSummary(
+            totalFiles: 5, filesRestored: 2, filesSkipped: 0, totalBytes: 500_003, bytesRestored: 0))])
+    }
+
+    @Test func aFailedRestoresErrorsNameTheirItems() throws {
+        let all = try messages("restore-failed.stderr.ndjson")
+        let items = all.compactMap { message -> String? in
+            if case .error(let error) = message, error.during == "restore" { return error.item }
+            return nil
+        }
+        #expect(items == ["/d/three", "/d/one", "/d/sub/two", "/d/one", "/d/sub/two", "/d/three"])
+        #expect(all.last == .exitError(code: 1, message: "Fatal: There were 6 errors"))
+    }
+
+    /// What restic prints when a restore finds nothing to restore: no key says whose summary it is.
+    @Test func aBareSummaryIsStillUnparseable() {
+        #expect(ResticMessageParser.parse(#"{"message_type":"summary"}"#) == .unparseable(#"{"message_type":"summary"}"#))
+    }
+
+    @Test func aBackupsLinesAreNotTakenForARestores() throws {
+        for message in try messages("backup-progress.ndjson") {
+            if case .restoreStatus = message { Issue.record("a backup's status read as a restore's") }
+            if case .restoreSummary = message { Issue.record("a backup's summary read as a restore's") }
+        }
+    }
 }

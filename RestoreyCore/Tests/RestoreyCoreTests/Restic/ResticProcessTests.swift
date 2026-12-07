@@ -402,4 +402,20 @@ import TestSupport
         #expect(await repo.supervisor.all().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: repo.repositoryDirectory.path))
     }
+
+    /// A restore's summary is kept apart from a backup's (design of 8 Dec 2026).
+    @Test func aRestoresSummaryIsKeptAsARestores() async throws {
+        let repo = try TempRepository()
+        defer { repo.remove() }
+        let line = #"{"message_type":"summary","total_files":5,"files_restored":5,"total_bytes":500003,"bytes_restored":500003}"#
+        let fake = try script("echo '\(line)'", in: repo)
+        let process = ResticProcess(
+            executable: fake, invocation: ResticInvocation(arguments: [], environment: [:]), planID: UUID(),
+            supervisor: SupervisedProcesses(), homeDirectory: repo.root)
+        let termination = try await process.run { _ in }
+        #expect(termination.exitCode == 0)
+        #expect(termination.summary == nil)
+        #expect(termination.restoreSummary == RestoreSummary(
+            totalFiles: 5, filesRestored: 5, filesSkipped: 0, totalBytes: 500_003, bytesRestored: 500_003))
+    }
 }
