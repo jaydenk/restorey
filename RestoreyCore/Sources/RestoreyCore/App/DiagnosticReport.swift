@@ -54,8 +54,18 @@ public enum DiagnosticReport {
     /// (`AddressUserInfo`, the rule Copy as restic Command masks it by). An `@` later in a path with no user-info takes
     /// the host with it: the text is then less useful, never a secret shown. Text without `://` (`sftp:sam@host:/p`)
     /// keeps its `@`. A space ends a URL here, so `plans.json`'s addresses are also cleared by field before encoding.
-    public static func redact(_ text: String, home: String) -> String {
-        removingUserInfo(replacingHome(text, home: home))
+    ///
+    /// An `rclone:` address's connection-string values go too (`AddressUserInfo`), in two passes: each of `addresses`
+    /// (the plans' own) wherever it is quoted whole, which is the only way a value holding a space goes entirely, then
+    /// every `rclone:` and the non-space text after it.
+    public static func redact(_ text: String, home: String, addresses: [String] = []) -> String {
+        var text = text
+        // Longest first, so an address that begins with another is replaced whole.
+        for address in addresses.sorted(by: { $0.utf8.count > $1.utf8.count }) {
+            let hidden = AddressUserInfo.hiding(in: address, as: .removed)
+            if hidden != address { text = text.replacingOccurrences(of: address, with: hidden, options: .literal) }
+        }
+        return removingUserInfo(replacingHome(text, home: home))
     }
 
     private static func replacingHome(_ text: String, home: String) -> String {
@@ -77,7 +87,10 @@ public enum DiagnosticReport {
     private static func removingUserInfo(_ text: String) -> String {
         // By Unicode scalar, as `AddressUserInfo` reads: with the default grapheme semantics `://` followed by a
         // combining mark isn't found, and a whitespace scalar carrying a mark wouldn't end the token.
-        text.replacing(#/:\/\/\S*/#.matchingSemantics(.unicodeScalar)) { match in
+        text.replacing(#/rclone:\S*/#.matchingSemantics(.unicodeScalar)) { match in
+            AddressUserInfo.hiding(in: String(match.output), as: .removed)
+        }
+        .replacing(#/:\/\/\S*/#.matchingSemantics(.unicodeScalar)) { match in
             AddressUserInfo.hiding(in: String(match.output), as: .removed)
         }
     }
@@ -166,8 +179,11 @@ public enum DiagnosticReport {
         home: String
     ) throws -> [Entry] {
         let cutoff = now.addingTimeInterval(-TimeInterval(days) * 86_400)
+        let addresses = (plans?.plans ?? []).compactMap { plan -> String? in
+            if case .raw(let repository, _) = plan.repository { repository } else { nil }
+        }
         func entry(_ path: String, _ text: String) -> Entry {
-            Entry(path: path, data: Data(redact(text, home: home).utf8))
+            Entry(path: path, data: Data(redact(text, home: home, addresses: addresses).utf8))
         }
         func file(_ path: String) -> Entry? {
             readPlainFile(logs.appendingPathComponent(path)).map { entry(path, String(decoding: $0, as: UTF8.self)) }

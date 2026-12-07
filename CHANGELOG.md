@@ -4,6 +4,19 @@ All notable changes to Restorey are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version numbers follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). A release's notes are its section below.
 
+## [Unreleased]
+
+### Fixed
+
+- A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing
+  `config.json` by hand) is now reported as a problem with the plan, naming the entry. Before, every backup of that
+  plan failed with restic's error.
+- A secret followed at once by a combining mark or variation selector is removed from logs and failure pings on
+  the fallback path too, and a secret that is another secret plus such a mark is removed whole.
+- An `rclone:` repository address that carries credentials as rclone's own parameters
+  (`rclone::sftp,host=…,pass=…:path`) no longer shows them in Copy as restic Command or in a diagnostic report: every
+  parameter's value is hidden.
+
 ## [0.1.0] - 2026-12-03
 
 The first release: an alpha, for Apple silicon Macs running macOS 27. Don't rely on it as your only backup yet.
