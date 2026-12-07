@@ -13,6 +13,9 @@ All notable changes to Restorey are listed here. The format follows
   plan failed with restic's error.
 - A secret followed at once by a combining mark or variation selector is removed from logs and failure pings on
   the fallback path too, and a secret that is another secret plus such a mark is removed whole.
+- An `rclone:` repository address that carries credentials as rclone's own parameters
+  (`rclone::sftp,host=…,pass=…:path`) no longer shows them in Copy as restic Command or in a diagnostic report: every
+  parameter's value is hidden.
 
 ## [0.1.0] - 2026-12-03
 

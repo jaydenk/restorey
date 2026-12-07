@@ -63,4 +63,62 @@ import Testing
             #expect(!Self.holds(redacted, "sam:"), "\(line.debugDescription)")
         }
     }
+
+    /// rclone's connection strings (`remote,parameter=value:path`, `:backend,parameter=value:path`; rclone.org/docs,
+    /// "Connection strings") carry credentials with no `://` or `@`. Every parameter's value goes, since any of them
+    /// may be the secret (`pass`, `key`, `token`, a URL); a flag with no value has nothing to hide.
+    @Test func rcloneConnectionStringValuesAreHidden() {
+        let cases: [(String, String, String)] = [
+            (
+                "rclone::sftp,host=nas.example,user=sam,pass=hunter2:backups/mac",
+                "rclone::sftp,host=<value>,user=<value>,pass=<value>:backups/mac",
+                "rclone::sftp,host=,user=,pass=:backups/mac"
+            ),
+            // A quoted value may hold `:` and `,`, and its own quote doubled.
+            (
+                "rclone:nas,pass=\"hun:ter,2\"\"x\",env_auth,key='a''b:c':dir",
+                "rclone:nas,pass=<value>,env_auth,key=<value>:dir", "rclone:nas,pass=,env_auth,key=:dir"
+            ),
+            // A quote that never closes: everything after it goes, path and all.
+            ("rclone::sftp,user=sam,pass=\"hunter2:dir", "rclone::sftp,user=<value>,pass=<value>", "rclone::sftp,user=,pass="),
+            // Text after a closing quote is still the value's.
+            ("rclone::sftp,pass=\"hun\"ter2:dir", "rclone::sftp,pass=<value>:dir", "rclone::sftp,pass=:dir"),
+            // A combining mark after the `=` or the `,` doesn't hide the punctuation.
+            ("rclone::sftp,pass=\u{301}hunter2,\u{301}x=hunter2:dir", "rclone::sftp,pass=<value>,\u{301}x=<value>:dir", "rclone::sftp,pass=,\u{301}x=:dir"),
+            // Nothing to hide.
+            ("rclone:nas:backups/mac", "rclone:nas:backups/mac", "rclone:nas:backups/mac"),
+            ("rclone::s3,env_auth:bucket/mac", "rclone::s3,env_auth:bucket/mac", "rclone::s3,env_auth:bucket/mac"),
+            ("rclone:nas", "rclone:nas", "rclone:nas"),
+            // Only restic's `rclone:` addresses are read this way.
+            ("sftp:sam@host:/a,b=c:d", "sftp:sam@host:/a,b=c:d", "sftp:sam@host:/a,b=c:d"),
+        ]
+        for (address, masked, removed) in cases {
+            #expect(Self.scalars(AddressUserInfo.hiding(in: address, as: .masked)) == Self.scalars(masked), "\(address)")
+            #expect(Self.scalars(AddressUserInfo.hiding(in: address, as: .removed)) == Self.scalars(removed), "\(address)")
+        }
+    }
+
+    /// Through the report: by field in `plans.json`; in a log line that quotes a plan's address, spaces and all; and
+    /// in a line holding an address no plan has.
+    @Test func theReportHidesRcloneConnectionStringValues() throws {
+        let logs = FileManager.default.temporaryDirectory.appendingPathComponent("address-rclone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: logs) }
+        let address = "rclone::sftp,host=nas.example,user=sam,pass=\"hunter2 and more\":backups"
+        try Data("Fatal: unable to open repository at \(address): boom\nold rclone::sftp,pass=0ldSecret:x gone\n".utf8)
+            .write(to: logs.appendingPathComponent("agent.log"))
+        let plan = Plan.newHotPlan(
+            name: "Home", repository: .raw(repository: address, environmentNames: []),
+            origin: .created, hostLabel: "pepper", sources: ["/Volumes/Data"], exclusions: [], now: Date())
+        let entries = try DiagnosticReport.entries(
+            logs: logs, summary: "s", plans: .init(plans: [plan], network: .defaults, history: []), now: Date(),
+            home: "/Users/sam")
+        for entry in entries {
+            for secret in ["hunter2", "and more", "0ldSecret", "nas.example"] {
+                #expect(entry.data.range(of: Data(secret.utf8)) == nil, "\(entry.path) holds \(secret)")
+            }
+        }
+        let log = String(decoding: try #require(entries.first { $0.path == "agent.log" }).data, as: UTF8.self)
+        #expect(log == "Fatal: unable to open repository at rclone::sftp,host=,user=,pass=:backups: boom\nold rclone::sftp,pass=:x gone\n")
+    }
 }
