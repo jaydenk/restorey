@@ -28,6 +28,18 @@ struct PlanTests {
         #expect(plan.validationErrors().contains(.sourceInsideRepository("/Volumes/Disk/repo/data")))
     }
 
+    /// restic fails the whole backup on a "Back up anyway" entry that isn't absolute (it reads the keep file as
+    /// malformed), so a hand-edited one is a configuration problem, said before any backup runs. An empty entry is
+    /// left alone: restic ignores it.
+    @Test func aRelativeBackUpAnywayEntryIsInvalid() {
+        var plan = Self.plan(Self.raw("/Volumes/Disk/repo"), sources: ["/Users/me"])
+        plan.backUpAnyway = ["/Users/me/Library/Caches/Kept", "Library/Caches/Other", "", "~/Thing"]
+        #expect(plan.validationErrors() == [.relativeBackUpAnyway("Library/Caches/Other"), .relativeBackUpAnyway("~/Thing")])
+        #expect(
+            PlanValidationError.relativeBackUpAnyway("Library/Caches/Other").message
+                == "“Back up anyway” has “Library/Caches/Other”, which isn’t a full path starting with /")
+    }
+
     @Test func aSourceContainingTheRepositoryIsValid() {
         let plan = Self.plan(Self.raw("/Volumes/Disk/repo"), sources: ["/Volumes/Disk"])
         #expect(!plan.validationErrors().contains(.sourceInsideRepository("/Volumes/Disk")))

@@ -242,7 +242,8 @@ against its published SHA-256).
    ending in a NUL byte, that are backed up anyway (an entry, what is inside it, and the folders holding it), and
    `RESTIC_BACKUP_MARKED_REPORT_FILE` names an existing file that restic appends each skipped path to, NUL-terminated,
    once per item (restic's scanner, which only totals the backup up, skips the same items without reporting them). A
-   "back up anyway" entry that isn't absolute fails the backup.
+   "back up anyway" entry that isn't absolute fails the backup, so Restorey refuses a plan holding one (only a
+   hand-edited `config.json` can) and says which entry, rather than run it.
    The patch's Go tests (`go test ./internal/archiver -run 'Marked|TimeMachine'`) run before the build, and a failure
    stops it. It is built as restic's own `build.go` builds it (no cgo, `-trimpath`), without the `self-update` command, and reports
    itself as `restic 0.20.0-restorey.2`, which is also the `program_version` of every snapshot it makes. Go fetches
