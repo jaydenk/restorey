@@ -98,6 +98,29 @@ app directly, since both run as the same user and the app isn't sandboxed. Nothi
 - **The cache line and Clear** (Settings ▸ General): the size shown includes the listings, and Clear removes them
   too. Clear stops an index being read instead of refusing; it still refuses while a backup or restore runs, as now.
 
+### The index file is encrypted (owner, 8 Dec 2026)
+
+Added after the design was approved: the owner asked that the listings be encrypted. They hold the name, size and
+date of everything backed up, including things since deleted, and restic's own cache and the repository are
+encrypted where a plain file in Caches is not: any program running as the user could read it.
+
+- **Key:** 256 random bits per plan, made by the background process the first time it writes one of the plan's
+  listings, kept in the Keychain with the plan's other secrets (the data-protection keychain, Restorey's access
+  group), and deleted with the plan. It is not in the recovery kit: a listing is disposable, and a lost key costs
+  only reading the backup again. Nothing prints it: the helper that hands restic its password doesn't know it.
+- **Cipher:** AES-256-GCM (CryptoKit), over the compressed stream, in chunks, so the file is still written as restic's
+  listing streams in. Each chunk's nonce is the file's random prefix and the chunk's number; what is authenticated
+  with each chunk includes the format version, the plan, the snapshot ID, the chunk's number and whether it is the
+  last. So a file that is truncated, reordered, altered, or copied from another backup or plan fails to open, and is
+  discarded and read again. The clear header holds only the format's magic and version, the snapshot ID and the
+  nonce prefix.
+- **Only the background process opens a listing.** The app no longer reads the file: it asks the process, which
+  decrypts it and replies with the compressed contents (about 21 MB for a home folder), and the app decompresses
+  and builds its tree off the main thread as before. The key never enters the app, in keeping with every other
+  secret. This replaces "nothing this size goes over XPC" above: one reply of that size per backup opened.
+- What it doesn't protect against: a program that can read Restorey's Keychain items (Restorey itself, or code
+  running inside it), and the names held in the app's memory while the window browses them.
+
 ### Reading a backup's contents
 
 A new request, `indexSnapshot(planID, snapshotID)`: `restic ls --json --no-lock <id>`, outside the repository's queue

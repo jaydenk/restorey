@@ -158,6 +158,15 @@
 - [ ] **Step 4: Run** the filter; build the app — Expected: passed, `** BUILD SUCCEEDED **`.
 - [ ] **Step 5: Commit** `Restore Files browses the chosen backup: columns, ticks and search`.
 
+### Task 6b: Encrypt the index (added 8 Dec 2026, on the owner's instruction)
+
+See the design's "The index file is encrypted". `SecretKey.listingKey(UUID)`; `SnapshotIndexWriter` and the reader
+take a `SymmetricKey` and seal the compressed stream in AES-256-GCM chunks with the header, plan, snapshot, chunk
+number and last-chunk flag authenticated; the agent makes and keeps the key, opens listings, and serves the decrypted
+compressed contents to the app through a new request; the app stops reading the file. Tests: wrong key, altered,
+truncated at a chunk boundary, reordered chunks, another backup's or plan's file, the key deleted with the plan, a
+listing written before encryption discarded, and the key absent from the recovery kit, logs and the helper.
+
 ### Task 7: Documents and the full check
 
 **Files:** `README.md` (Restore Files; the setting; what the listings are and where they live), `docs/superpowers/specs/2026-11-12-restorey-v0.1-ui-design.md` §5 and §6.1, `CHANGELOG.md`, `docs/release-checklist.md` step 4 (tick a folder in the browser)
