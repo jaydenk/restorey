@@ -1,0 +1,235 @@
+# Browse a backup's files
+
+Design, 8 December 2026. Status: awaiting the owner's approval.
+
+## Why
+
+Restore Files restores from the app ([stage 1](2026-12-08-restore-in-app-design.md)), but you have to name what you
+want by its path: typed, or picked on this Mac if it is still there. Something deleted last month can be restored
+only by remembering where it was. Stage 2 of the restore window ([product design §5.2](2026-11-09-restorey-design.md)):
+open a backup, browse its folders, tick what you want, restore it. Stage 3, the timeline across backups, comes after
+and reuses what this builds.
+
+## What was measured
+
+On the owner's newest home-folder backup on B2 (8 Dec 2026, 1,403,172 entries: 257,217 folders, 1,145,954 files),
+from a throwaway build (branch `spike-restore-listing`, not merged):
+
+| Asked of restic | Time | Result |
+|---|---|---|
+| One folder's contents (`ls <id> <dir>`), four folders, twice each | 3.6 to 4.7 s each, no faster the second time | 25 to 247 entries |
+| The whole backup (`ls <id>`), three runs | 46.6, 52.5 and 61.4 s; first line at about 4 s | 634 MB of JSON |
+| What changed since the previous backup (`diff`) | 32.1 s | 1,269 changes |
+| What changed in three days / two weeks (`diff`) | 44.4 s / 55.3 s | 61,659 / 662,685 changes |
+
+The listing kept as restic prints it compresses about ten to one (zstd 58.7 MB, lzfse 60.4 MB, gzip 59.8 MB) and
+decompresses in under half a second, but reading 634 MB of JSON back took 5.3 s in a quick Python test. Keeping only
+what a browser shows (depth in the tree, kind, size, modified time, name) is 78 MB, 21.6 MB with lzfse (0.8 s to
+compress), and all rows read back in 0.4 s in the same test. None of the read times are measured in Swift yet.
+
+What follows from it:
+
+- One folder at a time is too slow to browse with: four seconds a click, every click.
+- The whole listing is affordable once per backup, and worth keeping: about 21 MB each.
+- `restic diff` walks both trees whatever changed, so it is no cheap way to update a listing.
+- restic walks the tree depth-first, so nothing useful is complete before the end.
+
+## Goals
+
+- Choose a backup and browse its folders in the window, in Finder-style columns, without waiting on restic for each
+  click.
+- Tick any number of folders and files, anywhere in the backup, and restore them in one go to a new folder in
+  Downloads.
+- Search the chosen backup by name.
+- A backup's contents are read from restic once, then kept: browsing that backup again is instant.
+- An advanced setting, off to begin with: keep every new backup ready to browse, by reading its contents as soon as
+  the backup finishes (owner, 8 Dec 2026: "i personally wouldn't mind waiting, but it's certainly a better user
+  experience").
+
+## Non-goals
+
+- The timeline, "deleted on <date>", and merging several plans (stage 3).
+- Another Mac's backups, cold-storage thaw, choosing the destination, restoring in place.
+- Previewing a file's contents, or opening one from the backup.
+- Updating an index from the previous backup's by its changes. The measurements say `diff` won't do it; listing only
+  the folders a backup changed might, and is left as a later speed-up that produces the same file.
+
+## Anti-goals
+
+- A browser that shows something other than what the backup holds: a stale or half-read index presented as whole.
+- Indexing that slows or blocks backups, or that the person can't tell is happening.
+- File names leaking: the index is the names of everything the person backed up.
+- A restore of ticked items that brings back more, or less, than was ticked.
+
+## Approaches
+
+1. **One folder at a time.** Rejected by the measurements above.
+2. **The whole listing once per backup, kept as a compact compressed file (chosen).** The product design's "local
+   index", with its format now decided by measurement.
+3. **Keep restic's JSON, compressed.** A third the code of 2, three times the disk, and about ten times slower to
+   open. Rejected.
+4. **A database (SQLite) of every backup's entries.** Suits stage 3's cross-backup questions, but an hourly backup of
+   1.4 million entries is a great deal of mostly identical rows unless folders are shared between backups, which is
+   stage 3's design problem. One file per backup can be loaded into such a store later; nothing here prevents it.
+
+## Design
+
+### The index file
+
+One file per backup, written by the background process (it holds the secrets and Full Disk Access) and read by the
+app directly, since both run as the same user and the app isn't sandboxed. Nothing this size goes over XPC.
+
+- **Where:** `~/Library/Caches/<bundle id>/listings/<plan ID>/<snapshot ID>.listing`: a sibling of restic's cache
+  folder (`…/restic`), not inside it. By plan, since the app and the process both know a plan's ID at once, and
+  deleting a plan removes its folder. Mode 0600 in a 0700 folder. Disposable: deleting it costs only reading the
+  backup again. The app works out the path from the plan and snapshot; it opens the file only after the process has
+  said it is ready.
+- **What:** a small header (format version, snapshot ID, entry count) and one record per entry in restic's order
+  (depth-first, names sorted): depth, kind (folder, file, link, other), size, modified time (UTC), name. No full
+  paths: a path is its ancestors' names. The whole is compressed with lzfse, which macOS provides.
+- **Whole or absent:** written to a temporary name and renamed into place only once restic has exited 0 and the
+  header's count equals the records written. restic prints no total of its own, so its exit status is the proof the
+  listing is complete. A cancelled or failed read leaves nothing. A file whose header, count or decompression doesn't check out
+  is deleted and read again.
+- **Kept until:** its backup is no longer in the plan's list (tidied away), or the total passes a limit, least recently
+  asked for first. The process owns all of this: each request for a backup's contents marks its file as just used
+  (its modification date), and after reading an index or listing a plan's backups it removes files for backups no
+  longer listed and trims to the limit. At about 21 MB each, 40 backups is under 1 GB.
+- **The cache line and Clear** (Settings ▸ General): the size shown includes the listings, and Clear removes them
+  too. Clear stops an index being read instead of refusing; it still refuses while a backup or restore runs, as now.
+
+### Reading a backup's contents
+
+A new request, `indexSnapshot(planID, snapshotID)`: `restic ls --json --no-lock <id>`, outside the repository's queue
+like the list of backups, streamed straight into the compact file without holding the listing in memory.
+
+- Progress goes to the app through the status: entries read so far, against the backup's own count of files and
+  folders when restic's list of backups gives one (newer backups carry it; older ones show the count alone).
+- One index is read at a time across the whole process. A request from the window comes first: it stops a read the
+  advanced setting started for another backup, and that one is read afterwards.
+- It starts when a backup is chosen in the window (so the newest of this plan's, when the window opens) and stops if
+  the window closes before it finishes. Closing the window never leaves restic running for the window's sake; a read
+  the advanced setting started carries on.
+- It runs at utility priority and is never recorded in History. A drain waits for it; a delete of the plan stops it.
+- **The advanced setting**, in Settings ▸ General: "Keep new backups ready to browse". On, the background process
+  reads each backup's contents once the backup and its tidy-up have ended, about a minute for a home folder, after
+  restic's lock is released, so the next backup is never held up. Only backups made while it is on: turning it on
+  reads nothing older, and if a read was missed (stopped, or the Mac slept) the next backup's end reads the newest
+  only. Off (the default), contents are read when you browse.
+
+### The window
+
+The lower half of Restore Files, under the list of backups, becomes the browser.
+
+```
+Backup to restore
+▸ 8 Dec 2026 at 13:21    Home        this plan
+  8 Dec 2026 at 12:21    Home        this plan
+
+[ Search this backup            ]                              3 items ticked, 1.2 GB
+┌───────────────────┬───────────────────┬───────────────────────────────────┐
+│ ☐ Applications    │ ☐ Desktop         │ ☑ FabFilter                      ▸│
+│ ◪ Users          ▸│ ◪ Documents      ▸│ ☐ Invoices                       ▸│
+│ ☐ Volumes        ▸│ ☐ Downloads      ▸│ ☑ notes.txt        4 KB  2 Dec    │
+└───────────────────┴───────────────────┴───────────────────────────────────┘
+Goes into a new folder in Downloads. Nothing on this Mac is replaced.
+[ Show restic Commands ]                                [ Restore to Downloads ]
+```
+
+- **Columns** as in Finder: choosing a folder shows its contents in the next column. Each row has a tick box, a name,
+  and for a file its size and modified date. A folder's box is ticked, clear, or mixed when only some of what is
+  inside is ticked. Ticking a folder ticks everything in it.
+- **It opens at the home folder** when the backup holds it, with the columns above it there to go up.
+- **Search** lists entries of the chosen backup whose name contains the text, ignoring case and accents, each with its
+  folder; rows can be ticked there, and choosing one shows it in the columns.
+- **While the contents are being read:** a progress line ("Reading this backup's contents… 640,000 of about 1.4
+  million items") in place of the columns, and stage 1's path field under it, so a restore by path never waits.
+- **When they can't be read** (the repository can't be reached, the process is winding down): the sentence for why,
+  and the path field.
+- **Choosing another backup** keeps the place in the tree and the ticks where the new backup has the same paths, and
+  drops those it hasn't, saying how many. They are held while the new backup's contents are read and carried over
+  when they arrive.
+- **A name restic's command line can't safely carry** (one holding a control character such as a newline) has no
+  tick box of its own and says why; it is restored by ticking the folder it is in.
+
+### Restoring what is ticked
+
+Stage 1's restore, asked for several items instead of one.
+
+- The request carries the ticked items' paths, reduced first: a ticked folder stands for everything in it, so nothing
+  inside it is sent.
+- restic is asked once: `restore <id>:<the folder all the items share> --include=/<item>…`, each pattern escaped as
+  in stage 1, so the items arrive in the new folder laid out from that shared folder down. One item behaves exactly
+  as stage 1.
+- **Always on the command line, never a pattern file.** restic reads a pattern file differently (it expands `$NAME`
+  and trims spaces at the end of a line, so `$HOME.txt` or a name ending in a space silently matches nothing), and
+  the command line has neither problem. So a selection has a size limit: what fits comfortably in one command
+  (builder's figure, of the order of a thousand items). Past it the window says so and suggests ticking the folder
+  instead; unticking one item in a folder of thousands is how the limit is reached.
+- **Every ticked item is checked afterwards.** An include that matches nothing is silent in restic (it exits 0), so
+  once restic ends the process looks for each requested item at its place in the new folder. Any that isn't there is
+  listed with the items restic itself failed, and the folder is marked incomplete. Only when every one is there does
+  the restore end "Restored".
+- **What History and the status keep** is a summary, not the list: the snapshot, the shared folder, how many items,
+  and the first few names. The full list is in the request and the run's log. A stage 1 record of one path still
+  reads as before.
+- The folder is named for the one item, or "Restored 3 items …" for several.
+- Everything else is stage 1's: the new folder in Downloads, progress, Cancel Restore, the endings, History.
+
+## Constraints
+
+- Australian English in every sentence shown. Times stored in UTC, shown in local time.
+- No secret enters the app. The index holds no secret, but it is private: 0600, in the user's Caches, never logged,
+  never in a diagnostic report.
+- The app reads the index off its main thread; a 1.4-million-entry backup must open without the window stalling.
+- The index format carries a version: a build that doesn't know a file's version deletes it and reads again.
+- Nothing may read the disk on the background process's actors (`StatusPathPurityTests`): index files are written
+  and removed off them.
+- README, the UI design note and `CHANGELOG.md` are updated with the code.
+
+## Decisions made here, for the owner to check
+
+- The contents are read when a backup is chosen in the window, and the reading stops if the window closes first. With
+  the advanced setting off, a backup you never browse is never read.
+- The advanced setting is one switch for every plan, in Settings ▸ General, off by default.
+- The index is read outside the repository's queue with `--no-lock`, like the list: it can run beside a backup.
+- The browser replaces "One folder or file / Everything". Everything is ticking the top. The path field stays only as
+  the fallback while contents are being read or can't be.
+- Several items arrive laid out from the folder they share, not each at the top of the new folder: two items both
+  named `notes.txt` from different folders must not collide.
+- Search is by name only, within one backup.
+- Ticks survive choosing another backup where the paths exist there.
+- Index files for backups that have been tidied away are deleted; the rest are kept up to a size limit.
+- A selection is limited to what one restic command can carry; larger ones are refused with advice, not split across
+  several runs.
+- After a restore the process checks each ticked item arrived, since restic doesn't say when an include matched
+  nothing.
+- Clear in Settings stops an index being read and removes the listings.
+- With the advanced setting on, only backups made from then on are read ahead; older ones are read when browsed.
+
+## Left to the builder
+
+- The record layout inside the file and the in-memory form, so long as they meet the open-time constraint; the
+  listings' size limit; the selection's limit.
+- The control for the columns (AppKit's browser or a SwiftUI one) and its keyboard handling and VoiceOver labels.
+- Type names, the request's shape, and how indexing progress sits in the status.
+- The exact sentences.
+
+## Tests
+
+- The index: written from restic's real output and read back equal (names with tabs, newlines, non-ASCII, 255
+  bytes); a truncated or corrupt file is rejected and removed; an unknown version likewise; a cancelled read leaves
+  no file.
+- Against a real restic fixture repository: indexing a backup lists exactly what `restic ls` does; a second request
+  for the same backup reads the file, not restic; indexing runs while the repository's queue is held; refused while
+  draining; stopped by a delete of the plan; with the setting on, a backup is followed by its index, and the next
+  backup isn't delayed by it.
+- The tree: children of a folder, tick states (ticked, clear, mixed) after ticking and unticking at several depths,
+  the reduced list of paths sent, ticks carried to another backup.
+- Search: case and accent folding, results in a stable order, a name present in two folders.
+- Restoring several items: two in one folder, two in different folders with the same name, a folder and a file
+  inside another ticked folder (sent once), names needing escaping (`$HOME.txt`, a trailing space), a selection past
+  the limit refused, and a ticked item the backup doesn't hold reported missing with the folder marked incomplete.
+- A window request stops a setting-driven read and that read resumes afterwards; closing the window stops only the
+  window's read; Clear stops a read and removes the listings.
+- A 1.4-million-entry index opens and searches within set time limits, measured in Swift.
