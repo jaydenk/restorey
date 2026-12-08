@@ -1717,8 +1717,37 @@ plan's backups wait until the new kit is saved and confirmed. A new host label d
 only a new address or key can cure one. Adding, changing or removing the check-in URL doesn't need a new kit: it
 isn't needed to restore, so answering the menu's "Add Check-In URL…" never stops backups.
 
-**Restore Files…** in the menu opens the same commands for the chosen plan (a plan picker switches between
-plans), under a list headed "Backup to restore": every snapshot in the repository under the plan's host label, newest
+**Restore Files…** in the menu restores from a backup without Terminal. Choose a backup from the list headed "Backup
+to restore" (described below), then say what to restore: "One folder or file", by its full path (Choose… picks it on
+this Mac; type the path it had when it was backed up if it has since gone), or "Everything in this backup". Restore to
+Downloads puts it in a new folder there, named for what was restored and when it was backed up ("Restored FabFilter
+7 Dec 2026 at 09.51"; a name already taken gets " 2"). One folder or file arrives directly inside that folder;
+everything arrives at its full path under it.
+
+- **Nothing on the Mac is replaced or deleted.** The folder is always new, and Restorey's background process makes
+  it; the window can't choose another place.
+- **It carries on with the window, or the app, closed.** The window shows progress and Cancel Restore; the menu notes
+  "Restoring files — 42%" under the plan; a notification says how it ended. Reopening the window shows the progress, or
+  how the plan's last restore ended, with Show in Finder.
+- **It waits its turn.** A restore and a backup of the same repository never run together: a restore asked for
+  during a backup starts when the backup ends, and a backup that comes due during a restore runs after it. Cancel
+  Backup and Pause Backups don't stop a restore, and Cancel Restore doesn't stop a backup. An update waits for a
+  running restore, as it does for a backup.
+- **Anything short of everything is marked.** If the restore was cancelled or interrupted, or some items couldn't be
+  restored, what arrived is kept in a folder whose name ends "(incomplete)", and the window lists each item that
+  failed with restic's reason. A file that failed may be there with the wrong contents. A folder nothing arrived in
+  is removed. A path the backup doesn't hold ends "Nothing at that path in this backup": restic matches the path
+  exactly, capitals included.
+- **It isn't a backup.** A restore that fails raises no backup alert, sends no check-in ping and never stops the plan;
+  the rules that skip a backup (battery, Low Data Mode, a skipped Wi-Fi network) don't apply; and a stopped plan can
+  still restore. Each restore is in History with its log.
+- No password is asked for and no secret reaches the app: the background process already holds what restic needs.
+
+Browsing a backup's files, choosing another destination, restoring in place and restoring another Mac's backups aren't
+there yet.
+
+Under "Show restic Commands" the same window has the plan's restic commands, as before (a plan picker switches between
+plans). The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
 has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The
 newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID
