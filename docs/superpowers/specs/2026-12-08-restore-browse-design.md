@@ -1,6 +1,6 @@
 # Browse a backup's files
 
-Design, 8 December 2026. Status: awaiting the owner's approval.
+Design, 8 December 2026. Status: approved by the owner, 8 December 2026.
 
 ## Why
 
