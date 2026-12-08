@@ -21,8 +21,9 @@ All notable changes to Restorey are listed here. The format follows
 
 - Restore Files shows the chosen backup's contents in Finder-style columns, with a tick box on every folder and file
   (mixed when only some of a folder is ticked) and a search of the backup by name. A backup's contents are read from
-  restic once, about a minute for a home folder, then kept, so it opens at once after that; the path field is there
-  while they are being read or can't be.
+  restic once, about a minute for a home folder, then kept, so it opens at once after that. You can restore once they
+  have been read: until then Restore to Downloads is off, with a line saying why, and when they can't be read the line
+  points to "Show restic Commands".
 - One restore brings back everything ticked, up to 1,000 separate items, into one new folder in Downloads, laid out
   from the folder they share. Each ticked item is checked for afterwards, and one that didn't arrive is listed and
   marks the folder "(incomplete)".
@@ -32,8 +33,8 @@ All notable changes to Restorey are listed here. The format follows
 ### Changed
 
 - What to restore is ticked in the browser, not chosen as "One folder or file" or "Everything in this backup":
-  ticking the top is everything. A path typed or picked with Choose… (`/` for everything) remains only while a
-  backup's contents are being read or can't be.
+  ticking the top is everything. There is no path field or Choose… button: the browser is the only way to say what
+  to restore.
 - Clear… beside restic's cache in Settings ▸ General also removes the backup listings Restore Files keeps, and the
   size shown includes them. It stops a backup's contents being read rather than refusing.
 
@@ -50,7 +51,8 @@ All notable changes to Restorey are listed here. The format follows
 - Hidden items (names beginning with a dot) are shown dimmed with the tooltip "Hidden item", and "Show hidden items"
   beside the search field leaves them out of the columns and the search. Ticking a folder still restores them.
 - The backup opened most recently in Restore Files is kept in memory while the app runs, so reopening it is instant
-  and asks the background process nothing; it is given back when macOS runs short of memory.
+  and asks the background process nothing; it is given back when macOS runs short of memory, and Clear… in Settings ▸
+  General drops it with the listings on disk.
 - A search in Restore Files that more typing has overtaken stops at once instead of running to the end, and a spinner
   shows by the field while one runs. How long each search took (never its text) and each stage of opening a backup's
   contents go to the app's log.

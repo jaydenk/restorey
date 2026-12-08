@@ -425,7 +425,8 @@ struct RestoreBrowserTests {
         browser.failed("The repository can’t be reached.", for: Self.a)
         if case .reading = browser.contents { Issue.record("A browser no backup was asked for says it is reading") }
         #expect(browser.tree == nil)
-        #expect(browser.unavailableText == nil)
+        #expect(browser.contents.unavailableSentence == nil)
+        #expect(browser.restoreNote == nil)
         // Asked for one, it reads.
         browser.backupChanged(to: Self.a)
         #expect(browser.progressText(nil) == "Reading this backup’s contents…")
@@ -492,13 +493,27 @@ struct RestoreBrowserTests {
         #expect(browser.settingPointer(keepNewBackupsReady: false) == nil)
     }
 
-    @Test func whenTheContentsCantBeReadItSaysWhyAndOffersThePath() {
+    /// The browser is the only way to say what to restore (owner, 9 Dec 2026): until the contents are read there is
+    /// nothing to restore, and the line by Restore says why.
+    @Test func untilTheContentsAreReadRestoreWaitsAndSaysSo() {
+        var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
+        #expect(browser.restoreNote == nil)
+        browser.backupChanged(to: Self.a)
+        #expect(browser.selection(snapshotID: Self.a) == .failure(.noBackup))
+        #expect(browser.restoreNote == "You can restore once this backup’s contents have been read.")
+        browser.arrived(Self.treeA, for: Self.a)
+        #expect(browser.restoreNote == nil)
+    }
+
+    @Test func whenTheContentsCantBeReadItSaysWhyAndPointsAtTheCommands() {
         var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
         browser.backupChanged(to: Self.a)
         browser.failed("The repository can’t be reached.", for: Self.a)
         #expect(browser.contents.unavailableSentence == "The repository can’t be reached.")
-        #expect(browser.unavailableText
-            == "The repository can’t be reached. You can still restore a folder or file by typing its path.")
+        // Restore can't be pressed; the restic commands, which restore the backup chosen, can still be had.
+        #expect(browser.selection(snapshotID: Self.a) == .failure(.noBackup))
+        #expect(browser.restoreNote
+            == "Until they can be read, the commands under “Show restic Commands” restore this backup from Terminal.")
         #expect(browser.tree == nil)
         // Read again afterwards (Try Again), they arrive as usual.
         browser.retry()

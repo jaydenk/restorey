@@ -219,7 +219,9 @@ link in it is removed as a link and what it points to is left alone. While a bac
 running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
 no backup starts while the folder is being emptied. Clear also removes the backup listings Restore Files keeps
 (`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing; each backup's
-contents are read again the next time it is browsed. The row then shows the size measured again. The next backup after
+contents are read again the next time it is browsed. Once the clear has worked, the backup Restore Files keeps in the
+app's memory (below) goes too, so the next opening of it reads afresh; a Restore Files window already open keeps showing
+what it has. The row then shows the size measured again. The next backup after
 a clear gives no folder-listings figure, so it never raises that alert.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
@@ -1750,11 +1752,12 @@ to restore" (described below), then tick what you want under "What to restore", 
   since the backup's own count is approximate), with the count ("644,000 of about 1.4 million items") as the bar's
   tooltip and VoiceOver value. An older backup, which carries no count of its own, or one that passes its count, shows
   the count read so far with a moving bar. While "Keep new backups ready to browse" (below) is off, a line under it
-  says where to turn it on, with Open Settings…, which opens Settings at General. Under that is the path field, so a restore
-  never waits: type a folder's or file's full path (Choose… picks it on this Mac; type the path it had when it was
-  backed up if it has since gone), or `/` for everything in the backup. The same field shows, with the sentence for
-  why and Try Again, when the contents can't be read (the repository can't be reached, the background process is
-  winding down for an update). Once read, a backup opens quickly every time after: the background process sends its
+  says where to turn it on, with Open Settings…, which opens Settings at General. What to restore is ticked in the
+  columns and nowhere else, so you can restore once the contents have been read: until then Restore to Downloads is
+  off, and a line by it says "You can restore once this backup’s contents have been read." When the contents can't be
+  read (the repository can't be reached, the background process is winding down for an update), the sentence for why
+  takes the columns' place with Try Again, Restore to Downloads stays off, and the line by it says "Until they can be
+  read, the commands under “Show restic Commands” restore this backup from Terminal." Once read, a backup opens quickly every time after: the background process sends its
   listing in a fraction of a second, and the app decompresses it and builds what the browser shows (a few seconds for
   a home folder in a development build, much less in a release). The most recent backup opened is also kept in the
   app's memory while the app runs (one backup at most, about 100 MB for a home folder; given back when macOS runs short
@@ -1776,7 +1779,8 @@ inside it is asked for separately. All the items go on restic's command line, ne
 pattern file differently: it expands `$NAME` and trims spaces at the end of a line), so one restore names at most
 1,000 separate items; past that the window says "That’s too many separate items for one restore. Tick the folder
 they’re in instead, and remove what you don’t want afterwards." Unticking one file in a folder of thousands is how
-that is reached. Return doesn't press Restore to Downloads while the columns show (it opens a folder there).
+that is reached. Return never presses Restore to Downloads: it can be pressed only while the columns show, and Return
+opens a folder there.
 
 - **Each ticked item is checked afterwards.** restic says nothing when it is asked for an item it doesn't find, so
   once it ends the background process looks for every ticked item at its place in the new folder. One that isn't

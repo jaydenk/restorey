@@ -597,9 +597,16 @@ public struct RestoreBrowser: Sendable {
         return "\(millions.formatted(.number.locale(locale).precision(.fractionLength(0...1)))) million"
     }
 
-    /// The sentence in place of the columns when they can't be shown, leading to the path field under it.
-    public var unavailableText: String? {
-        contents.unavailableSentence.map { "\($0) You can still restore a folder or file by typing its path." }
+    /// The line by Restore while it can't be pressed because there is nothing to tick yet (owner, 9 Dec 2026: the
+    /// browser is the only way to say what to restore): while the contents are read, why; when they can't be, the way
+    /// to restore meanwhile, the restic commands, which restore the backup chosen. Nil once they show, and before any
+    /// backup's contents are asked for.
+    public var restoreNote: String? {
+        switch contents {
+        case .reading: "You can restore once this backup’s contents have been read."
+        case .unavailable: "Until they can be read, the commands under “Show restic Commands” restore this backup from Terminal."
+        case .notAsked, .ready: nil
+        }
     }
 
     /// The agent said the index was in place but the app couldn't open it (removed or damaged since).

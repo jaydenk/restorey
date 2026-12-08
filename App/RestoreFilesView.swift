@@ -3,9 +3,10 @@ import SwiftUI
 
 /// "Restore Files…" (UI design §5; design of 8 Dec 2026): the plan's backups by date (`RestoreSnapshotList`), the
 /// chosen one's contents in columns to tick (`RestoreBrowserView`), and a restore of what is ticked into a new folder
-/// in Downloads. While the contents are being read, or when they can't be, a path field stands in, so a restore by
-/// path never waits. The agent runs the restore; this window shows its progress, Cancel and how it ended
-/// (`RestoreFilesModel`), and it carries on with the window closed.
+/// in Downloads. The browser is the only way to say what to restore (owner, 9 Dec 2026): while the contents are being
+/// read Restore waits, with a line saying why, and when they can't be read the line points to the restic commands,
+/// which restore the backup chosen. The agent runs the restore; this window shows its progress, Cancel and how it
+/// ended (`RestoreFilesModel`), and it carries on with the window closed.
 ///
 /// Under a disclosure, the plan's restic commands, as the recovery kit's "Restore without Restorey" has them, with a
 /// copy button each. Passwords and keys show as dots; "Show Passwords and Keys" keeps them shown and holding Option
@@ -109,13 +110,12 @@ struct RestoreFilesView: View {
                     reading
                 case .unavailable:
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        SeverityText(model.browser.unavailableText ?? "", severity: .warning)
+                        SeverityText(model.browser.contents.unavailableSentence ?? "", severity: .warning)
                         Spacer()
                         Button("Try Again") { model.retryContents() }
                     }
                 }
             }
-            if model.showsPathField { pathField }
             if let problem = model.formProblem { SeverityText(problem, severity: .warning) }
         }
 
@@ -133,6 +133,10 @@ struct RestoreFilesView: View {
         }
         if let problem = model.restoreProblem { SeverityText(problem) }
 
+        // Why Restore can't be pressed yet, by it: the contents are being read, or can't be.
+        if let note = model.restoreNote {
+            Text(note).explanatoryNote().fixedSize(horizontal: false, vertical: true)
+        }
         HStack(spacing: 8) {
             Text("Goes into a new folder in Downloads. Nothing on this Mac is replaced, and it carries on if you close this window.")
                 .explanatoryNote()
@@ -140,10 +144,9 @@ struct RestoreFilesView: View {
             if model.restoreState != nil {
                 Button("Cancel Restore") { Task { await model.cancelRestore() } }.disabled(model.askingAgent)
             } else {
+                // No Return shortcut: Restore can be pressed only while the browser shows, and Return belongs to the
+                // browser there (it goes into a folder), so it can't start a restore by accident.
                 Button("Restore to Downloads") { Task { await model.restore() } }
-                    // Return belongs to the browser while it shows (it goes into a folder), so it can't start a
-                    // restore by accident; with the path field it restores, as before.
-                    .keyboardShortcut(model.showsPathField ? .defaultAction : nil)
                     .disabled(!model.canRestore)
             }
         }
@@ -211,38 +214,6 @@ struct RestoreFilesView: View {
                     Text("And \(failed.more) more. The run’s log in History has every one.").explanatoryNote()
                 }
             }
-        }
-    }
-
-    /// The stand-in for the browser: a path typed or chosen.
-    @ViewBuilder private var pathField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField(
-                    "Path", text: Binding(get: { model.form.path }, set: { model.form.path = $0 }),
-                    prompt: Text("/Users/you/Documents/A Folder"))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.callout, design: .monospaced))
-                    .accessibilityLabel("The folder’s or file’s full path")
-                Button("Choose…") { choose() }
-            }
-            Text("Choose it on this Mac, or type the path it had when it was backed up if it has since gone. / restores everything in the backup.")
-                .explanatoryNote()
-        }
-        .disabled(model.restoreState != nil)
-    }
-
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        panel.resolvesAliases = false
-        panel.prompt = "Choose"
-        panel.message = "Choose the folder or file to restore from the backup."
-        Task { @MainActor in
-            guard await panel.presentForKeyWindow() == .OK, let url = panel.url else { return }
-            model.choose(url)
         }
     }
 

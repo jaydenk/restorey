@@ -276,6 +276,21 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
   dropped on a memory-pressure warning (`DispatchSource.makeMemoryPressureSource`); reopening that backup asks the
   agent nothing. The agent's reply, decompress and parse, and the tree build are each timed in the app's log.
 
+*As built (9 Dec 2026, on the owner's instruction):*
+
+- **The path field fallback is removed**, with its Choose… button and open panel and `/` for everything: the browser
+  is the only way to say what to restore. This replaces the "While the contents are being read" and "When they can't
+  be read" bullets above as far as the path field goes, the 8 Dec notes on `/` and on Return with the path field, and
+  the decision that the path field stays as the fallback. `RestoreForm` is now only the window's words: why Restore
+  can't be pressed for what is ticked, and the lines for a restore under way.
+- While the contents are read, Restore to Downloads is off and a line by it says "You can restore once this backup’s
+  contents have been read." (beside the progress line, not instead of it). When they can't be read, the sentence for
+  why and Try Again stay, Restore stays off, and the line says "Until they can be read, the commands under “Show restic
+  Commands” restore this backup from Terminal." (`RestoreBrowser.restoreNote`). Restore has no Return shortcut: it can
+  be pressed only while the browser shows, and Return belongs to the browser there.
+- Clear… in Settings ▸ General, once it has worked, also drops the tree kept in memory, so the next opening of that
+  backup reads afresh; a Restore Files window already open keeps showing what it has.
+
 ### Restoring what is ticked
 
 Stage 1's restore, asked for several items instead of one.

@@ -96,7 +96,8 @@ struct GeneralPane: View {
     }
 
     /// Asks first, in a standard alert (not the destructive style: no backup is lost), then has the agent clear. Its
-    /// reply is a status, which reaches the supervisor, so the row shows the new size.
+    /// reply is a status, which reaches the supervisor, so the row shows the new size. Once cleared, the backup tree the
+    /// app keeps in memory for Restore Files goes too (an open Restore Files window keeps showing what it has).
     private func clearResticCache() {
         let question = NSAlert()
         question.alertStyle = .informational
@@ -108,8 +109,9 @@ struct GeneralPane: View {
         clearingCache = true
         cacheClearError = nil
         Task {
-            if case .failure(let error) = await supervisor.connection.clearResticCache() {
-                cacheClearError = error.description
+            switch await supervisor.connection.clearResticCache() {
+            case .success: context.resticCacheCleared()
+            case .failure(let error): cacheClearError = error.description
             }
             clearingCache = false
         }

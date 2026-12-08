@@ -5,9 +5,9 @@ import RestoreyCore
 
 /// One opening of the Restore Files window (UI design §5; design of 8 Dec 2026): the plan's backups by date, the
 /// chosen one's contents to browse and tick (`RestoreBrowser`: the agent reads them into an encrypted listing and
-/// sends its compressed contents, parsed here off the main actor), a restore of what is ticked into a new folder in Downloads (or, while the contents can't be
-/// shown, of a path typed in `RestoreForm`; the agent runs it and this window shows its progress and ending from the
-/// agent's status), and, for those who want them, a plan's restic restore commands
+/// sends its compressed contents, parsed here off the main actor), a restore of what is ticked into a new folder in
+/// Downloads (the agent runs it and this window shows its progress and ending from the agent's status; until the
+/// contents show there is nothing to restore), and, for those who want them, a plan's restic restore commands
 /// (`RestoreCommands`), masked. "Show Passwords and Keys" keeps them shown until hidden, the window stops being key
 /// or closes; holding Option shows them while held (`SecretReveal`). The copy buttons copy the real command.
 /// The first reveal or copy of a secret asks for Touch ID or the login password, once per opening, and only then
@@ -32,8 +32,6 @@ final class RestoreFilesModel {
     }
     /// The chosen backup's contents, ticks and search.
     private(set) var browser = RestoreBrowser(home: NSHomeDirectory(), locale: .current)
-    /// The path to restore while the browser can't show the contents.
-    var form = RestoreForm()
     /// Why the last press of Restore or Cancel didn't take, in the agent's words.
     private(set) var restoreProblem: String?
     /// A press of Restore or Cancel is on its way to the agent.
@@ -128,17 +126,24 @@ final class RestoreFilesModel {
     /// How the plan's newest restore ended. Shown until its next one starts, across closing the window.
     var lastRestore: RestoreReport? { planStatus?.lastRestore }
 
-    /// The ticked items once the browser shows the chosen backup's contents; the path field until then, and when they
-    /// can't be shown. A browser still showing the backup chosen before answers `noBackup` for the new one.
+    /// The ticked items once the browser shows the chosen backup's contents; `noBackup` until then, and when they
+    /// can't be shown (the browser is the only way to say what to restore). A browser still showing the backup chosen
+    /// before answers `noBackup` for the new one.
     private var formSelection: Result<RestoreSelection, RestoreForm.Problem> {
         guard let entry = snapshots.chosenEntry else { return .failure(.noBackup) }
-        if browser.tree != nil { return browser.selection(snapshotID: entry.id) }
-        return form.selection(for: entry, home: NSHomeDirectory())
+        return browser.selection(snapshotID: entry.id)
     }
 
     /// Why Restore can't be pressed as things stand, when there is something to point at.
     var formProblem: String? {
         if case .failure(let problem) = formSelection { problem.sentence } else { nil }
+    }
+
+    /// The line by Restore while the browser has nothing to tick (`RestoreBrowser.restoreNote`). Not while a restore is
+    /// under way, when Cancel Restore stands there instead.
+    var restoreNote: String? {
+        guard restoreState == nil, snapshots.chosenEntry != nil else { return nil }
+        return browser.restoreNote
     }
 
     var canRestore: Bool {
@@ -163,7 +168,7 @@ final class RestoreFilesModel {
         return (failed, more)
     }
 
-    /// Asks the agent to restore what the form says from the backup chosen. The agent names and makes the folder in
+    /// Asks the agent to restore what is ticked from the backup chosen. The agent names and makes the folder in
     /// Downloads; the answer is a status showing the restore waiting, and later statuses carry it on.
     func restore() async {
         guard canRestore, case .success(let selection) = formSelection, let snapshot = snapshots.chosenEntry else { return }
@@ -192,12 +197,6 @@ final class RestoreFilesModel {
         let sentence = FormValidation.sentence(error.description)
         if case .refused = error { return sentence }
         return sentence + " If Restorey was just updated, quit it and open it again."
-    }
-
-    /// The open panel's choice: its path as the panel gave it, with no link followed, since a backup holds paths as
-    /// they were written.
-    func choose(_ url: URL) {
-        form.path = url.path
     }
 
     func showInFinder() {
@@ -248,9 +247,6 @@ final class RestoreFilesModel {
 
     /// A search is running (the spinner by the field).
     private(set) var searching = false
-
-    /// The path field shows while the browser can't show the contents, so a restore by path never waits.
-    var showsPathField: Bool { browser.tree == nil }
 
     /// Asks the agent for the chosen backup's contents (it reads them first when it has no listing of them), then parses
     /// them and builds the tree off the main actor: a home folder is 1.4 million entries. The listing on disk is
