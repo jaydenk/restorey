@@ -55,9 +55,11 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
   and its latest run in History is a success, with a log that opens.
 
 - [ ] **4. A real restore.** Open the menu's "Restore Files…". In "Backup to restore", choose the backup step 3 made
-  (its row says "this plan"). Choose "One folder or file", pick a folder with Choose…, and press Restore to Downloads.
-  When it says "Restored … to Downloads", press Show in Finder. Pick three files from the restored folder whose size
-  and modification time haven't changed on this Mac since the snapshot, and compare each with its original:
+  (its row says "this plan"). Wait for its contents to show in the columns under "What to restore" (the first time,
+  "Reading this backup’s contents…" for about a minute for a home folder), go to a folder in them, tick its box (the
+  line beside the search field then counts it), and press Restore to Downloads. When it says "Restored … to
+  Downloads", press Show in Finder. Pick three files from the restored folder whose size and modification time haven't
+  changed on this Mac since the snapshot, and compare each with its original:
 
   ```sh
   diff -r ~/Downloads/"Restored <name> <date>"/<name>/<file> /<path of the folder>/<file>

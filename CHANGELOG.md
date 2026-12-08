@@ -13,13 +13,29 @@ All notable changes to Restorey are listed here. The format follows
   choose, by its ID, and a second command restores one folder from it. When the list can't be had, the window gives
   the earlier commands, restoring the latest. The recovery kit's commands are unchanged.
 
-- Restore Files restores from the app. Choose a backup, then one folder or file (by path, or picked on this Mac) or
-  everything, and Restore to Downloads puts it in a new folder in Downloads, with progress, Cancel Restore and a list
-  of anything that couldn't be restored. Nothing on the Mac is replaced; a restore that didn't bring everything back
+- Restore Files restores from the app. Choose a backup and what to restore from it (below), and Restore to
+  Downloads puts it in a new folder in Downloads, with progress, Cancel Restore and a list of anything that couldn't
+  be restored. Nothing on the Mac is replaced; a restore that didn't bring everything back
   leaves its folder marked "(incomplete)". It runs in the background process, waits its turn with the plan's backups,
   is in History, and raises no backup alert.
 
+- Restore Files shows the chosen backup's contents in Finder-style columns, with a tick box on every folder and file
+  (mixed when only some of a folder is ticked) and a search of the backup by name. A backup's contents are read from
+  restic once, about a minute for a home folder, then kept, so it opens at once after that; the path field is there
+  while they are being read or can't be.
+- One restore brings back everything ticked, up to 1,000 separate items, into one new folder in Downloads, laid out
+  from the folder they share. Each ticked item is checked for afterwards, and one that didn't arrive is listed and
+  marks the folder "(incomplete)".
+- "Keep new backups ready to browse" in Settings ▸ General (off by default) reads each backup's contents as soon as
+  it finishes, so Restore Files opens it at once. It costs about a minute after each backup of a home folder.
+
 ### Changed
+
+- What to restore is ticked in the browser, not chosen as "One folder or file" or "Everything in this backup":
+  ticking the top is everything. A path typed or picked with Choose… (`/` for everything) remains only while a
+  backup's contents are being read or can't be.
+- Clear… beside restic's cache in Settings ▸ General also removes the backup listings Restore Files keeps, and the
+  size shown includes them. It stops a backup's contents being read rather than refusing.
 
 - The list of backups in Restore Files no longer waits for a running backup: it arrives in a few seconds whatever
   else is running, and a list the window has already had shows at once while it is checked for newer backups.
@@ -35,6 +51,12 @@ All notable changes to Restorey are listed here. The format follows
 - An `rclone:` repository address that carries credentials as rclone's own parameters
   (`rclone::sftp,host=…,pass=…:path`) no longer shows them in Copy as restic Command or in a diagnostic report: every
   parameter's value is hidden.
+
+### Security
+
+- The backup listings Restore Files keeps in `~/Library/Caches` (the name, size and date of everything backed up) are
+  encrypted with AES-256-GCM under a key per plan kept in the Keychain, and only the background process opens them;
+  the key never reaches the app.
 
 ## [0.1.0] - 2026-12-03
 

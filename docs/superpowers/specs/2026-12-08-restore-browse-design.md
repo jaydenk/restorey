@@ -1,6 +1,7 @@
 # Browse a backup's files
 
-Design, 8 December 2026. Status: approved by the owner, 8 December 2026.
+Design, 8 December 2026. Status: approved by the owner, 8 December 2026. Amended 8 December 2026 where the build
+differs (notes marked "As built"), the text they amend left in place.
 
 ## Why
 
@@ -84,9 +85,14 @@ app directly, since both run as the same user and the app isn't sandboxed. Nothi
   deleting a plan removes its folder. Mode 0600 in a 0700 folder. Disposable: deleting it costs only reading the
   backup again. The app works out the path from the plan and snapshot; it opens the file only after the process has
   said it is ready.
+  *As built (8 Dec 2026):* the app neither works out the path nor opens the file; see "The index file is encrypted".
 - **What:** a small header (format version, snapshot ID, entry count) and one record per entry in restic's order
   (depth-first, names sorted): depth, kind (folder, file, link, other), size, modified time (UTC), name. No full
   paths: a path is its ancestors' names. The whole is compressed with lzfse, which macOS provides.
+  *As built (8 Dec 2026):* the entry count and an end mark come at the end of the stream, not in the header, since
+  the count isn't known until restic ends; the inner format version is inside the compressed stream, so a later
+  format that isn't lzfse reads as unreadable, and either way the file is discarded and read again. The encrypted
+  file around it has its own clear header (below).
 - **Whole or absent:** written to a temporary name and renamed into place only once restic has exited 0 and the
   header's count equals the records written. restic prints no total of its own, so its exit status is the proof the
   listing is complete. A cancelled or failed read leaves nothing. A file whose header, count or decompression doesn't check out
@@ -95,6 +101,8 @@ app directly, since both run as the same user and the app isn't sandboxed. Nothi
   asked for first. The process owns all of this: each request for a backup's contents marks its file as just used
   (its modification date), and after reading an index or listing a plan's backups it removes files for backups no
   longer listed and trims to the limit. At about 21 MB each, 40 backups is under 1 GB.
+  *As built (8 Dec 2026):* the limit is 2 GB for every plan's listings together. The prune after a list of backups
+  never removes an unfinished (`.partial`) file, since a read may be writing it; the prune at the end of a read does.
 - **The cache line and Clear** (Settings ▸ General): the size shown includes the listings, and Clear removes them
   too. Clear stops an index being read instead of refusing; it still refuses while a backup or restore runs, as now.
 
@@ -114,10 +122,29 @@ encrypted where a plain file in Caches is not: any program running as the user c
   last. So a file that is truncated, reordered, altered, or copied from another backup or plan fails to open, and is
   discarded and read again. The clear header holds only the format's magic and version, the snapshot ID and the
   nonce prefix.
+  *As built (8 Dec 2026, the builder's ruling, accepted):* each file is sealed under a key of its own, derived with
+  HKDF-SHA256 from the plan's key, with 32 random bytes chosen for the file as the salt and "Restorey backup listing"
+  plus the plan's ID as the info. Why: with "Keep new backups ready to browse" one plan can write thousands of
+  listings a year, and under a single key a 4-byte random nonce prefix gives about a 1% chance of reusing a key and
+  nonce after some 9,000 files, which breaks GCM outright; a key per file removes that. The clear header is 104
+  bytes: the outer magic `RLSE` (distinct from the inner stream's `RLST`, so a listing from before encryption plainly
+  reads as unreadable), the format version (2), the snapshot ID, and the 32 random bytes, of which the first 4 are
+  the nonce prefix; a chunk's nonce is those 4 bytes and its number (64-bit, big-endian). Chunks are 1 MiB of
+  compressed bytes, each stored as ciphertext and its 16-byte tag. Each chunk authenticates the whole clear header,
+  the plan's ID, the chunk's number and the last-chunk flag. The last chunk is sealed only when the listing is
+  finished, so a file cut at a chunk boundary also fails. A file that fails authentication is its own error
+  (`unauthentic`), discarded and read again like the others. The key is stored as `plan.<ID>.listing-key`, which
+  the plan's delete removes with its other secrets; it can't be sent in a plan save or a credential check, and isn't
+  a credential (not probed, never marks a plan incomplete, not in the recovery kit). The process's "already read"
+  check decrypts and authenticates the file without decompressing it; the app's parse checks the end mark and count.
 - **Only the background process opens a listing.** The app no longer reads the file: it asks the process, which
   decrypts it and replies with the compressed contents (about 21 MB for a home folder), and the app decompresses
   and builds its tree off the main thread as before. The key never enters the app, in keeping with every other
   secret. This replaces "nothing this size goes over XPC" above: one reply of that size per backup opened.
+  *As built (8 Dec 2026):* one request, `loadIndex`, does both: it reads the backup's contents if they aren't kept
+  yet (as the window's request below, so the window's cancel and close stop it), then opens the listing and replies
+  with the raw compressed stream (no JSON). It replaces `indexSnapshot` over XPC; the process keeps the read itself
+  for the setting.
 - What it doesn't protect against: a program that can read Restorey's Keychain items (Restorey itself, or code
   running inside it), and the names held in the app's memory while the window browses them.
 
@@ -128,6 +155,9 @@ like the list of backups, streamed straight into the compact file without holdin
 
 - Progress goes to the app through the status: entries read so far, against the backup's own count of files and
   folders when restic's list of backups gives one (newer backups carry it; older ones show the count alone).
+  *As built (8 Dec 2026):* a read the advanced setting starts carries no total either (the backup's own summary has
+  no folder count, and the file count alone would be passed), so it shows the count alone. The total is rounded as
+  "about" ("about 85,000", "about 1.4 million"); a count that passes it shows alone.
 - One index is read at a time across the whole process. A request from the window comes first: it stops a read the
   advanced setting started for another backup, and that one is read afterwards.
 - It starts when a backup is chosen in the window (so the newest of this plan's, when the window opens) and stops if
@@ -139,6 +169,10 @@ like the list of backups, streamed straight into the compact file without holdin
   restic's lock is released, so the next backup is never held up. Only backups made while it is on: turning it on
   reads nothing older, and if a read was missed (stopped, or the Mac slept) the next backup's end reads the newest
   only. Off (the default), contents are read when you browse.
+  *As built (8 Dec 2026):* the request is `loadIndex` (above), not `indexSnapshot(planID, snapshotID)`. A window
+  request that finds the setting reading the same backup joins that read; closing the window then hands the read
+  back to the setting instead of stopping it. A window closed while its request still waits for another read to end
+  starts no read.
 
 ### The window
 
@@ -175,6 +209,16 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
 - **A name restic's command line can't safely carry** (one holding a control character such as a newline) has no
   tick box of its own and says why; it is restored by ticking the folder it is in.
 
+*As built (8 Dec 2026):*
+
+- A folder whose every tickable item is ticked reads as the folder ticked, and so also covers the names in it that
+  can't be ticked; unticking one item of a ticked folder leaves those names out, since they can't be named.
+- In the path field `/` is everything, so a restore of everything is possible while the contents can't be shown.
+- Search shows at most 500 matches, then says to type more of the name.
+- Return doesn't press Restore to Downloads while the browser shows (it would fire before the list saw the key); it
+  still does with the path field. When the contents can't be read, Try Again reads them again.
+- Each row's control characters show as Control Pictures (`␊`), so a row stays on one line.
+
 ### Restoring what is ticked
 
 Stage 1's restore, asked for several items instead of one.
@@ -189,13 +233,21 @@ Stage 1's restore, asked for several items instead of one.
   the command line has neither problem. So a selection has a size limit: what fits comfortably in one command
   (builder's figure, of the order of a thousand items). Past it the window says so and suggests ticking the folder
   instead; unticking one item in a folder of thousands is how the limit is reached.
+  *As built (8 Dec 2026):* 1,000 items and 200,000 bytes of patterns (`RestoreSelection.itemLimit`,
+  `patternByteLimit`).
 - **Every ticked item is checked afterwards.** An include that matches nothing is silent in restic (it exits 0), so
   once restic ends the process looks for each requested item at its place in the new folder. Any that isn't there is
   listed with the items restic itself failed, and the folder is marked incomplete. Only when every one is there does
   the restore end "Restored".
+  *As built (8 Dec 2026):* the check runs only when restic exited 0 (after a failure restic's own errors are the
+  report), and when nothing at all arrived and the only items listed are ones the backup didn't hold, the ending is
+  stage 1's plain "Nothing at that path in this backup". A summary without a list in the request never falls back to
+  restoring everything: restic is given no snapshot and refuses.
 - **What History and the status keep** is a summary, not the list: the snapshot, the shared folder, how many items,
   and the first few names. The full list is in the request and the run's log. A stage 1 record of one path still
   reads as before.
+  *As built (8 Dec 2026):* the first five names. A last restore stored by stage 1's development build (never
+  released) under its old key is dropped when read, which the status's lossy decoding allows.
 - The folder is named for the one item, or "Restored 3 items …" for several.
 - Everything else is stage 1's: the new folder in Downloads, progress, Cancel Restore, the endings, History.
 

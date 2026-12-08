@@ -23,6 +23,9 @@
 - Stored shapes stay readable: a stage 1 `restore` record (one `path`) still decodes; new optional fields decode as absent.
 - Tests: from `RestoreyCore/`, `swift test --filter "<Suites>" 2>&1 | /usr/bin/grep -a -E "error:|recorded an issue|Test run"`. Real-restic suites use `@Suite(.runsRestic, .serialized)` and `RunnerFixture`. Runs over two minutes go in the background.
 - Commits carry no Co-Authored-By, session link or generated-by footer. `TODO.md` is never added.
+- *Note (8 Dec 2026):* the design's section "The index file is encrypted" (Task 6b) supersedes "never sent over XPC"
+  above and the Architecture's "the app opens that file directly": only the agent opens a listing, and it sends the
+  decrypted, still compressed contents to the app in one `loadIndex` reply.
 
 ## Review Focus
 
