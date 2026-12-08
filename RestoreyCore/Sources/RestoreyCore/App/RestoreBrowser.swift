@@ -44,6 +44,8 @@ public struct RestoreBrowser: Sendable {
     /// them on every change.
     private var columnChildren: [[Node]] = []
     private var held: Held?
+    /// What the last tick changed (`toggle`), so the columns redraw only the rows it touched (`redraws(after:)`).
+    public private(set) var tickChange = TickChange(count: 0, top: nil)
     private let home: String
     private let locale: Locale
 
@@ -61,6 +63,43 @@ public struct RestoreBrowser: Sendable {
 
     public var tree: BackupTree? {
         if case .ready(let tree) = contents { tree } else { nil }
+    }
+
+    // MARK: Hidden items (owner's hand check, 9 Dec 2026)
+
+    /// Whether hidden items (a name beginning with a dot, `BackupTree.isHidden`) are in the columns and search. On by
+    /// default: a restore tool shouldn't conceal what a backup holds. Off, they and what is inside hidden folders are
+    /// left out; a folder open inside a hidden one closes back to the folder above it. Ticks don't change: a ticked
+    /// folder still covers its hidden contents, and the summary counts them.
+    public var showsHidden = true {
+        didSet {
+            guard showsHidden != oldValue, let tree else { return }
+            let place = chosenFile ?? columns.last ?? BackupTree.root
+            columns = []
+            columnChildren = []
+            open(place)
+            if !showsHidden, let found = searchResults { searchResults = found.filter { !tree.isConcealed($0) } }
+        }
+    }
+
+    /// The line under the columns while hidden items aren't shown.
+    public var hiddenNote: String? {
+        guard tree != nil, !showsHidden else { return nil }
+        return "Hidden items aren’t shown. Ticking a folder still restores the hidden items inside it."
+    }
+
+    /// A folder's entries as the columns list them: in the backup's order, without hidden ones while they aren't shown.
+    /// An open column's are worked out once, when it opens; any other folder's (one the columns are about to open) now.
+    public func visibleChildren(of folder: Node) -> [Node] {
+        if let column = columns.firstIndex(of: folder), columnChildren.indices.contains(column) {
+            return columnChildren[column]
+        }
+        guard let tree, Self.isNode(folder, in: tree) else { return [] }
+        return Self.visible(tree.children(of: folder), in: tree, showsHidden: showsHidden)
+    }
+
+    private static func visible(_ nodes: [Node], in tree: BackupTree, showsHidden: Bool) -> [Node] {
+        showsHidden ? nodes : nodes.filter { !tree.isHidden($0) }
     }
 
     // MARK: The backup chosen
@@ -139,16 +178,27 @@ public struct RestoreBrowser: Sendable {
 
     /// Shows `node` in the columns: a folder opens as the last column, a file is marked in its folder's. Columns that
     /// were deeper go.
+    /// With hidden items not shown, something hidden or inside a hidden folder opens the folder above the hidden one.
     public mutating func open(_ node: Node) {
         guard let tree, Self.isNode(node, in: tree) else { return }
-        let folder = tree.isFolder(node) ? node : tree.parent(of: node)
-        chosenFile = tree.isFolder(node) ? nil : node
+        var shown = node
+        if !showsHidden {
+            var current = node
+            while current != BackupTree.root {
+                if tree.isHidden(current) { shown = tree.parent(of: current) }
+                current = tree.parent(of: current)
+            }
+        }
+        let folder = tree.isFolder(shown) ? shown : tree.parent(of: shown)
+        chosenFile = tree.isFolder(shown) ? nil : shown
         var chain: [Node] = [folder]
         while chain[0] != BackupTree.root { chain.insert(tree.parent(of: chain[0]), at: 0) }
         // The columns that stay as they were keep their children.
         var kept = 0
         while kept < min(chain.count, columns.count), chain[kept] == columns[kept] { kept += 1 }
-        columnChildren = Array(columnChildren.prefix(kept)) + chain.dropFirst(kept).map(tree.children(of:))
+        let showsHidden = showsHidden
+        columnChildren = Array(columnChildren.prefix(kept))
+            + chain.dropFirst(kept).map { Self.visible(tree.children(of: $0), in: tree, showsHidden: showsHidden) }
         columns = chain
     }
 
@@ -166,8 +216,53 @@ public struct RestoreBrowser: Sendable {
     /// Ticks or unticks an entry. One that can’t be ticked by itself (`BackupTree.canTick`) is left as it is.
     public mutating func toggle(_ node: Node) {
         guard let tree, node != BackupTree.root, Self.isNode(node, in: tree), tree.canTick(node) else { return }
+        let before = ticks
         ticks.set(node, ticked: ticks.state(of: node, in: tree) != .ticked, in: tree)
+        guard ticks != before else { return }
+        // The highest entry on the way down to this one that is ticked before or after: every box that changed is
+        // inside it or on the way down to it (a roll-up ticks the folder above; unticking inside a ticked folder makes
+        // it give way), so the columns redraw those rows and no others.
+        var top = node
+        var current = node
+        while true {
+            if before.isRoot(current) || ticks.isRoot(current) { top = current }
+            if current == BackupTree.root { break }
+            current = tree.parent(of: current)
+        }
+        tickChange = TickChange(count: tickChange.count + 1, top: top)
         refreshSelection()
+    }
+
+    /// The newest change of the ticks: `count` goes up by one with each, so a view that saw the one before knows that
+    /// only `top` changed (`redraws(after:)`); one that missed some redraws what it shows.
+    public struct TickChange: Sendable, Equatable {
+        public var count: Int
+        public var top: Node?
+    }
+
+    /// What a column redraws.
+    public enum Redraw: Sendable, Equatable {
+        /// Every row (the column's folder is inside what changed): a view redraws only those on screen.
+        case all
+        /// The one row on the way down to what changed.
+        case row(Int)
+    }
+
+    /// The rows of the open columns, by column, whose box may have changed when the ticks changed at or under `top`
+    /// (`TickChange.top`): the row on the way down to it in each column above it, every row in a column inside it.
+    public func redraws(after top: Node) -> [Int: Redraw] {
+        guard let tree else { return [:] }
+        var redraws: [Int: Redraw] = [:]
+        for (column, folder) in columns.enumerated() {
+            if folder == top || tree.isInside(folder, top) {
+                redraws[column] = .all
+            } else if tree.isInside(top, folder) {
+                var child = top
+                while tree.parent(of: child) != folder { child = tree.parent(of: child) }
+                if let row = children(inColumn: column).firstIndex(of: child) { redraws[column] = .row(row) }
+            }
+        }
+        return redraws
     }
 
     /// "3 items ticked, 1.2 GB": every entry the ticks cover, folders and what is in them.
@@ -273,8 +368,14 @@ public struct RestoreBrowser: Sendable {
         public var isOpen: Bool
         /// In search results, the folder it is in ("~/Documents"). Nil in the columns.
         public var folder: String?
+        /// Its name begins with a dot (`BackupTree.isHidden`): shown dimmed, as Finder does, and said.
+        public var isHidden: Bool
+        /// The row's tooltip: "Hidden item" and why there is no tick box, as they apply. Nil when neither does.
+        public var help: String?
         public var accessibilityLabel: String
     }
+
+    public static let hiddenItemText = "Hidden item"
 
     public static let cantTickReason =
         "This name holds a character restic’s command line can’t carry safely. Tick the folder it’s in to restore it."
@@ -289,7 +390,7 @@ public struct RestoreBrowser: Sendable {
         guard let tree, node != BackupTree.root, Self.isNode(node, in: tree) else {
             return Row(
                 id: node, name: "", kind: .other, size: nil, modified: nil, tick: .clear, canTick: false,
-                cantTickReason: nil, isOpen: false, folder: nil, accessibilityLabel: "")
+                cantTickReason: nil, isOpen: false, folder: nil, isHidden: false, help: nil, accessibilityLabel: "")
         }
         let entry = tree.entry(node)
         let name = Self.shown(entry.name)
@@ -298,8 +399,10 @@ public struct RestoreBrowser: Sendable {
         let tick = ticks.state(of: node, in: tree)
         let canTick = tree.canTick(node)
         let isOpen = node == chosenFile || columns.dropFirst().contains(node)
+        let isHidden = tree.isHidden(node)
         var label = [name, Self.kindWord(entry.kind)]
         if let size { label.append(size) }
+        if isHidden { label.append("hidden") }
         if canTick {
             switch tick {
             case .ticked: label.append("ticked")
@@ -309,10 +412,12 @@ public struct RestoreBrowser: Sendable {
         } else {
             label.append(tick == .ticked ? "restored with its folder" : "can’t be ticked by itself")
         }
+        let reason = canTick ? nil : cantTickReason(node, in: tree)
+        let help = [isHidden ? Self.hiddenItemText : nil, reason].compactMap { $0 }
         return Row(
             id: node, name: name, kind: entry.kind, size: size, modified: isFile ? format.modified(entry.modified) : nil,
-            tick: tick, canTick: canTick, cantTickReason: canTick ? nil : cantTickReason(node, in: tree), isOpen: isOpen,
-            folder: nil, accessibilityLabel: label.joined(separator: ", "))
+            tick: tick, canTick: canTick, cantTickReason: reason, isOpen: isOpen, folder: nil, isHidden: isHidden,
+            help: help.isEmpty ? nil : help.joined(separator: " "), accessibilityLabel: label.joined(separator: ", "))
     }
 
     /// An entry that can't be ticked by itself: its own name is the trouble when its folder can be ticked, and a folder
@@ -385,12 +490,22 @@ public struct RestoreBrowser: Sendable {
         tree.search(text, limit: searchLimit + 1)
     }
 
+    /// `search`, leaving out what is hidden while hidden items aren't shown, stopping when `isCancelled` says the
+    /// search is no longer wanted, and saying what it cost (`searchLogLine`).
+    public static func search(
+        _ tree: BackupTree, _ text: String, includingHidden: Bool, isCancelled: () -> Bool = { false }
+    ) -> BackupTree.Scan {
+        tree.scan(for: text, limit: searchLimit + 1, includingHidden: includingHidden, isCancelled: isCancelled)
+    }
+
     /// A search's answer. Taken only when it is for the text in the field now and the backup shown.
     public mutating func searchFound(_ nodes: [Node], for text: String, in snapshotID: String) {
-        guard tree != nil, snapshotID == self.snapshotID, isSearching, Self.trimmed(text) == Self.trimmed(searchText)
+        guard let tree, snapshotID == self.snapshotID, isSearching, Self.trimmed(text) == Self.trimmed(searchText)
         else { return }
-        searchResults = Array(nodes.prefix(Self.searchLimit))
-        searchCapped = nodes.count > Self.searchLimit
+        // A search asked for before hidden items went: taken without them.
+        let shown = showsHidden ? nodes : nodes.filter { !tree.isConcealed($0) }
+        searchResults = Array(shown.prefix(Self.searchLimit))
+        searchCapped = shown.count > Self.searchLimit
     }
 
     public var searchCappedText: String? {
@@ -425,16 +540,48 @@ public struct RestoreBrowser: Sendable {
 
     // MARK: Words
 
-    /// The line in place of the columns while the contents are read. Nil once they aren't being read. Progress for
-    /// another backup (a read the setting started) says nothing about this one.
+    /// The line in place of the columns while the contents are read. Nil once they aren't being read.
     public func progressText(_ indexing: IndexProgress?) -> String? {
+        readingProgress(indexing)?.text
+    }
+
+    /// While the contents are read: the line, the bar's fraction, and the count behind a percentage.
+    public struct ReadingProgress: Sendable, Equatable {
+        /// "Reading this backup’s contents… 46%", or with the count when there is no total to go by.
+        public var text: String
+        /// For a determinate bar, at most 0.99. Nil without the backup's own count: the bar is indeterminate.
+        public var fraction: Double?
+        /// "644,000 of about 1.4 million items", for the bar's tooltip and VoiceOver value. Nil when the line says it.
+        public var detail: String?
+    }
+
+    /// With the backup's own count (newer backups, read for the window), a percentage, never above 99% until done
+    /// (the count is "about"); past that count, or without one (older backups, reads the setting started), the count.
+    /// Progress for another backup (a read the setting started) says nothing about this one.
+    public func readingProgress(_ indexing: IndexProgress?) -> ReadingProgress? {
         guard case .reading = contents else { return nil }
         let lead = "Reading this backup’s contents…"
-        guard let indexing, indexing.snapshotID == snapshotID, indexing.read > 0 else { return lead }
-        if let expected = indexing.expected, expected >= indexing.read {
-            return "\(lead) \(RestoreText.number(indexing.read, locale: locale)) of about \(about(expected)) items"
+        guard let indexing, indexing.snapshotID == snapshotID, indexing.read > 0 else {
+            return ReadingProgress(text: lead, fraction: nil, detail: nil)
         }
-        return "\(lead) \(RestoreText.count(indexing.read, locale: locale))"
+        if let expected = indexing.expected, expected >= indexing.read {
+            let percent = min(99, indexing.read * 100 / expected)
+            return ReadingProgress(
+                text: "\(lead) \(percent)%", fraction: Double(percent) / 100,
+                detail: "\(RestoreText.number(indexing.read, locale: locale)) of about \(about(expected)) items")
+        }
+        return ReadingProgress(text: "\(lead) \(RestoreText.count(indexing.read, locale: locale))", fraction: nil, detail: nil)
+    }
+
+    /// Owner's hand check (9 Dec 2026): the setting is in Settings ▸ General, where nobody browsing thinks to look.
+    public static let settingPointer =
+        "To have new backups ready to browse as soon as they finish, turn on “\(SettingsGeneral.keepNewBackupsReadyTitle)” in Settings ▸ General."
+
+    /// The pointer to the setting, under the progress line while the contents are read, only while the setting is
+    /// off. Nil when the agent hasn't said what it is (an older agent).
+    public func settingPointer(keepNewBackupsReady: Bool?) -> String? {
+        guard case .reading = contents, keepNewBackupsReady == false else { return nil }
+        return Self.settingPointer
     }
 
     /// The backup's own count, which is "about": two figures ("85,000"), or millions to one decimal ("1.4 million").
@@ -458,5 +605,57 @@ public struct RestoreBrowser: Sendable {
     /// The agent said the index was in place but the app couldn't open it (removed or damaged since).
     public static func sentence(for error: SnapshotIndexError) -> String {
         "Restorey couldn’t open what it read of this backup’s contents."
+    }
+
+    // MARK: The contents kept for reopening
+
+    /// The most recently built tree, kept for as long as the app runs, so reopening the same backup is instant and
+    /// asks the agent nothing. One at most (a home folder's is about 100 MB): another backup's replaces it, and the
+    /// app drops it when macOS warns of memory pressure. Keyed by plan and backup: two plans on one repository share
+    /// backup IDs. The names stay in the app's memory while it is kept (README, what the encryption doesn't cover).
+    public struct KeptContents: Sendable {
+        private var kept: (planID: UUID, snapshotID: String, tree: BackupTree)?
+
+        public init() {}
+
+        public func tree(planID: UUID, snapshotID: String) -> BackupTree? {
+            guard let kept, kept.planID == planID, kept.snapshotID == snapshotID else { return nil }
+            return kept.tree
+        }
+
+        public mutating func keep(_ tree: BackupTree, planID: UUID, snapshotID: String) {
+            kept = (planID, snapshotID, tree)
+        }
+
+        public mutating func drop() {
+            kept = nil
+        }
+    }
+
+    // MARK: The app's log
+
+    /// How long a search took and how many entries it looked at, for the app's log. Never the text searched for:
+    /// names in a backup are private.
+    public static func searchLogLine(_ scan: BackupTree.Scan, seconds: Double) -> String {
+        scan.cancelled
+            ? "Restore Files: a search stopped early, replaced by a newer one, after scanning \(scan.scanned) entries in \(Self.seconds(seconds)) s"
+            : "Restore Files: a search scanned \(scan.scanned) entries in \(Self.seconds(seconds)) s and found \(scan.nodes.count)"
+    }
+
+    /// How long each stage of opening a backup's contents took, for the app's log: the agent's reply (it reads or
+    /// decrypts the listing and sends it), decompressing and parsing it, and building the tree.
+    public static func contentsLogLine(
+        replySeconds: Double, bytes: Int, parseSeconds: Double, buildSeconds: Double, entries: Int
+    ) -> String {
+        "Restore Files: a backup’s contents opened: the agent’s reply \(seconds(replySeconds)) s (\(bytes) bytes), "
+            + "decompress and parse \(seconds(parseSeconds)) s, tree build \(seconds(buildSeconds)) s, \(entries) entries"
+    }
+
+    public static let keptContentsLogLine =
+        "Restore Files: a backup’s contents opened from those kept in memory, without asking the agent"
+
+    /// Seconds to the millisecond, the same on every Mac (the log isn't read in the user's locale).
+    private static func seconds(_ value: Double) -> String {
+        String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 }

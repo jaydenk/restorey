@@ -40,6 +40,20 @@ All notable changes to Restorey are listed here. The format follows
 - The list of backups in Restore Files no longer waits for a running backup: it arrives in a few seconds whatever
   else is running, and a list the window has already had shows at once while it is checked for newer backups.
 - The restic commands in Restore Files are under "Show restic Commands". They, and the recovery kit, are unchanged.
+- Restore Files' columns are macOS's own column browser, so they look, scroll and resize as Finder's, and the keys are
+  Finder's: arrows within and between columns, type-to-select, Space to tick, Return into a folder. Each row shows the
+  system's icon for its kind or file type, and a click on its tick box ticks without opening the folder. Before, the
+  columns were hand-built: the left and right arrows did nothing, and they could be scrolled sideways past the end.
+- While a backup's contents are read, Restore Files shows a progress bar and a percentage when the backup gave its own
+  count (the count is the bar's tooltip), and points to "Keep new backups ready to browse" in Settings ▸ General, with
+  a button to open it, while that is off.
+- Hidden items (names beginning with a dot) are shown dimmed with the tooltip "Hidden item", and "Show hidden items"
+  beside the search field leaves them out of the columns and the search. Ticking a folder still restores them.
+- The backup opened most recently in Restore Files is kept in memory while the app runs, so reopening it is instant
+  and asks the background process nothing; it is given back when macOS runs short of memory.
+- A search in Restore Files that more typing has overtaken stops at once instead of running to the end, and a spinner
+  shows by the field while one runs. How long each search took (never its text) and each stage of opening a backup's
+  contents go to the app's log.
 
 ### Fixed
 

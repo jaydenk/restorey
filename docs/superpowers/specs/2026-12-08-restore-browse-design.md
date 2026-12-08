@@ -152,6 +152,8 @@ encrypted where a plain file in Caches is not: any program running as the user c
   for the setting.
 - What it doesn't protect against: a program that can read Restorey's Keychain items (Restorey itself, or code
   running inside it), and the names held in the app's memory while the window browses them.
+  *As built (9 Dec 2026):* and, since the most recent backup's tree is kept so reopening it is instant, that backup's
+  names for as long as the app runs.
 
 ### Reading a backup's contents
 
@@ -163,6 +165,8 @@ like the list of backups, streamed straight into the compact file without holdin
   *As built (8 Dec 2026):* a read the advanced setting starts carries no total either (the backup's own summary has
   no folder count, and the file count alone would be passed), so it shows the count alone. The total is rounded as
   "about" ("about 85,000", "about 1.4 million"); a count that passes it shows alone.
+  *As built (9 Dec 2026):* with a total the line is a percentage over a determinate bar, the count its tooltip
+  (see "The window").
 - One index is read at a time across the whole process. A request from the window comes first: it stops a read the
   advanced setting started for another backup, and that one is read afterwards.
 - It starts when a backup is chosen in the window (so the newest of this plan's, when the window opens) and stops if
@@ -241,6 +245,36 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
   first, so ticks far over the limit cost nothing and a render never builds paths.
 - A browser no backup has been asked about isn't "reading". The window asks for the contents again whenever the plan
   or the backup chosen changes (keyed on both): two plans on one repository can have the same backup chosen.
+
+*As built (9 Dec 2026, after the owner's hand check of 8–9 Dec):*
+
+- **The columns are AppKit's `NSBrowser`** (`App/RestoreColumnsView.swift`), item-based, wrapped for SwiftUI: the
+  hand-built SwiftUI lists didn't look like macOS's, scrolled sideways past the end and ignored left and right. Its
+  rows are cells (NSBrowser has no view-based rows), drawn by an `NSBrowserCell` subclass: a system three-state
+  checkbox, the system's icon (`NSWorkspace.icon(for: UTType)`: a folder, or the type the name's extension says, never
+  a file on disk), the name and a file's size and date. A click on the box ticks without choosing the row (the browser
+  claims that click in `hitTest`); Space ticks the row chosen and Return goes into it as the right arrow does (a local
+  key monitor while the browser has the keys; Space ticks even after typed letters, as Finder's Space is Quick Look).
+  `RestoreBrowser` stays the one source of truth: the browser reads each shown folder's entries from it
+  (`visibleChildren`), keeping items only for the folders on screen, and a tick redraws only the rows on the way down
+  to the highest entry whose box changed and the rows inside it (`TickChange`, `redraws(after:)`), never the whole
+  browser. The tooltip ("Hidden item", why there is no box) comes from one tooltip area whose owner looks up the row.
+- **Hidden items**: a name beginning with "." is hidden (`BackupTree.isHidden`); hidden rows are dimmed, with the
+  tooltip "Hidden item" and "hidden" in the VoiceOver label. "Show hidden items" (on by default, for the window's
+  lifetime) leaves them, and everything inside a hidden folder (`isConcealed`), out of the columns and search; a folder
+  open inside a hidden one closes back to the folder above it, and a note says ticking a folder still restores them.
+  Ticks and totals are unchanged.
+- **Progress**: with the backup's own count, "Reading this backup’s contents… 46%" over a determinate bar (rounded
+  down, at most 99% until done), the count as the bar's tooltip and VoiceOver value; past the count, or without one,
+  the count with an indeterminate bar, as before. While "Keep new backups ready to browse" is off, a line under it says
+  where to turn it on, with Open Settings… (Settings at General).
+- **Search** stops early when a newer one replaces it (`BackupTree.scan` asks `isCancelled` every 4,096 entries), a
+  spinner shows by the field while one runs, and each search's time and the entries it scanned go to the app's log,
+  never its text. The 250 ms pause in typing is unchanged.
+- **Reopening**: the most recently built tree is kept in the app's memory for its lifetime beside the kept lists of
+  backups (`RestoreBrowser.KeptContents`, keyed by plan and backup, one at most), replaced by the next backup's and
+  dropped on a memory-pressure warning (`DispatchSource.makeMemoryPressureSource`); reopening that backup asks the
+  agent nothing. The agent's reply, decompress and parse, and the tree build are each timed in the app's log.
 
 ### Restoring what is ticked
 

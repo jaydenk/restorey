@@ -437,18 +437,59 @@ struct RestoreBrowserTests {
         let text = { browser.progressText($0) }
         #expect(text(nil) == "Reading this backup’s contents…")
         #expect(text(progress(0, of: 1_400_000)) == "Reading this backup’s contents…")
-        #expect(text(progress(640_000, of: 1_400_000)) == "Reading this backup’s contents… 640,000 of about 1.4 million items")
+        // With the backup's own count, a percentage (owner's hand check, 9 Dec 2026).
+        #expect(text(progress(640_000, of: 1_400_000)) == "Reading this backup’s contents… 45%")
+        #expect(text(progress(644_000, of: 1_400_000)) == "Reading this backup’s contents… 46%")
         #expect(text(progress(640_000, of: nil)) == "Reading this backup’s contents… 640,000 items")
         #expect(text(progress(1, of: nil)) == "Reading this backup’s contents… 1 item")
-        #expect(text(progress(1_000, of: 85_321)) == "Reading this backup’s contents… 1,000 of about 85,000 items")
-        #expect(text(progress(1_000, of: 2_000_000)) == "Reading this backup’s contents… 1,000 of about 2 million items")
-        #expect(text(progress(40, of: 57)) == "Reading this backup’s contents… 40 of about 57 items")
-        // Past the backup's own count (it is "about"): the count alone.
+        #expect(text(progress(1_000, of: 85_321)) == "Reading this backup’s contents… 1%")
+        #expect(text(progress(40, of: 57)) == "Reading this backup’s contents… 70%")
+        // Never 100% until it is done: the count is "about".
+        #expect(text(progress(1_400_000, of: 1_400_000)) == "Reading this backup’s contents… 99%")
+        #expect(text(progress(1_399_999, of: 1_400_000)) == "Reading this backup’s contents… 99%")
+        // Past the backup's own count: the count alone.
         #expect(text(progress(1_500_000, of: 1_400_000)) == "Reading this backup’s contents… 1,500,000 items")
         // Another backup's read (the setting's) says nothing about this one.
         #expect(text(progress(640_000, of: nil, id: Self.b)) == "Reading this backup’s contents…")
         browser.arrived(Self.treeA, for: Self.a)
         #expect(text(progress(640_000, of: nil)) == nil)
+    }
+
+    /// The bar is determinate only with the backup's own count, and the count itself is its tooltip and VoiceOver value.
+    @Test func theProgressBarAndItsCount() throws {
+        var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
+        browser.backupChanged(to: Self.a)
+        let known = try #require(browser.readingProgress(progress(644_000, of: 1_400_000)))
+        #expect(known.fraction == 0.46)
+        #expect(known.detail == "644,000 of about 1.4 million items")
+        let full = try #require(browser.readingProgress(progress(1_400_000, of: 1_400_000)))
+        #expect(full.fraction == 0.99)
+        #expect(try #require(browser.readingProgress(progress(1_000, of: 85_321))).detail == "1,000 of about 85,000 items")
+        #expect(try #require(browser.readingProgress(progress(1_000, of: 2_000_000))).detail == "1,000 of about 2 million items")
+        #expect(try #require(browser.readingProgress(progress(40, of: 57))).detail == "40 of about 57 items")
+        // No count to go by: an indeterminate bar, and the line says the count.
+        for unknown in [nil, progress(0, of: 1_400_000), progress(640_000, of: nil), progress(1_500_000, of: 1_400_000)] {
+            let line = try #require(browser.readingProgress(unknown))
+            #expect(line.fraction == nil)
+            #expect(line.detail == nil)
+        }
+        browser.arrived(Self.treeA, for: Self.a)
+        #expect(browser.readingProgress(progress(1, of: 2)) == nil)
+    }
+
+    /// Owner's hand check: the setting that keeps backups ready to browse is pointed at while a backup is read, and only
+    /// while it is off.
+    @Test func whileReadingItPointsAtTheSettingWhenItIsOff() {
+        var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
+        #expect(browser.settingPointer(keepNewBackupsReady: false) == nil)
+        browser.backupChanged(to: Self.a)
+        #expect(browser.settingPointer(keepNewBackupsReady: false)
+            == "To have new backups ready to browse as soon as they finish, turn on “Keep new backups ready to browse” in Settings ▸ General.")
+        #expect(browser.settingPointer(keepNewBackupsReady: true) == nil)
+        // An agent that hasn't said what the setting is: nothing pointed at.
+        #expect(browser.settingPointer(keepNewBackupsReady: nil) == nil)
+        browser.arrived(Self.treeA, for: Self.a)
+        #expect(browser.settingPointer(keepNewBackupsReady: false) == nil)
     }
 
     @Test func whenTheContentsCantBeReadItSaysWhyAndOffersThePath() {
@@ -541,5 +582,173 @@ struct RestoreBrowserTests {
         browser.backupChanged(to: Self.b)
         #expect(browser.searchResults == nil)
         #expect(browser.searchText == "notes")
+    }
+    // MARK: Hidden items (owner's hand check, 9 Dec 2026)
+
+    /// /Users/k/{.config/{app/settings.json}, .zshrc, Documents/{.DS_Store, notes.txt}}
+    private static let dotted = BackupTree(entries: [
+        entry(1, "Users"),
+        entry(2, "k"),
+        entry(3, ".config"),
+        entry(4, "app"),
+        entry(5, "settings.json", .file, size: 7),
+        entry(3, ".zshrc", .file, size: 3),
+        entry(3, "Documents"),
+        entry(4, ".DS_Store", .file, size: 6),
+        entry(4, "notes.txt", .file, size: 4),
+    ])
+
+    @Test func aHiddenItemIsShownMarkedByDefault() throws {
+        var browser = ready(Self.dotted)
+        #expect(browser.showsHidden)
+        #expect(names(browser, column: 2) == [".config", ".zshrc", "Documents"])
+        let zshrc = try row("/Users/k/.zshrc", browser)
+        #expect(zshrc.isHidden)
+        #expect(zshrc.help == "Hidden item")
+        #expect(zshrc.accessibilityLabel == ".zshrc, file, 3 B, hidden, not ticked")
+        let documents = try row("/Users/k/Documents", browser)
+        #expect(!documents.isHidden)
+        #expect(documents.help == nil)
+        #expect(browser.hiddenNote == nil)
+        // Inside a hidden folder, a name without a dot isn't marked itself.
+        browser.open(try node("/Users/k/.config/app", browser))
+        #expect(!(try row("/Users/k/.config/app", browser)).isHidden)
+    }
+
+    @Test func hiddenItemsCanBeLeftOutOfTheColumnsWithANote() throws {
+        var browser = ready(Self.dotted)
+        browser.open(try node("/Users/k/Documents/.DS_Store", browser))
+        browser.showsHidden = false
+        #expect(names(browser, column: 2) == ["Documents"])
+        #expect(browser.visibleChildren(of: try node("/Users/k", browser)).count == 1)
+        // The file chosen was hidden: its folder stays open, the file no longer chosen.
+        #expect(columnPaths(browser) == ["/", "/Users", "/Users/k", "/Users/k/Documents"])
+        #expect(browser.chosenFile == nil)
+        #expect(names(browser, column: 3) == ["notes.txt"])
+        #expect(browser.hiddenNote == "Hidden items aren’t shown. Ticking a folder still restores the hidden items inside it.")
+        // Opening something inside a hidden folder (a place carried from before) opens the folder above it instead.
+        browser.open(try node("/Users/k/.config/app/settings.json", browser))
+        #expect(columnPaths(browser) == ["/", "/Users", "/Users/k"])
+        browser.showsHidden = true
+        #expect(names(browser, column: 2) == [".config", ".zshrc", "Documents"])
+        #expect(browser.hiddenNote == nil)
+    }
+
+    @Test func aFolderOpenInsideAHiddenOneClosesWhenHiddenItemsGo() throws {
+        var browser = ready(Self.dotted)
+        browser.open(try node("/Users/k/.config/app", browser))
+        browser.showsHidden = false
+        #expect(columnPaths(browser) == ["/", "/Users", "/Users/k"])
+    }
+
+    @Test func tickingAFolderStillCoversItsHiddenItemsAndTheTotalsCountThem() throws {
+        var browser = ready(Self.dotted)
+        browser.showsHidden = false
+        browser.toggle(try node("/Users/k/Documents", browser))
+        // Documents and both files in it, .DS_Store included.
+        #expect(browser.summary == "3 items ticked, 10 B")
+        browser.showsHidden = true
+        #expect(try row("/Users/k/Documents/.DS_Store", browser).tick == .ticked)
+    }
+
+    @Test func searchLeavesOutHiddenItemsWhenTheyArentShown() throws {
+        var browser = ready(Self.dotted)
+        let tree = try #require(browser.tree)
+        browser.searchText = "s"
+        #expect(RestoreBrowser.search(tree, "s", includingHidden: true).nodes.count == 6)
+        browser.showsHidden = false
+        let scan = RestoreBrowser.search(tree, "s", includingHidden: browser.showsHidden)
+        #expect(scan.nodes.map { tree.entry($0).name } == ["Users", "Documents", "notes.txt"])
+        // Results that were asked for before hidden items went are taken without them.
+        browser.searchFound(RestoreBrowser.search(tree, "s", includingHidden: true).nodes, for: "s", in: Self.a)
+        #expect(browser.searchRows(format: format).map(\.name) == ["Users", "Documents", "notes.txt"])
+    }
+
+    // MARK: What a tick redraws
+
+    /// A tick changes the rows on the way down to the highest entry whose box changed, and everything shown inside it:
+    /// the columns redraw only those, never the whole browser.
+    @Test func aTickRedrawsTheRowsOnTheWayDownAndInsideWhatChanged() throws {
+        var browser = ready()
+        browser.open(try node("/Users/k/Documents/FabFilter", browser))
+        let before = browser.tickChange.count
+        browser.toggle(try node("/Users/k/Documents/notes.txt", browser))
+        #expect(browser.tickChange.count == before + 1)
+        let top = try #require(browser.tickChange.top)
+        #expect(top == (try node("/Users/k/Documents/notes.txt", browser)))
+        // Columns: / (Users at 0), /Users (k at 0), /Users/k (Documents at 0), Documents (notes.txt at 1), FabFilter.
+        #expect(browser.redraws(after: top) == [0: .row(0), 1: .row(0), 2: .row(0), 3: .row(1)])
+
+        // b.ffp then a.ffp: FabFilter rolls up, so everything shown inside it redraws.
+        browser.toggle(try node("/Users/k/Documents/FabFilter/a.ffp", browser))
+        browser.toggle(try node("/Users/k/Documents/FabFilter/b.ffp", browser))
+        let rolled = try #require(browser.tickChange.top)
+        #expect(rolled == (try node("/Users/k/Documents/FabFilter", browser)))
+        #expect(browser.redraws(after: rolled) == [0: .row(0), 1: .row(0), 2: .row(0), 3: .row(0), 4: .all])
+
+        // Unticking one file of the ticked FabFilter: FabFilter gives way, so everything inside it again.
+        browser.toggle(try node("/Users/k/Documents/FabFilter/a.ffp", browser))
+        #expect(browser.tickChange.top == rolled)
+    }
+
+    @Test func aTickElsewhereRedrawsOnlyTheColumnsItTouches() throws {
+        var browser = ready()
+        browser.open(try node("/Users/k/Music/sub", browser))
+        // From search: a file under Documents, while the columns show Music/sub.
+        browser.toggle(try node("/Users/k/Documents/notes.txt", browser))
+        let top = try #require(browser.tickChange.top)
+        #expect(browser.redraws(after: top) == [0: .row(0), 1: .row(0), 2: .row(0)])
+        // Ticking everything redraws every column.
+        var all = ready()
+        all.toggle(try node("/Users", all))
+        all.toggle(try node("/Volumes", all))
+        #expect(all.tickChange.top == BackupTree.root)
+        #expect(all.redraws(after: BackupTree.root) == [0: .all, 1: .all, 2: .all])
+    }
+
+    @Test func aBoxThatCantChangeRedrawsNothing() throws {
+        var browser = ready()
+        let before = browser.tickChange
+        browser.toggle(try node("/Users/k/bad\nname", browser))
+        #expect(browser.tickChange == before)
+    }
+
+    // MARK: The contents kept for reopening
+
+    @Test func oneBackupsContentsAreKeptForReopening() {
+        var kept = RestoreBrowser.KeptContents()
+        let plan = UUID(), other = UUID()
+        #expect(kept.tree(planID: plan, snapshotID: Self.a) == nil)
+        kept.keep(Self.treeA, planID: plan, snapshotID: Self.a)
+        #expect(kept.tree(planID: plan, snapshotID: Self.a)?.count == Self.treeA.count)
+        // Kept by plan and backup: two plans on one repository share backup IDs.
+        #expect(kept.tree(planID: other, snapshotID: Self.a) == nil)
+        #expect(kept.tree(planID: plan, snapshotID: Self.b) == nil)
+        // One at most: another backup's replaces it.
+        kept.keep(Self.treeB, planID: plan, snapshotID: Self.b)
+        #expect(kept.tree(planID: plan, snapshotID: Self.a) == nil)
+        #expect(kept.tree(planID: plan, snapshotID: Self.b)?.count == Self.treeB.count)
+        kept.drop()
+        #expect(kept.tree(planID: plan, snapshotID: Self.b) == nil)
+    }
+
+    // MARK: The app's log
+
+    /// Timings go to the app's log so they can be measured on the owner's Mac; never the text searched for.
+    @Test func theLogSaysHowLongASearchTookButNotWhatWasSearchedFor() {
+        let done = BackupTree.Scan(nodes: [1, 2, 3], scanned: 1_400_000, cancelled: false)
+        #expect(RestoreBrowser.searchLogLine(done, seconds: 0.0623)
+            == "Restore Files: a search scanned 1400000 entries in 0.062 s and found 3")
+        let stopped = BackupTree.Scan(nodes: [], scanned: 8192, cancelled: true)
+        #expect(RestoreBrowser.searchLogLine(stopped, seconds: 0.0011)
+            == "Restore Files: a search stopped early, replaced by a newer one, after scanning 8192 entries in 0.001 s")
+    }
+
+    @Test func theLogSaysHowLongEachStageOfOpeningABackupTook() {
+        #expect(RestoreBrowser.contentsLogLine(
+            replySeconds: 0.1234, bytes: 21_000_000, parseSeconds: 1.5, buildSeconds: 0.25, entries: 1_400_000)
+            == "Restore Files: a backup’s contents opened: the agent’s reply 0.123 s (21000000 bytes), decompress and parse 1.500 s, tree build 0.250 s, 1400000 entries")
+        #expect(RestoreBrowser.keptContentsLogLine
+            == "Restore Files: a backup’s contents opened from those kept in memory, without asking the agent")
     }
 }

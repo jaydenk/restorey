@@ -1723,25 +1723,44 @@ isn't needed to restore, so answering the menu's "Add Check-In URL…" never sto
 **Restore Files…** in the menu restores from a backup without Terminal. Choose a backup from the list headed "Backup
 to restore" (described below), then tick what you want under "What to restore", which shows that backup's contents:
 
-- **Columns, as in Finder.** It opens at your home folder when the backup holds it (otherwise at the top), with the
-  columns above it there to go up; choosing a folder shows what is in it in the next column. Each row has a tick box,
-  a name and, for a file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). The arrow keys move
-  through the columns, Space ticks and Return opens a folder.
+- **Columns, as in Finder.** They are macOS's own column browser, so they look, scroll and resize as Finder's do
+  (drag a column's edge to widen it). It opens at your home folder when the backup holds it (otherwise at the top),
+  with the columns above it there to go up; choosing a folder shows what is in it in the next column. Each row has a
+  tick box, the system's icon for its kind (a folder, or the file type its name's extension says), the name and, for a
+  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). Clicking a tick box ticks without
+  choosing the row or opening the folder. The keys are Finder's: up and down arrows within a column, right arrow (or
+  Return) into the folder chosen, left arrow back to the folder above, and typing a name's first letters jumps to it;
+  Space ticks or unticks the row chosen.
+- **Hidden items** (a name beginning with a dot, such as `.zshrc` or `.config`, which Finder hides) are shown, since a
+  restore shouldn't conceal what a backup holds, but dimmed as Finder dims them, with the tooltip "Hidden item" (and
+  "hidden" for VoiceOver). Untick "Show hidden items" beside the search field to leave them out of the columns and the
+  search while the window is open; a line under the browser then says that ticking a folder still restores the hidden
+  items inside it, and the count of what is ticked still includes them.
 - **Ticks.** Ticking a folder ticks everything in it. A folder's box is ticked, clear, or mixed (a dash) when only some
   of what is inside is ticked, and a folder whose every item is ticked reads as the folder ticked. Ticking the
   backup's top is everything. Beside the search field a line counts what the ticks cover, folders and what is in them,
   and its size ("3 items ticked, 1.2 GB", or "Nothing ticked").
 - **Search this backup** lists the entries of the chosen backup whose name contains the text, ignoring capitals and
-  accents, each with the folder it is in ("~/Documents"). Rows can be ticked there; Return, a double-click or Show in
+  accents, each with the folder it is in ("~/Documents"); a small spinner by the field shows while it searches, and a
+  search overtaken by more typing stops at once. Rows can be ticked there; Return, a double-click or Show in
   Folder shows the item in the columns. Past 500 matches it says "Showing the first 500 matches. Type more of the name
   to narrow them."
 - **While a backup's contents are being read**, the first time it is chosen (about a minute for a home folder), a
-  line takes the columns' place: "Reading this backup’s contents… 640,000 of about 1.4 million items" (an older
-  backup, which carries no count of its own, shows the count read so far). Under it is the path field, so a restore
+  progress bar and a line take the columns' place: "Reading this backup’s contents… 46%" (never 100% until it is done,
+  since the backup's own count is approximate), with the count ("644,000 of about 1.4 million items") as the bar's
+  tooltip and VoiceOver value. An older backup, which carries no count of its own, or one that passes its count, shows
+  the count read so far with a moving bar. While "Keep new backups ready to browse" (below) is off, a line under it
+  says where to turn it on, with Open Settings…, which opens Settings at General. Under that is the path field, so a restore
   never waits: type a folder's or file's full path (Choose… picks it on this Mac; type the path it had when it was
   backed up if it has since gone), or `/` for everything in the backup. The same field shows, with the sentence for
   why and Try Again, when the contents can't be read (the repository can't be reached, the background process is
-  winding down for an update). Once read, a backup opens at once every time after.
+  winding down for an update). Once read, a backup opens quickly every time after: the background process sends its
+  listing in a fraction of a second, and the app decompresses it and builds what the browser shows (a few seconds for
+  a home folder in a development build, much less in a release). The most recent backup opened is also kept in the
+  app's memory while the app runs (one backup at most, about 100 MB for a home folder; given back when macOS runs short
+  of memory), so reopening it is instant and asks the background process nothing. How long each stage took, and how
+  long each search took and how many entries it looked at (never what was searched for), go to the app's log
+  (`app.log`).
 - **Choosing another backup** keeps the place in the columns and the ticks where the new backup has the same paths,
   and drops those it hasn't, saying so ("2 ticked items aren’t in this backup, so they were left out.").
 - **A name restic's command line can't carry safely** (one holding a control character, such as a line break) has no
@@ -1802,7 +1821,8 @@ cut short, reordered, altered or copied from another backup or plan fails to ope
 background process opens a listing: the app asks it for a backup's contents and gets them back, and never reads the
 key itself (though it could: the app and the background process share a Keychain access group). The key isn't in the recovery kit (a lost key costs only reading the backups again) and goes with
 the plan. Encryption doesn't protect the listings from a program that can read Restorey's Keychain items (Restorey
-itself, or code running inside it), nor the names in the app's memory while the window shows them.
+itself, or code running inside it), nor the names in the app's memory: while the window shows them, and, for the most
+recent backup opened, for as long as the app runs (kept so reopening it is instant).
 
 **Keep new backups ready to browse**, an advanced switch in Settings ▸ General (off by default, for every plan),
 reads each backup's contents as soon as the backup and its tidy-up have ended, after restic's lock is released, so the

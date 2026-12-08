@@ -22,6 +22,9 @@ public struct BackupTree: Sendable {
     /// Whether the entry can be named to restic by itself: its own name and every folder's above it are ones restic's
     /// command line carries (`canTick`). Worked out once here, since a row asks for every entry it shows.
     private let tickable: [Bool]
+    /// Whether the entry is hidden or inside a hidden folder (`isConcealed`), worked out in the same pass: with hidden
+    /// items not shown, search leaves these out, since showing one would need a hidden folder open in the columns.
+    private let concealed: [Bool]
 
     public var count: Int { index.count }
 
@@ -37,6 +40,7 @@ public struct BackupTree: Sendable {
         var ends = [Node](repeating: 0, count: count)
         var bytesBefore = [Int64](repeating: 0, count: count + 1)
         var tickable = [Bool](repeating: false, count: count)
+        var concealed = [Bool](repeating: false, count: count)
         // The open folders on the way down to the entry being read, and the newest child seen in each (and at the top).
         var stack: [Node] = []
         var lastChild: [Node] = [-1]
@@ -66,6 +70,7 @@ public struct BackupTree: Sendable {
             bytesBefore[position + 1] = bytesBefore[position] + index.sizes[position]
             // A folder comes before what is in it, so its answer is already here.
             tickable[position] = (parent < 0 || tickable[Int(parent)]) && Self.isSafeName(index.nameBytes(position))
+            concealed[position] = (parent >= 0 && concealed[Int(parent)]) || Self.isHiddenName(index.nameBytes(position))
         }
         for open in stack { ends[Int(open)] = Node(count) }
         self.index = index
@@ -75,6 +80,7 @@ public struct BackupTree: Sendable {
         self.ends = ends
         self.bytesBefore = bytesBefore
         self.tickable = tickable
+        self.concealed = concealed
         self.rootFirst = rootFirst
     }
 
@@ -148,9 +154,25 @@ public struct BackupTree: Sendable {
         return !name.isEmpty
     }
 
+    /// Whether the entry's own name begins with a dot, as Finder takes a hidden file or folder to be. Its row is shown
+    /// dimmed, marked "Hidden item"; ticking rules don't change (a ticked folder covers its hidden contents).
+    public func isHidden(_ node: Node) -> Bool {
+        node != Self.root && Self.isHiddenName(index.nameBytes(Int(node)))
+    }
+
+    /// Hidden, or inside a hidden folder: what can't be seen in the columns while hidden items aren't shown.
+    public func isConcealed(_ node: Node) -> Bool {
+        node != Self.root && concealed[Int(node)]
+    }
+
+    private static func isHiddenName(_ name: ArraySlice<UInt8>) -> Bool {
+        name.first == UInt8(ascii: ".")
+    }
+
     private func end(of node: Node) -> Node { node == Self.root ? Node(count) : ends[Int(node)] }
 
-    private func isInside(_ node: Node, _ ancestor: Node) -> Bool {
+    /// Whether `node` is somewhere inside `ancestor` (not the same entry). Everything is inside the root.
+    public func isInside(_ node: Node, _ ancestor: Node) -> Bool {
         ancestor == Self.root ? node != Self.root : node > ancestor && node < ends[Int(ancestor)]
     }
 
@@ -188,6 +210,9 @@ public struct BackupTree: Sendable {
         public var isEverything: Bool { roots.contains(BackupTree.root) }
         /// How many separate entries a restore would name.
         public var count: Int { roots.count }
+
+        /// Whether `node` is itself one of the entries the ticks are kept as (ticked, and not through a folder above).
+        func isRoot(_ node: Node) -> Bool { roots.contains(node) }
 
         public func state(of node: Node, in tree: BackupTree) -> TickState {
             var current = node
@@ -286,14 +311,51 @@ public struct BackupTree: Sendable {
 
     /// Entries whose name contains `text`, ignoring case and accents, in the backup's order, at most `limit`.
     public func search(_ text: String, limit: Int) -> [Node] {
+        scan(for: text, limit: limit).nodes
+    }
+
+    /// A search's answer, and what it cost: how many entries it looked at, and whether it was stopped (for the app's
+    /// log, which never carries the text searched for).
+    public struct Scan: Sendable, Equatable {
+        public var nodes: [Node]
+        /// Entries whose names were looked at.
+        public var scanned: Int
+        /// Stopped by `isCancelled` before the end: `nodes` are only those found so far.
+        public var cancelled: Bool
+
+        public init(nodes: [Node], scanned: Int, cancelled: Bool) {
+            self.nodes = nodes
+            self.scanned = scanned
+            self.cancelled = cancelled
+        }
+    }
+
+    /// How many entries a scan reads between asks of `isCancelled`: often enough that an obsolete search stops within
+    /// a millisecond or so, seldom enough that asking costs nothing next to reading 1.4 million names.
+    public static let cancellationStride = 4096
+
+    /// `search`, with what it cost. `includingHidden` false leaves out hidden entries and what is inside hidden folders
+    /// (`isConcealed`), counting the limit over what is left. `isCancelled` is asked every `cancellationStride` entries:
+    /// a search the window no longer wants (the text changed) stops there rather than reading every name.
+    public func scan(
+        for text: String, limit: Int, includingHidden: Bool = true, isCancelled: () -> Bool = { false }
+    ) -> Scan {
         let needle = Self.folded(text.trimmingCharacters(in: .whitespaces))
-        guard !needle.isEmpty, limit > 0 else { return [] }
+        guard !needle.isEmpty, limit > 0 else { return Scan(nodes: [], scanned: 0, cancelled: false) }
         let needleBytes = Array(needle.utf8)
         let needleIsASCII = needleBytes.allSatisfy { $0 < 0x80 }
         var found: [Node] = []
         var scratch: [UInt8] = []
+        var scanned = 0
+        var cancelled = false
         index.names.withUnsafeBufferPointer { names in
             for position in 0..<index.count {
+                if position > 0, position % Self.cancellationStride == 0, isCancelled() {
+                    cancelled = true
+                    return
+                }
+                scanned += 1
+                if !includingHidden, concealed[position] { continue }
                 let start = Int(index.nameOffsets[position])
                 let end = Int(index.nameOffsets[position + 1])
                 guard end - start >= 1 else { continue }
@@ -314,7 +376,7 @@ public struct BackupTree: Sendable {
                 }
             }
         }
-        return found
+        return Scan(nodes: found, scanned: scanned, cancelled: cancelled)
     }
 
     private static func folded(_ text: String) -> String {

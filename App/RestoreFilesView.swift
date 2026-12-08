@@ -106,10 +106,7 @@ struct RestoreFilesView: View {
                 case .ready:
                     RestoreBrowserView(model: model)
                 case .reading:
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text(model.contentsProgressText ?? "").explanatoryNote().monospacedDigit()
-                    }
+                    reading
                 case .unavailable:
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         SeverityText(model.browser.unavailableText ?? "", severity: .warning)
@@ -148,6 +145,36 @@ struct RestoreFilesView: View {
                     // restore by accident; with the path field it restores, as before.
                     .keyboardShortcut(model.showsPathField ? .defaultAction : nil)
                     .disabled(!model.canRestore)
+            }
+        }
+    }
+
+    /// While the chosen backup's contents are read: a bar, determinate with a percentage when the backup gave its own
+    /// count (the count itself is the bar's tooltip and VoiceOver value), indeterminate with the count otherwise. Under
+    /// it, while "Keep new backups ready to browse" is off, where to turn it on (owner's hand check, 9 Dec 2026).
+    @ViewBuilder private var reading: some View {
+        let progress = model.contentsProgress
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if let fraction = progress?.fraction {
+                    ProgressView(value: fraction)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            }
+            .accessibilityLabel("Reading this backup’s contents")
+            .accessibilityValue(progress?.detail ?? progress?.text ?? "")
+            .help(progress?.detail ?? "")
+            Text(progress?.text ?? "").explanatoryNote().monospacedDigit()
+                .help(progress?.detail ?? "")
+                .accessibilityHidden(true)
+            if let pointer = model.settingPointer {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(pointer).explanatoryNote().fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Open Settings…") { model.openGeneralSettings() }
+                        .accessibilityHint("Opens Settings at General, where Keep new backups ready to browse is")
+                }
             }
         }
     }

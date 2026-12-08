@@ -1,22 +1,19 @@
 import RestoreyCore
 import SwiftUI
 
-/// The chosen backup's contents in the Restore Files window (design of 8 Dec 2026, "The window"): a search field and
-/// what is ticked, then Finder-style columns, or the search's results while there is text to search for.
+/// The chosen backup's contents in the Restore Files window (design of 8 Dec 2026, "The window"): a search field, "Show
+/// hidden items" and what is ticked, then the folders in AppKit's column browser (`RestoreColumnsView`), or the
+/// search's results while there is text to search for.
 ///
-/// Each column is a `List`, so only the rows on screen are made (a folder can hold 10,000 entries) and each row is
-/// made from its node as it shows (`RestoreBrowser.row`); nothing here walks the tree. Choosing a row opens it: a
-/// folder's contents show in the next column. Keyboard: up and down arrows move within a column, right arrow or Return
-/// goes into the folder chosen, left arrow back to its parent's column, Space ticks the row chosen. In search results,
-/// Return or a double-click shows the result in the columns.
+/// The columns are the system's (owner's hand check, 9 Dec 2026): up and down arrows within a column, right arrow (or
+/// Return) into the folder chosen, left arrow back to its parent's column, type-to-select, Space ticks the row chosen,
+/// and a click on a tick box ticks without choosing. In search results, Return or a double-click shows the result in
+/// the columns, and Space ticks it.
 struct RestoreBrowserView: View {
     let model: RestoreFilesModel
-    @FocusState private var focusedColumn: Int?
     /// The search result chosen, for Space and Return. Choosing one doesn't leave the results.
     @State private var chosenResult: BackupTree.Node?
 
-    /// Wide enough for a name with a size and date beside it; three fill the window, more scroll sideways.
-    static let columnWidth: CGFloat = 240
     static let height: CGFloat = 280
 
     var body: some View {
@@ -28,6 +25,14 @@ struct RestoreBrowserView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 260)
                     .accessibilityLabel("Search this backup by name")
+                // While a search runs; the space stays so the row doesn't shift.
+                ProgressView().controlSize(.small)
+                    .opacity(model.searching ? 1 : 0)
+                    .accessibilityLabel("Searching")
+                    .accessibilityHidden(!model.searching)
+                Toggle("Show hidden items", isOn: Binding(get: { model.showsHidden }, set: { model.showsHidden = $0 }))
+                    .toggleStyle(.checkbox)
+                    .help("Items whose names begin with a dot, which Finder hides")
                 Spacer()
                 Text(model.browser.summary).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -36,6 +41,7 @@ struct RestoreBrowserView: View {
             } else {
                 columns
             }
+            if let hidden = model.browser.hiddenNote { Text(hidden).explanatoryNote() }
             if let dropped = model.browser.droppedText { SeverityText(dropped, severity: .warning) }
         }
     }
@@ -43,79 +49,11 @@ struct RestoreBrowserView: View {
     // MARK: Columns
 
     private var columns: some View {
-        ScrollViewReader { scroller in
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(Array(model.browser.columns.enumerated()), id: \.element) { index, folder in
-                        column(index)
-                            .frame(width: Self.columnWidth)
-                            .id(folder)
-                        Divider()
-                    }
-                }
-            }
+        RestoreColumnsView(
+            model: model, columns: model.browser.columns, chosenFile: model.browser.chosenFile,
+            tickChange: model.browser.tickChange, showsHidden: model.browser.showsHidden)
             .frame(height: Self.height)
-            .background(Color(nsColor: .controlBackgroundColor))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
-            // The deepest column in view, as Finder keeps it.
-            .onChange(of: model.browser.columns) { _, columns in
-                if let last = columns.last { withAnimation { scroller.scrollTo(last, anchor: .trailing) } }
-            }
-        }
-    }
-
-    /// The child open in a column: the next column's folder, or the file chosen in the last.
-    private func chosen(in column: Int) -> BackupTree.Node? {
-        let columns = model.browser.columns
-        if column + 1 < columns.count { return columns[column + 1] }
-        return column == columns.count - 1 ? model.browser.chosenFile : nil
-    }
-
-    private func column(_ index: Int) -> some View {
-        let children = model.browser.children(inColumn: index)
-        return List(selection: Binding(get: { chosen(in: index) }, set: { if let node = $0 { model.open(node) } })) {
-            ForEach(children, id: \.self) { node in
-                BrowserRow(row: model.browser.row(node, format: model.rowFormat), showsFolder: false) {
-                    model.toggle(node)
-                }
-                .tag(node)
-            }
-        }
-        .listStyle(.plain)
-        .focused($focusedColumn, equals: index)
-        .onMoveCommand { direction in
-            switch direction {
-            case .right: goInto(index)
-            case .left: goBack(from: index)
-            default: break
-            }
-        }
-        .onKeyPress(.space) {
-            guard let node = chosen(in: index) else { return .ignored }
-            model.toggle(node)
-            return .handled
-        }
-        .onKeyPress(.return) {
-            goInto(index)
-            return .handled
-        }
-        .accessibilityLabel(index == 0 ? "This backup" : model.browser.row(model.browser.columns[index], format: model.rowFormat).name)
-    }
-
-    /// Into the folder chosen in a column: its first entry is chosen in the next column, which takes the keys.
-    private func goInto(_ index: Int) {
-        guard index + 1 < model.browser.columns.count,
-            let first = model.browser.children(inColumn: index + 1).first
-        else { return }
-        model.open(first)
-        focusedColumn = index + 1
-    }
-
-    /// Back to the column before, with this column's folder chosen there and the columns after it gone.
-    private func goBack(from index: Int) {
-        guard index > 0 else { return }
-        model.open(model.browser.columns[index])
-        focusedColumn = index - 1
     }
 
     // MARK: Search results
@@ -129,7 +67,7 @@ struct RestoreBrowserView: View {
                 } else {
                     List(selection: $chosenResult) {
                         ForEach(found, id: \.self) { node in
-                            BrowserRow(row: model.browser.searchRow(node, format: model.rowFormat), showsFolder: true) {
+                            BrowserRow(row: model.browser.searchRow(node, format: model.rowFormat)) {
                                 model.toggle(node)
                             }
                             .tag(node)
@@ -170,11 +108,10 @@ struct RestoreBrowserView: View {
 
 }
 
-/// One entry: its tick box (none for a name that can't be ticked by itself, which says why), an icon for its kind,
-/// its name, a file's size and date, and a chevron for a folder. VoiceOver reads it as one element.
+/// One search result: its tick box (none for a name that can't be ticked by itself, which says why), an icon for its
+/// kind, its name (dimmed when hidden), its folder, and a file's size and date. VoiceOver reads it as one element.
 private struct BrowserRow: View {
     let row: RestoreBrowser.Row
-    let showsFolder: Bool
     let toggle: () -> Void
 
     var body: some View {
@@ -188,9 +125,12 @@ private struct BrowserRow: View {
             Image(systemName: Self.symbol(row.kind))
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
+                .opacity(row.isHidden ? 0.5 : 1)
             VStack(alignment: .leading, spacing: 1) {
+                // Dimmed when hidden, as Finder dims hidden items.
                 Text(row.name).lineLimit(1).truncationMode(.middle)
-                if showsFolder, let folder = row.folder {
+                    .opacity(row.isHidden ? 0.5 : 1)
+                if let folder = row.folder {
                     Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 }
             }
@@ -201,14 +141,11 @@ private struct BrowserRow: View {
                     Text(modified).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            if row.kind == .folder, !showsFolder {
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-            }
         }
-        .help(row.cantTickReason ?? "")
+        .help(row.help ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
-        .accessibilityHint(row.cantTickReason ?? "")
+        .accessibilityHint(row.help ?? "")
         .accessibilityActions {
             if row.canTick {
                 Button(row.tick == .ticked ? "Untick" : "Tick", action: toggle)

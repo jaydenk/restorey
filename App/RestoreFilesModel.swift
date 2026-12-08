@@ -26,6 +26,8 @@ final class RestoreFilesModel {
             // Another plan is another repository: nothing of this one's ticks or place carries over.
             stopReadingContents()
             browser = RestoreBrowser(home: NSHomeDirectory(), locale: .current)
+            // Remembered for the window's lifetime, across plans.
+            browser.showsHidden = showsHidden
         }
     }
     /// The chosen backup's contents, ticks and search.
@@ -73,9 +75,16 @@ final class RestoreFilesModel {
     /// plan, shows its list at once while the fresh one is fetched.
     @ObservationIgnored private let listCache: SnapshotListCache
 
-    init(planID: UUID, supervisor: AgentSupervisor, listCache: SnapshotListCache) {
+    /// Opens Settings at General, where "Keep new backups ready to browse" is (`WindowRouter.showSettings`).
+    @ObservationIgnored let openGeneralSettings: @MainActor () -> Void
+
+    init(
+        planID: UUID, supervisor: AgentSupervisor, listCache: SnapshotListCache,
+        openGeneralSettings: @escaping @MainActor () -> Void = {}
+    ) {
         self.planID = planID
         self.listCache = listCache
+        self.openGeneralSettings = openGeneralSettings
         self.snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
         self.supervisor = supervisor
     }
@@ -217,10 +226,28 @@ final class RestoreFilesModel {
 
     // MARK: Browsing the backup chosen
 
-    /// The line in place of the columns while the chosen backup's contents are read, from the agent's status.
-    var contentsProgressText: String? {
-        browser.progressText(supervisor.lastKnownStatus?.indexing)
+    /// The line and bar in place of the columns while the chosen backup's contents are read, from the agent's status.
+    var contentsProgress: RestoreBrowser.ReadingProgress? {
+        browser.readingProgress(supervisor.lastKnownStatus?.indexing)
     }
+
+    /// Under the progress line, while "Keep new backups ready to browse" is off: where to turn it on.
+    var settingPointer: String? {
+        browser.settingPointer(keepNewBackupsReady: (supervisor.status ?? supervisor.lastKnownStatus)?.restore?.keepNewBackupsReady)
+    }
+
+    /// "Show hidden items", on by default and remembered for the window's lifetime. Changing it searches again, since
+    /// the results leave hidden items out while they aren't shown.
+    var showsHidden = true {
+        didSet {
+            guard showsHidden != oldValue else { return }
+            browser.showsHidden = showsHidden
+            if browser.isSearching { search(after: .zero) }
+        }
+    }
+
+    /// A search is running (the spinner by the field).
+    private(set) var searching = false
 
     /// The path field shows while the browser can't show the contents, so a restore by path never waits.
     var showsPathField: Bool { browser.tree == nil }
@@ -229,7 +256,9 @@ final class RestoreFilesModel {
     /// them and builds the tree off the main actor: a home folder is 1.4 million entries. The listing on disk is
     /// encrypted and only the agent opens it; what comes back is its compressed contents, about 21 MB. Run whenever the backup
     /// chosen changes. A read the window asked for earlier is stopped first; any answer for a backup no longer chosen
-    /// is dropped. About a minute for a home folder the first time; the agent keeps the file.
+    /// is dropped. About a minute for a home folder the first time; the agent keeps the file. The tree built last is
+    /// kept for the app's lifetime (`SnapshotListCache.contents`), so reopening that backup asks the agent nothing; how
+    /// long each stage took goes to the app's log.
     func loadContents() async {
         guard let entry = snapshots.chosenEntry else { return }
         let planID = self.planID
@@ -239,35 +268,61 @@ final class RestoreFilesModel {
         let generation = contentsGeneration
         if windowReads > 0 { _ = await supervisor.connection.cancelIndexing() }
         guard generation == contentsGeneration else { return }
+        let snapshotID = entry.id
+        // The tree built last, for this plan and backup: no restic, no decrypt, nothing asked of the agent.
+        if let kept = listCache.contents.tree(planID: planID, snapshotID: snapshotID) {
+            supervisor.log.info(RestoreBrowser.keptContentsLogLine)
+            arrived(kept, for: snapshotID)
+            return
+        }
+        let clock = ContinuousClock()
+        let asked = clock.now
         windowReads += 1
         let answer = await supervisor.connection.loadIndex(
-            IndexRequest(planID: planID, snapshotID: entry.id, itemCount: entry.itemCount))
+            IndexRequest(planID: planID, snapshotID: snapshotID, itemCount: entry.itemCount))
         windowReads -= 1
+        let replied = clock.now - asked
         guard generation == contentsGeneration else { return }
         let compressed: Data
         switch answer {
         case .failure(let error):
-            browser.failed(FormValidation.sentence(error.description), for: entry.id)
+            browser.failed(FormValidation.sentence(error.description), for: snapshotID)
             return
         case .success(let contents): compressed = contents
         }
-        let snapshotID = entry.id
-        let opened = await Task.detached(priority: .userInitiated) { () -> Result<BackupTree, SnapshotIndexError> in
+        // Each stage timed apart, for the app's log: the development build the owner runs is unoptimised, and where
+        // the wait goes is measured on their Mac, not guessed.
+        let opened = await Task.detached(priority: .userInitiated) {
+            () -> Result<(BackupTree, parse: Duration, build: Duration), SnapshotIndexError> in
             do throws(SnapshotIndexError) {
-                return .success(BackupTree(try SnapshotIndex.parse(compressed: compressed, expecting: snapshotID)))
+                let clock = ContinuousClock()
+                let start = clock.now
+                let index = try SnapshotIndex.parse(compressed: compressed, expecting: snapshotID)
+                let parsed = clock.now
+                let tree = BackupTree(index)
+                return .success((tree, parsed - start, clock.now - parsed))
             } catch {
                 return .failure(error)
             }
         }.value
         guard generation == contentsGeneration else { return }
         switch opened {
-        case .success(let tree):
-            browser.arrived(tree, for: snapshotID)
-            // Text typed while the contents were read is searched for now.
-            if browser.isSearching { search(after: .zero) }
+        case .success(let (tree, parse, build)):
+            supervisor.log.info(RestoreBrowser.contentsLogLine(
+                replySeconds: replied.seconds, bytes: compressed.count, parseSeconds: parse.seconds,
+                buildSeconds: build.seconds, entries: tree.count))
+            // Kept for reopening; the tree kept before (another backup's) goes.
+            listCache.contents.keep(tree, planID: planID, snapshotID: snapshotID)
+            arrived(tree, for: snapshotID)
         case .failure(let error):
             browser.failed(RestoreBrowser.sentence(for: error), for: snapshotID)
         }
+    }
+
+    private func arrived(_ tree: BackupTree, for snapshotID: String) {
+        browser.arrived(tree, for: snapshotID)
+        // Text typed while the contents were read is searched for now.
+        if browser.isSearching { search(after: .zero) }
     }
 
     /// Try Again, after the contents couldn't be had.
@@ -281,6 +336,7 @@ final class RestoreFilesModel {
     private func stopReadingContents() {
         contentsGeneration += 1
         searchTask?.cancel()
+        searching = false
         guard windowReads > 0 else { return }
         let connection = supervisor.connection
         Task { _ = await connection.cancelIndexing() }
@@ -303,18 +359,38 @@ final class RestoreFilesModel {
 
     static let searchPause: Duration = .milliseconds(250)
 
+    /// The search runs off the main actor and stops early once a newer one replaces it: cancelling the task cancels
+    /// the detached scan too, which asks `Task.isCancelled` every few thousand names. Its time and the entries it
+    /// scanned go to the app's log, never its text.
     private func search(after pause: Duration) {
         searchTask?.cancel()
+        searching = false
         guard browser.isSearching, let tree = browser.tree, let snapshotID = browser.snapshotID else { return }
         let text = browser.searchText
+        let includingHidden = browser.showsHidden
+        let log = supervisor.log
         searchTask = Task { [weak self] in
             if pause > .zero {
                 try? await Task.sleep(for: pause)
                 guard !Task.isCancelled else { return }
             }
-            let found = await Task.detached(priority: .userInitiated) { RestoreBrowser.search(tree, text) }.value
-            guard !Task.isCancelled else { return }
-            self?.browser.searchFound(found, for: text, in: snapshotID)
+            self?.searching = true
+            let work = Task.detached(priority: .userInitiated) { () -> (BackupTree.Scan, Duration) in
+                let clock = ContinuousClock()
+                let start = clock.now
+                let scan = RestoreBrowser.search(
+                    tree, text, includingHidden: includingHidden, isCancelled: { Task.isCancelled })
+                return (scan, clock.now - start)
+            }
+            let (scan, took) = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            log.info(RestoreBrowser.searchLogLine(scan, seconds: took.seconds))
+            guard !Task.isCancelled, let self else { return }
+            self.searching = false
+            self.browser.searchFound(scan.nodes, for: text, in: snapshotID)
         }
     }
 
@@ -469,9 +545,36 @@ final class RestoreFilesModel {
     }
 }
 
-/// Each plan's list of backups as the Restore Files window last had it. In memory only: it holds snapshot IDs, times
-/// and folder paths, no secret, and a list from before the app last started is fetched afresh.
+/// Each plan's list of backups as the Restore Files window last had it, and the most recently built backup tree
+/// (`RestoreBrowser.KeptContents`), for as long as the app runs. In memory only: the lists hold snapshot IDs, times and
+/// folder paths, no secret, and a list from before the app last started is fetched afresh. The tree holds a backup's
+/// names (about 100 MB for a home folder), so only one is kept, and it goes when macOS warns of memory pressure.
 @MainActor
 final class SnapshotListCache {
     var lists: [UUID: SnapshotListReply] = [:]
+    var contents = RestoreBrowser.KeptContents()
+    /// macOS's memory pressure warnings (`DispatchSource.makeMemoryPressureSource`): the kept tree can be built again
+    /// from the agent's listing, so it is the first thing to give back.
+    private let memoryPressure: any DispatchSourceMemoryPressure
+
+    init() {
+        memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        memoryPressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.contents.drop() }
+        }
+        // A dispatch source starts inactive (Dispatch documentation, `makeMemoryPressureSource`).
+        memoryPressure.activate()
+    }
+
+    isolated deinit {
+        memoryPressure.cancel()
+    }
+}
+
+private extension Duration {
+    /// For the log's timings.
+    var seconds: Double {
+        let (seconds, attoseconds) = components
+        return Double(seconds) + Double(attoseconds) / 1e18
+    }
 }

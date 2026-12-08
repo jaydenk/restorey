@@ -219,6 +219,77 @@ struct BackupTreeTests {
         #expect(tree.search("  ", limit: 10).isEmpty)
     }
 
+    // MARK: Hidden items (owner's hand check, 9 Dec 2026)
+
+    /// /Users/k/{.config/{app/settings.json}, .zshrc, Documents/.DS_Store, notes.txt}
+    private static let dotted = BackupTree(entries: [
+        entry(1, "Users"),
+        entry(2, "k"),
+        entry(3, ".config"),
+        entry(4, "app"),
+        entry(5, "settings.json", .file, size: 7),
+        entry(3, ".zshrc", .file, size: 3),
+        entry(3, "Documents"),
+        entry(4, ".DS_Store", .file, size: 6),
+        entry(3, "notes.txt", .file, size: 4),
+    ])
+
+    @Test func aNameBeginningWithADotIsHiddenAndSoIsEverythingInsideIt() throws {
+        let tree = Self.dotted
+        let config = try node("/Users/k/.config", in: tree)
+        let app = try node("/Users/k/.config/app", in: tree)
+        let settings = try node("/Users/k/.config/app/settings.json", in: tree)
+        let documents = try node("/Users/k/Documents", in: tree)
+        #expect(tree.isHidden(config))
+        #expect(tree.isHidden(try node("/Users/k/.zshrc", in: tree)))
+        #expect(tree.isHidden(try node("/Users/k/Documents/.DS_Store", in: tree)))
+        // Its own name decides whether a row is marked hidden; the folders above decide whether it can be seen.
+        #expect(!tree.isHidden(app))
+        #expect(tree.isConcealed(app))
+        #expect(tree.isConcealed(settings))
+        #expect(!tree.isHidden(documents))
+        #expect(!tree.isConcealed(documents))
+        #expect(!tree.isHidden(BackupTree.root))
+        #expect(!tree.isConcealed(BackupTree.root))
+    }
+
+    @Test func searchCanLeaveOutHiddenItemsAndWhatIsInsideThem() {
+        let tree = Self.dotted
+        #expect(names(tree.search("s", limit: 20), in: tree) == [
+            "Users", "settings.json", ".zshrc", "Documents", ".DS_Store", "notes.txt",
+        ])
+        let shown = tree.scan(for: "s", limit: 20, includingHidden: false)
+        #expect(names(shown.nodes, in: tree) == ["Users", "Documents", "notes.txt"])
+        #expect(shown.scanned == tree.count)
+        #expect(!shown.cancelled)
+    }
+
+    @Test func aScanSaysHowManyEntriesItLookedAtAndStopsAtItsLimit() {
+        let files = (0..<100).map { Self.entry(1, "match \($0)", .file) }
+        let tree = BackupTree(entries: files)
+        let scan = tree.scan(for: "match", limit: 10)
+        #expect(scan.nodes.count == 10)
+        #expect(scan.scanned == 10)
+        #expect(tree.scan(for: "nothing", limit: 10).scanned == 100)
+    }
+
+    /// An obsolete search (the text changed) stops within a few thousand entries rather than reading every name.
+    @Test func aCancelledScanStopsEarly() {
+        let files = (0..<50_000).map { Self.entry(1, "file \($0)", .file) }
+        let tree = BackupTree(entries: files)
+        var asked = 0
+        let scan = tree.scan(for: "no such name", limit: 500) {
+            asked += 1
+            return asked >= 2
+        }
+        #expect(scan.cancelled)
+        #expect(scan.nodes.isEmpty)
+        #expect(scan.scanned == 2 * BackupTree.cancellationStride)
+        #expect(scan.scanned < tree.count)
+        // Never cancelled, it reads every name.
+        #expect(tree.scan(for: "no such name", limit: 500) { false }.scanned == tree.count)
+    }
+
     // MARK: A home folder's worth
 
     /// 1.4 million entries, as the owner's home-folder backup has (measured 8 Dec 2026): 260,000 folders to depth 12.
