@@ -123,7 +123,9 @@ extension PlanRunner {
             failureSentence: Self.restoreFailed(Self.explain(step.record.outcome, stoppedReason: step.stoppedReason)))
         let destination = Self.settle(target, complete: ending.isComplete)
         // No `stoppedReason`: a restore that meets a wrong password reports it and leaves the plan's schedule alone.
-        await commit(step.record, plan: plan)
+        var record = step.record
+        record.outcome = ending.recordOutcome(from: record.outcome)
+        await commit(record, plan: plan)
         return RestoreEnded(ending: ending, destination: destination)
     }
 

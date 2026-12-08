@@ -1,14 +1,15 @@
 import RestoreyCore
 import SwiftUI
 
-/// "Restore Files…" in v0.1 (UI design §5; the restore window is v0.2): the plan's restic commands, as the
-/// recovery kit's "Restore without Restorey" has them, with a copy button each. Passwords and keys show as dots;
-/// "Show Passwords and Keys" keeps them shown and holding Option shows them while held (`OptionKeyMonitor`), after
-/// Touch ID or the login password once per opening (`RestoreFilesModel`).
+/// "Restore Files…" (UI design §5; design of 8 Dec 2026): the plan's backups by date (`RestoreSnapshotList`), and a
+/// restore of the one chosen, whole or one folder or file, into a new folder in Downloads. The agent runs the restore;
+/// this window shows its progress, Cancel and how it ended (`RestoreFilesModel`), and it carries on with the window
+/// closed. The file browser and timeline of the restore window are still to come.
 ///
-/// Above the commands, the plan's backups by date (design of 7 Dec 2026, `RestoreSnapshotList`): the restore commands
-/// restore the one chosen, by its ID. The list is asked for when the window opens and comes after any backup that is
-/// running; until it is here, and when it can't be had, the commands restore the latest backup, as the kit's do.
+/// Under a disclosure, the plan's restic commands, as the recovery kit's "Restore without Restorey" has them, with a
+/// copy button each. Passwords and keys show as dots; "Show Passwords and Keys" keeps them shown and holding Option
+/// shows them while held (`OptionKeyMonitor`), after Touch ID or the login password once per opening. Until the list
+/// of backups is here, and when it can't be had, the commands restore the latest backup, as the kit's do.
 struct RestoreFilesView: View {
     let model: RestoreFilesModel
 
@@ -25,7 +26,13 @@ struct RestoreFilesView: View {
                     .fixedSize()
                 }
                 if model.plan != nil {
-                    commands
+                    backups
+                    restore
+                    DisclosureGroup("Show restic Commands", isExpanded: Binding(
+                        get: { model.commandsShown }, set: { model.commandsShown = $0 })
+                    ) {
+                        VStack(alignment: .leading, spacing: 12) { commands }.padding(.top, 8)
+                    }
                 } else {
                     Text("Pick a plan.").foregroundStyle(.secondary)
                 }
@@ -41,9 +48,8 @@ struct RestoreFilesView: View {
     }
 
     @ViewBuilder private var commands: some View {
-        Text("Restorey’s restore window comes in a later version. Until then, restic restores this plan’s files from Terminal: install restic (restic.net), then paste these in order. The files go to a folder called Restored in your home folder.")
+        Text("restic restores this plan’s files from Terminal, with or without Restorey: install restic (restic.net), then paste these in order. The recovery kit has the same commands.")
             .fixedSize(horizontal: false, vertical: true)
-        backups
         ForEach(model.commands) { command in
             VStack(alignment: .leading, spacing: 4) {
                 Text(command.title).font(.callout).foregroundStyle(.secondary)
@@ -78,6 +84,110 @@ struct RestoreFilesView: View {
         }
         if let problem = model.problem {
             SeverityText(problem)
+        }
+    }
+
+    /// What to restore from the backup chosen, then the restore's progress or how the last one ended.
+    @ViewBuilder private var restore: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What to restore").font(.callout).foregroundStyle(.secondary)
+            Picker("What to restore", selection: Binding(get: { model.form.what }, set: { model.form.what = $0 })) {
+                Text("One folder or file").tag(RestoreForm.What.item)
+                Text("Everything in this backup").tag(RestoreForm.What.everything)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            if model.form.what == .item {
+                HStack(spacing: 8) {
+                    TextField(
+                        "Path", text: Binding(get: { model.form.path }, set: { model.form.path = $0 }),
+                        prompt: Text("/Users/you/Documents/A Folder"))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.callout, design: .monospaced))
+                        .accessibilityLabel("The folder’s or file’s full path")
+                    Button("Choose…") { choose() }
+                }
+                Text("Choose it on this Mac, or type the path it had when it was backed up if it has since gone.")
+                    .explanatoryNote()
+            }
+            if let problem = model.formProblem { SeverityText(problem, severity: .warning) }
+        }
+        .disabled(model.restoreState != nil)
+
+        if let text = model.progressText {
+            VStack(alignment: .leading, spacing: 4) {
+                if let fraction = model.progressFraction {
+                    ProgressView(value: fraction).accessibilityLabel("Restore progress")
+                } else {
+                    ProgressView().progressViewStyle(.linear).accessibilityLabel("Restore progress")
+                }
+                Text(text).explanatoryNote().monospacedDigit()
+            }
+        } else if let ending = model.ending {
+            lastRestore(ending)
+        }
+        if let problem = model.restoreProblem { SeverityText(problem) }
+
+        HStack(spacing: 8) {
+            Text("Goes into a new folder in Downloads. Nothing on this Mac is replaced, and it carries on if you close this window.")
+                .explanatoryNote()
+            Spacer()
+            if model.restoreState != nil {
+                Button("Cancel Restore") { Task { await model.cancelRestore() } }.disabled(model.askingAgent)
+            } else {
+                Button("Restore to Downloads") { Task { await model.restore() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canRestore)
+            }
+        }
+    }
+
+    /// How the plan's last restore ended, with where it went and anything it couldn't bring back.
+    @ViewBuilder private func lastRestore(_ ending: RestoreText.Ending) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if let severity = ending.severity {
+                    SeverityText(ending.title, severity: severity)
+                } else {
+                    Label(ending.title, systemImage: "checkmark.circle.fill").font(.callout)
+                }
+                Spacer()
+                if model.lastRestore?.destination != nil {
+                    Button("Show in Finder") { model.showInFinder() }
+                }
+            }
+            if let detail = ending.detail {
+                Text(detail).explanatoryNote().fixedSize(horizontal: false, vertical: true)
+            }
+            if let failed = model.failedItems {
+                List(failed.items, id: \.path) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.path).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        Text(item.message).explanatoryNote().lineLimit(2)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(item.path): \(item.message)")
+                }
+                .listStyle(.bordered)
+                .frame(height: 120)
+                if failed.more > 0 {
+                    Text("And \(failed.more) more. The run’s log in History has every one.").explanatoryNote()
+                }
+            }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.prompt = "Choose"
+        panel.message = "Choose the folder or file to restore from the backup."
+        Task { @MainActor in
+            guard await panel.presentForKeyWindow() == .OK, let url = panel.url else { return }
+            model.choose(url)
         }
     }
 

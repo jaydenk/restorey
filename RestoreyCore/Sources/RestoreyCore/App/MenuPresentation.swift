@@ -465,6 +465,12 @@ public enum MenuPresentation {
         case .idle, .skipped, .stopped:
             settled(status, into: &line, format)
         }
+        // A restore from the app, beside whatever the plan's backups are doing: a note, where nothing more pressing is
+        // said (a backup's progress, a pause's end, a problem's reason).
+        if let restore = status.restore, !line.isRunning, !line.isPaused, line.severity == nil {
+            line.detail = RestoreForm.menuLine(restore)
+            line.menuDetail = line.detail
+        }
         if let suffix { line.status += " \(suffix)" }
         return line
     }

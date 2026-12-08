@@ -116,4 +116,22 @@ struct RestoreEndingTests {
         let request = RestoreRequest(planID: UUID(), selection: Self.item, snapshotTime: report.snapshotTime)
         #expect(try JSONDecoder().decode(RestoreRequest.self, from: JSONEncoder().encode(request)) == request)
     }
+
+    /// History reads the run's record, so the record says what the ending found, not only how restic exited.
+    @Test func theRecordsOutcomeSaysWhatTheEndingFound() {
+        let ok = RunOutcome.success(snapshotID: nil)
+        #expect(RestoreEnding.restored(items: 2, bytes: 1).recordOutcome(from: ok) == ok)
+        #expect(RestoreEnding.nothingThere.recordOutcome(from: ok)
+            == .failed(exitCode: 0, reason: "Nothing at that path in this backup"))
+        #expect(RestoreEnding.nothingThere.recordOutcome(from: .failed(exitCode: 1, reason: "path a: not found"))
+            == .failed(exitCode: 1, reason: "Nothing at that path in this backup"))
+        let failed = [RestoreFailedItem(path: "/a", message: "m")]
+        #expect(RestoreEnding.withFailures(items: 3, failed: failed, more: 2)
+            .recordOutcome(from: .failed(exitCode: 1, reason: "Fatal: There were 6 errors"))
+            == .failed(exitCode: 1, reason: "3 items couldn’t be restored"))
+        #expect(RestoreEnding.withFailures(items: 3, failed: failed, more: 0).recordOutcome(from: ok)
+            == .failed(exitCode: 0, reason: "1 item couldn’t be restored"))
+        #expect(RestoreEnding.cancelled.recordOutcome(from: .cancelled) == .cancelled)
+        #expect(RestoreEnding.failed("x").recordOutcome(from: .wrongPassword) == .wrongPassword)
+    }
 }

@@ -87,6 +87,11 @@ public struct RestoreSnapshotList: Sendable, Equatable {
         return .init(id: entry.id, when: DisplayFormat.dateAndTime(entry.time, calendar: calendar, locale: locale))
     }
 
+    /// The chosen snapshot itself, for a restore from the app. Nil unless one is chosen.
+    public var chosenEntry: SnapshotEntry? {
+        entries.first { $0.id == selectedID }
+    }
+
     private var entries: [SnapshotEntry] {
         if case .listed(let entries) = state { entries } else { [] }
     }

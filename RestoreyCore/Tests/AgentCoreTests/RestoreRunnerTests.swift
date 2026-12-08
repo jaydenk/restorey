@@ -202,6 +202,11 @@ struct RestoreRunnerTests {
             #expect(report.ending == .nothingThere, "\(path): \(report.ending)")
             #expect(report.destination == nil)
             #expect(folders(f).isEmpty, "\(path)")
+            // History says so too, instead of "Restored".
+            guard case .failed(_, "Nothing at that path in this backup")? = await f.history().recent.first?.outcome else {
+                Issue.record("\(path): recorded \(String(describing: await f.history().recent.first?.outcome))")
+                continue
+            }
         }
         #expect(await f.history().stoppedReason == nil)
     }

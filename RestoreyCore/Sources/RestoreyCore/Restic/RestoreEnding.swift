@@ -50,6 +50,22 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
         if case .restored = self { true } else { false }
     }
 
+    /// The outcome the restore's History record carries, given the step's: History reads the record, and restic exits
+    /// 0 when it found nothing to restore and names only a count of errors when items failed.
+    public func recordOutcome(from outcome: RunOutcome) -> RunOutcome {
+        var exitCode: Int32 = 0
+        if case .failed(let code, _) = outcome { exitCode = code }
+        switch self {
+        case .nothingThere:
+            return .failed(exitCode: exitCode, reason: "Nothing at that path in this backup")
+        case .withFailures(_, let failed, let more):
+            let count = failed.count + more
+            return .failed(exitCode: exitCode, reason: "\(count) \(count == 1 ? "item" : "items") couldn’t be restored")
+        case .restored, .cancelled, .interrupted, .failed:
+            return outcome
+        }
+    }
+
     /// Reads the ending from the step's outcome and what restic printed.
     /// - Parameters:
     ///   - summary: restic's restore summary. A restore that restores nothing prints one with no counts, which isn't
