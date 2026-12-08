@@ -39,7 +39,8 @@ extension PlanRunner {
     func runStep(
         _ op: ResticOperation, trigger: RunTrigger, session: RunSession, handle: RunHandle?,
         progress: Bool = false, collector: LineCollector? = nil, recorded: Bool = true,
-        listings listingsBefore: ListingsBefore? = nil
+        listings listingsBefore: ListingsBefore? = nil,
+        rawStandardOutput: (@Sendable (ArraySlice<UInt8>) -> Void)? = nil
     ) async -> StepResult {
         let plan = session.plan
         let id = UUID()
@@ -102,7 +103,7 @@ extension PlanRunner {
         log.line(displayCommand(invocation))
         let process = ResticProcess(
             executable: deps.resticExecutable, invocation: invocation, planID: plan.id,
-            supervisor: deps.supervisor, homeDirectory: deps.homeDirectory)
+            supervisor: deps.supervisor, homeDirectory: deps.homeDirectory, rawStandardOutput: rawStandardOutput)
         if let intent = handle?.attach(process) {
             await process.interrupt(intent, killAfter: deps.interruptGracePeriod)
         }

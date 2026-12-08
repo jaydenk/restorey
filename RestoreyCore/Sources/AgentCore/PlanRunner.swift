@@ -97,6 +97,15 @@ public actor PlanRunner {
     /// Restores from the app, waiting or running (PlanRunner+Restore.swift): one a plan. Apart from `handles`, so a
     /// plan can back up while it restores, and Cancel Backup and Pause Backups don't reach a restore.
     var restoreHandles: [UUID: RunHandle] = [:]
+    /// The backup whose contents are being read into its index, if one is (PlanRunner+Index.swift): one at a time.
+    var indexRead: IndexRead?
+    /// Backups waiting to be read ahead for "Keep new backups ready to browse", in order.
+    var settingIndexQueue: [IndexRequest] = []
+    var settingIndexTask: Task<Void, Never>?
+    /// Window requests waiting for a read to end before theirs starts: the setting's queue doesn't take the slot then.
+    var windowRequestsWaiting = 0
+    /// How many times the window has asked to stop its read (`cancelIndexing`), so a request still waiting sees it.
+    var windowCancels = 0
     /// The restores that have reached their turn in the repository's queue. One not here is still waiting, and a stop
     /// ends it at once (`stopRestore`).
     var restoresInTurn: Set<ObjectIdentifier> = []

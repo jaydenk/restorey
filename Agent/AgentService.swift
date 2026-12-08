@@ -232,6 +232,23 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func indexSnapshot(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "indexSnapshot") { [state, log] in
+            let decoded = try Self.decode(IndexRequest.self, from: request)
+            let asked = ContinuousClock.now
+            let status = try await state.indexSnapshot(decoded)
+            let seconds = (ContinuousClock.now - asked) / .seconds(1)
+            // Which backup and how long, never what it holds.
+            log.info(
+                "The contents of backup \(decoded.snapshotID.prefix(8)) of plan \(decoded.planID.uuidString) are ready to browse (\(String(format: "%.1f", seconds)) s)")
+            return status
+        }
+    }
+
+    func cancelIndexing(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "cancelIndexing") { [state] in try await state.cancelIndexing() }
+    }
+
     func restore(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         respond(reply, "restore") { [state, log] in
             let decoded = try Self.decode(RestoreRequest.self, from: request)

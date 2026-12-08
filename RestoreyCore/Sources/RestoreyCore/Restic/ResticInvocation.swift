@@ -132,6 +132,9 @@ public enum ResticOperation: Codable, Sendable, Equatable {
     /// item arrives directly under the target (design of 8 Dec 2026). The target is `ResticContext.restoreTarget`:
     /// always a new, empty folder, so nothing is overwritten and nothing deleted.
     case restore(RestoreItems)
+    /// `ls --no-lock <id>`: everything one snapshot holds, for its index (design of 8 Dec 2026, browsing). Reads only
+    /// and takes no lock, so it runs beside a backup. Never recorded.
+    case listContents(snapshotID: String)
 
     /// A restore from the app. Its records are in History, but aren't the plan's backup work.
     public var isRestore: Bool {
@@ -154,6 +157,7 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .forgetPreview(let kind): "forget-preview-\(kind.rawValue)"
         case .forgetSnapshots: "forget-snapshots"
         case .restore: "restore"
+        case .listContents: "ls"
         }
     }
 
@@ -180,6 +184,7 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case "forgetSnapshots": self = .forgetSnapshots(ids: try c.decode([String].self, forKey: .ids))
         // The selection's own keys sit beside `type`, and its decoding checks them again.
         case "restore": self = .restore(try RestoreItems(from: decoder))
+        case "listContents": self = .listContents(snapshotID: try c.decode(String.self, forKey: .snapshotID))
         case let other: throw UnknownCase.error(kind: "restic operation", name: other, in: c, forKey: .type)
         }
     }
@@ -206,6 +211,9 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .forgetSnapshots(let ids):
             try c.encode("forgetSnapshots", forKey: .type)
             try c.encode(ids, forKey: .ids)
+        case .listContents(let snapshotID):
+            try c.encode("listContents", forKey: .type)
+            try c.encode(snapshotID, forKey: .snapshotID)
         case .restore(let items):
             try c.encode("restore", forKey: .type)
             // The summary's own keys sit beside `type`.
@@ -333,6 +341,10 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         }
         // Items asked for with no list of them to hand: no snapshot is named, so restic refuses the command instead
         // of restoring the whole backup.
+    case .listContents(let snapshotID):
+        // The whole snapshot in one call: one folder at a time costs restic's start-up, about four seconds against B2,
+        // for every folder (measured 8 Dec 2026). An ID that isn't a full one names nothing, and restic refuses it.
+        args = ["ls"] + common(context) + ["--no-lock"] + (SnapshotEntry.isValidID(snapshotID) ? ["--", snapshotID] : [])
     case .stats:
         // No `--host`: the size is the repository's, whichever Macs back up to it. A shared lock, so it waits
         // like the maintenance commands rather than failing at once while another client prunes.

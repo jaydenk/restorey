@@ -54,6 +54,15 @@ struct SnapshotListingTests {
         #expect(entries[2].paths == ["/Users/me", "/Volumes/Photos"])
     }
 
+    /// The backup's own count of files and folders, from its summary; absent from an older snapshot without one.
+    @Test func theItemCountIsTheSummarysFilesAndFolders() throws {
+        let counted = Self.snapshot(Self.id("a"), time: Self.time(1_800_000_100)).dropLast()
+            + #","summary":{"total_files_processed":10,"dirs_new":2,"dirs_changed":1,"dirs_unmodified":4,"files_new":10}}"#
+        let line = Self.line([String(counted), Self.snapshot(Self.id("b"), time: Self.time(1_800_000_000))])
+        let (entries, _) = try SnapshotListing.entries(from: line, plan: Self.plan())
+        #expect(entries.map(\.itemCount) == [17, nil])
+    }
+
     /// Exactly at the adoption is still before the plan; another tool's tag isn't a Restorey tag.
     @Test func beforeThisPlanIsNoLaterThanTheAdoptionAndHasNoRestoreyTag() throws {
         let at = Self.adoptedAt.timeIntervalSince1970

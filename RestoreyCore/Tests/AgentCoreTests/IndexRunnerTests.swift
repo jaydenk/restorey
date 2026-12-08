@@ -1,0 +1,342 @@
+import Foundation
+import Testing
+import TestSupport
+@testable import AgentCore
+import RestoreyCore
+
+/// Reading a backup's contents into an index (design of 8 Dec 2026) against the vendored restic and a real temporary
+/// repository: what the index holds, when restic runs, and how reads sit beside one another, a Clear, a delete and a
+/// drain.
+@Suite(.runsRestic, .serialized)
+struct IndexRunnerTests {
+    private func fixture() async throws -> RunnerFixture {
+        let f = try await RunnerFixture.make(origin: .created)
+        try FileManager.default.createDirectory(at: f.source.appendingPathComponent("d/sub"), withIntermediateDirectories: true)
+        try f.write("d/one.txt", "one")
+        try f.write("d/sub/two.txt", "two")
+        try f.write("d/tab\tname", "t")
+        try f.write("top.txt", "top")
+        return f
+    }
+
+    private func backUp(_ f: RunnerFixture) async throws -> String {
+        let record = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
+        guard case .success(let id?) = record.outcome else { throw Problem("the seed backup ended \(record.outcome)") }
+        return id
+    }
+
+    private struct Problem: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    private func caches(_ f: RunnerFixture) -> URL { f.cache.deletingLastPathComponent() }
+
+    private func file(_ f: RunnerFixture, _ id: String) -> URL {
+        SnapshotIndex.url(caches: caches(f), planID: f.planID, snapshotID: id)
+    }
+
+    private func listings(_ f: RunnerFixture) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: SnapshotIndex.directory(caches: caches(f), planID: f.planID).path)) ?? []).sorted()
+    }
+
+    private func request(_ f: RunnerFixture, _ id: String) -> IndexRequest {
+        IndexRequest(planID: f.planID, snapshotID: id, itemCount: nil)
+    }
+
+    /// What restic itself lists for the backup, read the same way.
+    private func resticLists(_ f: RunnerFixture, _ id: String) async throws -> [IndexEntry] {
+        let lines = Locked<[IndexEntry]>([])
+        let done = try await f.restic(
+            .backup, rawLines: { line in if let entry = LsNode.entry(fromLine: line) { lines.mutate { $0.append(entry) } } },
+            transform: { $0.arguments = ["ls", "--json", "--cache-dir", f.cache.path, "--no-lock", "--", id] })
+        #expect(done.exitCode == 0)
+        return lines.value
+    }
+
+    /// Makes the helper hold restic at the password until `go` exists. A stop still ends the read promptly, but a test
+    /// never relies on that: it releases straight after the stop has been asked for (`stopAsked`).
+    private func holdRestic(_ f: RunnerFixture) throws -> URL {
+        let go = f.root.appendingPathComponent("go")
+        let password = f.root.appendingPathComponent("password").path
+        try "#!/bin/sh\nwhile [ ! -f '\(go.path)' ]; do sleep 0.05; done\ncat '\(password)'\n"
+            .write(to: f.helper, atomically: true, encoding: .utf8)
+        return go
+    }
+
+    private func resticRunning(_ f: RunnerFixture) async -> Bool {
+        !(await f.supervisor.all().isEmpty)
+    }
+
+    private func reading(_ f: RunnerFixture, _ id: String) async -> Bool {
+        guard await f.state.status().indexing?.snapshotID == id else { return false }
+        return await resticRunning(f)
+    }
+
+    private func release(_ go: URL) { FileManager.default.createFile(atPath: go.path, contents: nil) }
+
+    /// The read of `id` has been asked to stop, or has already ended.
+    private func stopAsked(_ f: RunnerFixture, _ id: String) async -> Bool {
+        guard let current = await f.runner.indexRead, current.request.snapshotID == id else { return true }
+        return current.handle.intent != nil
+    }
+
+    private func modified(_ url: URL) throws -> Date {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+    }
+
+    @Test func theIndexHoldsExactlyWhatResticLists() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let recordsBefore = await f.history().recent.count
+
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+
+        let entries = try SnapshotIndex.read(file(f, id), expecting: id)
+        #expect(entries == (try await resticLists(f, id)))
+        #expect(entries.contains { $0.name == "tab\tname" && $0.kind == .file })
+        #expect(listings(f) == ["\(id).listing"])
+        // Not a run of the plan: nothing in History, no lock left, and the status is quiet again.
+        #expect(await f.history().recent.count == recordsBefore)
+        #expect(f.lockFiles().isEmpty)
+        #expect(await f.state.status().indexing == nil)
+    }
+
+    @Test func aBackupAlreadyIndexedIsNotReadAgain() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        // restic would fail at the password now: a second request must not start it.
+        try "#!/bin/sh\nexit 1\n".write(to: f.helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -5000)], ofItemAtPath: file(f, id).path)
+
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+
+        let used = try #require(try FileManager.default.attributesOfItem(atPath: file(f, id).path)[.modificationDate] as? Date)
+        #expect(abs(used.timeIntervalSinceNow) < 60)
+    }
+
+    @Test func aDamagedListingIsReadAgain() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try FileManager.default.createDirectory(at: file(f, id).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not an index".utf8).write(to: file(f, id))
+
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+
+        #expect(try SnapshotIndex.read(file(f, id), expecting: id).count > 3)
+    }
+
+    @Test func itReadsWhileTheRepositorysQueueIsHeldAndReportsProgress() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let gate = Gate()
+        let entered = Gate()
+        let key = RepositoryQueues.key(for: await f.plan().repository)
+        let queues = f.dependencies.queues
+        let held = Task {
+            await queues.run(repository: key) {
+                entered.open()
+                await gate.wait()
+            }
+        }
+        await entered.wait()
+        defer { gate.open() }
+        let go = try holdRestic(f)
+        let reading = Task { try await f.runner.indexSnapshot(IndexRequest(planID: f.planID, snapshotID: id, itemCount: 9), for: .window) }
+        #expect(await eventually { await f.state.status().indexing != nil })
+        #expect(await f.state.status().indexing == IndexProgress(planID: f.planID, snapshotID: id, read: 0, expected: 9))
+        release(go)
+        try await reading.value
+        #expect(try SnapshotIndex.read(file(f, id), expecting: id).count > 3)
+        #expect(await f.state.status().indexing == nil)
+        gate.open()
+        await held.value
+    }
+
+    @Test func aReadThatFailsLeavesNoFileAndSaysWhy() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try "not-the-password".write(to: f.root.appendingPathComponent("password"), atomically: true, encoding: .utf8)
+
+        await #expect(throws: AgentError.self) { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+
+        #expect(listings(f).isEmpty)
+        #expect(await f.history().stoppedReason == nil)
+        #expect(await f.state.status().indexing == nil)
+    }
+
+    @Test func itIsRefusedWhileDrainingForAnUnknownPlanAndForAnIDThatIsNotOne() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        await #expect(throws: AgentError.self) {
+            try await f.runner.indexSnapshot(IndexRequest(planID: f.planID, snapshotID: "latest", itemCount: nil), for: .window)
+        }
+        await #expect(throws: AgentError.unknownPlan) {
+            try await f.runner.indexSnapshot(IndexRequest(planID: UUID(), snapshotID: id, itemCount: nil), for: .window)
+        }
+        #expect(await f.state.prepareForRestart())
+        await #expect(throws: AgentError.draining) { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+        #expect(listings(f).isEmpty)
+    }
+
+    @Test func theWindowsRequestGoesAheadOfTheSettingsAndThatOneIsReadAfterwards() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+
+        await f.runner.queueIndex(request(f, first))
+        #expect(await eventually { await reading(f, first) })
+        let window = Task { try await f.runner.indexSnapshot(request(f, second), for: .window) }
+        // The window's request stops the setting's read.
+        #expect(await eventually { await stopAsked(f, first) })
+        release(go)
+        try await window.value
+        #expect(FileManager.default.fileExists(atPath: file(f, second).path))
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f) == [first, second].map { "\($0).listing" }.sorted())
+        // The window's backup was read first, and the one it displaced afterwards.
+        #expect(try modified(file(f, second)) <= (try modified(file(f, first))))
+    }
+
+    @Test func aWindowClosedWhileItsRequestWaitsStartsNoRead() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+
+        await f.runner.queueIndex(request(f, first))
+        #expect(await eventually { await reading(f, first) })
+        let window = Task { try await f.runner.indexSnapshot(request(f, second), for: .window) }
+        // Closed while the request waits for the setting's read to end, or once its own read has begun: either way
+        // the window's backup isn't read and the setting's is, afterwards.
+        #expect(await eventually { await stopAsked(f, first) })
+        await f.runner.cancelIndexing(for: .window)
+        release(go)
+
+        await #expect(throws: AgentError.self) { try await window.value }
+        await f.runner.settingIndexesFinished()
+        // Only the setting's backup, read again once the window had gone.
+        #expect(listings(f) == ["\(first).listing"])
+    }
+
+    @Test func theWindowAskingForTheBackupTheSettingIsReadingJoinsThatRead() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+
+        await f.runner.queueIndex(request(f, id))
+        #expect(await eventually { await reading(f, id) })
+        let window = Task { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+        #expect(await eventually { await f.runner.indexRead?.requester == .window })
+        // Closing the window hands the read back to the setting instead of stopping it.
+        await f.runner.cancelIndexing(for: .window)
+        #expect(await f.runner.indexRead?.handle.intent == nil)
+        release(go)
+
+        try await window.value
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f) == ["\(id).listing"])
+    }
+
+    @Test func closingTheWindowStopsItsReadAndLeavesTheSettingsAlone() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+
+        let window = Task { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+        await f.runner.cancelIndexing(for: .window)
+        release(go)
+        await #expect(throws: AgentError.self) { try await window.value }
+        #expect(listings(f).isEmpty)
+
+        // A read the setting started isn't the window's to stop.
+        try FileManager.default.removeItem(at: go)
+        await f.runner.queueIndex(request(f, id))
+        #expect(await eventually { await resticRunning(f) })
+        await f.runner.cancelIndexing(for: .window)
+        release(go)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f) == ["\(id).listing"])
+    }
+
+    @Test func deletingThePlanStopsAReadAndRemovesItsListings() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, first), for: .window)
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let reading = Task { try await f.runner.indexSnapshot(request(f, second), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+
+        let deletion = Task { try await f.state.deletePlan(f.planID) }
+        #expect(await eventually { await stopAsked(f, second) })
+        release(go)
+        #expect(try await deletion.value.plans.isEmpty)
+        await #expect(throws: AgentError.self) { try await reading.value }
+        #expect(listings(f).isEmpty)
+    }
+
+    @Test func clearStopsAReadAndRemovesTheListingsAndTheCacheLineCountsThem() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, first), for: .window)
+        let size = try #require(try FileManager.default.attributesOfItem(atPath: file(f, first).path)[.size] as? NSNumber).int64Value
+        await f.runner.measureCacheSize(force: true)
+        await f.runner.cacheSizeMeasured()
+        let withListing = try #require(await f.state.status().resticCacheBytes)
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let reading = Task { try await f.runner.indexSnapshot(request(f, second), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+
+        let clearing = Task { try await f.runner.clearResticCache() }
+        #expect(await eventually { await stopAsked(f, second) })
+        release(go)
+        try await clearing.value
+        await #expect(throws: AgentError.self) { try await reading.value }
+        #expect(listings(f).isEmpty)
+        let cleared = try #require(await f.state.status().resticCacheBytes)
+        #expect(withListing - cleared >= size)
+    }
+
+    @Test func listingAPlansBackupsRemovesListingsOfBackupsThatHaveGone() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        let gone = SnapshotIndex.url(caches: caches(f), planID: f.planID, snapshotID: String(repeating: "0", count: 64))
+        try Data("old".utf8).write(to: gone)
+
+        let reply = try await f.state.listSnapshots(f.planID)
+
+        #expect(reply.entries.map(\.id) == [id])
+        // The backup's own count of files and folders, for the progress line.
+        #expect(try #require(reply.entries.first?.itemCount) == (try SnapshotIndex.read(file(f, id), expecting: id)).count)
+        #expect(await eventually { listings(f) == ["\(id).listing"] })
+    }
+}

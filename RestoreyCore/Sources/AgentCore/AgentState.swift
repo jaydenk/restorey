@@ -113,6 +113,8 @@ public actor AgentState {
     var uploadSpeedView: UploadSpeedStatus?
     /// The size of restic's cache folder as `CacheSizeMeter` last measured it; nil until it has.
     var resticCacheBytes: Int64?
+    /// The backup whose contents are being read into its index, and how far (`setIndexing`).
+    var indexing: IndexProgress?
     /// Upload speed tests running now, of any kind (`speedTestBegan`, `noteUploadSpeed(endingTest:)`).
     var speedTestsRunning = 0
 

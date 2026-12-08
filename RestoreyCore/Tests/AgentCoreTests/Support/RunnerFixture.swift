@@ -453,13 +453,21 @@ final class RunnerFixture: Sendable {
     func restic(
         _ op: ResticOperation, plan: Plan? = nil, transform: (inout ResticInvocation) -> Void = { _ in }
     ) async throws -> ResticTermination {
+        try await restic(op, plan: plan, rawLines: nil, transform: transform)
+    }
+
+    /// `restic`, with every line of standard output handed over undecoded instead of parsed.
+    func restic(
+        _ op: ResticOperation, plan: Plan? = nil, rawLines raw: (@Sendable (ArraySlice<UInt8>) -> Void)?,
+        transform: (inout ResticInvocation) -> Void
+    ) async throws -> ResticTermination {
         let target: Plan
         if let plan { target = plan } else { target = await self.plan() }
         var invocation = makeInvocation(op, plan: target, context: context())
         transform(&invocation)
         return try await ResticProcess(
             executable: restic, invocation: invocation, planID: target.id, supervisor: SupervisedProcesses(),
-            homeDirectory: home
+            homeDirectory: home, rawStandardOutput: raw
         ).run { _ in }
     }
 

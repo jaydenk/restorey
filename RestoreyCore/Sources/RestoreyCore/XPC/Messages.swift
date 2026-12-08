@@ -156,12 +156,15 @@ public struct AgentStatus: Codable, Sendable, Equatable {
     /// The size of restic's cache folder when the agent last measured it (at most hourly, after a backup). Nil until
     /// it has, and from an agent older than the cache size; omitted from the message then.
     public var resticCacheBytes: Int64?
+    /// The backup whose contents are being read into its index now, and how far (design of 8 Dec 2026, browsing). Nil
+    /// when none is.
+    public var indexing: IndexProgress?
 
     public init(
         plans: [PlanStatus], configError: String?, fdaMissing: Bool?, generatedAt: Date,
         agentRun: UUID? = nil, sequence: UInt64? = nil, network: NetworkSettings? = nil,
         notifications: NotificationSettings? = nil, uploadSpeed: UploadSpeedStatus? = nil,
-        resticCacheBytes: Int64? = nil
+        resticCacheBytes: Int64? = nil, indexing: IndexProgress? = nil
     ) {
         self.plans = plans
         self.configError = configError
@@ -173,6 +176,7 @@ public struct AgentStatus: Codable, Sendable, Equatable {
         self.notifications = notifications
         self.uploadSpeed = uploadSpeed
         self.resticCacheBytes = resticCacheBytes
+        self.indexing = indexing
     }
 
     /// Whether the app should show `self` in place of `current`: a status from another agent process (a
@@ -629,12 +633,16 @@ public struct SnapshotEntry: Codable, Sendable, Equatable, Identifiable {
     public var time: Date
     public var paths: [String]
     public var origin: SnapshotOrigin
+    /// About how many files and folders the backup holds, by its own count when it made one: for the line shown while
+    /// its contents are read. Nil for a backup from before restic kept the count.
+    public var itemCount: Int?
 
-    public init(id: String, time: Date, paths: [String], origin: SnapshotOrigin) {
+    public init(id: String, time: Date, paths: [String], origin: SnapshotOrigin, itemCount: Int? = nil) {
         self.id = id
         self.time = time
         self.paths = paths
         self.origin = origin
+        self.itemCount = itemCount
     }
 
     /// Exactly 64 characters of `0-9` and `a-f`, as restic writes a snapshot's ID. By Unicode scalar: a hex digit with
@@ -686,5 +694,37 @@ public struct LocationPermissionReply: Codable, Sendable, Equatable {
         self.authorised = authorised
         self.status = status
         self.servicesEnabled = servicesEnabled
+    }
+}
+
+/// The app's request for a backup's contents to be read into its index (design of 8 Dec 2026, browsing). The reply
+/// comes once the index file is in place (`SnapshotIndex.url`); the app opens the file itself.
+public struct IndexRequest: Codable, Sendable, Equatable {
+    public var planID: UUID
+    public var snapshotID: String
+    /// `SnapshotEntry.itemCount`, for the progress line.
+    public var itemCount: Int?
+
+    public init(planID: UUID, snapshotID: String, itemCount: Int?) {
+        self.planID = planID
+        self.snapshotID = snapshotID
+        self.itemCount = itemCount
+    }
+}
+
+/// How far the reading of a backup's contents has got.
+public struct IndexProgress: Codable, Sendable, Equatable {
+    public var planID: UUID
+    public var snapshotID: String
+    /// Entries read so far.
+    public var read: Int
+    /// About how many there are, when the backup said.
+    public var expected: Int?
+
+    public init(planID: UUID, snapshotID: String, read: Int, expected: Int?) {
+        self.planID = planID
+        self.snapshotID = snapshotID
+        self.read = read
+        self.expected = expected
     }
 }

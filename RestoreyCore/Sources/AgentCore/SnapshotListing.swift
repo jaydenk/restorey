@@ -12,6 +12,25 @@ enum SnapshotListing {
         /// Nil only in a listing written without it (a test's); restic always gives one.
         let id: String?
         let tags: [String]?
+        /// What the backup counted (restic 0.17 and later). Nil for an older snapshot.
+        let summary: Summary?
+
+        struct Summary: Decodable {
+            let totalFilesProcessed: Int?
+            let dirsNew: Int?
+            let dirsChanged: Int?
+            let dirsUnmodified: Int?
+
+            private enum CodingKeys: String, CodingKey {
+                case totalFilesProcessed = "total_files_processed", dirsNew = "dirs_new", dirsChanged = "dirs_changed"
+                case dirsUnmodified = "dirs_unmodified"
+            }
+
+            /// Files and folders together, as `ls` lists them. Nil without a file count.
+            var items: Int? {
+                totalFilesProcessed.map { $0 + (dirsNew ?? 0) + (dirsChanged ?? 0) + (dirsUnmodified ?? 0) }
+            }
+        }
     }
 
     /// True for the line that carries the listing; restic prints nothing else starting with `[`.
@@ -50,7 +69,7 @@ enum SnapshotListing {
                 } else {
                     .other
                 }
-            return SnapshotEntry(id: id, time: time, paths: entry.paths, origin: origin)
+            return SnapshotEntry(id: id, time: time, paths: entry.paths, origin: origin, itemCount: entry.summary?.items)
         }
         // Newest first; the ID settles two made in the same instant, so the order never depends on restic's.
         let sorted = entries.sorted { ($0.time, $0.id) > ($1.time, $1.id) }

@@ -160,6 +160,8 @@ extension AgentState {
             if let runLogs {
                 do { try await runLogs.removePlan(id) } catch { failures.append("its run logs (\(error.localizedDescription))") }
             }
+            // The backup listings kept for browsing: the names of everything the plan backed up.
+            await runner?.removeListings(planID: id)
             let status = pushStatus()
             if !failures.isEmpty {
                 throw AgentError.storage(

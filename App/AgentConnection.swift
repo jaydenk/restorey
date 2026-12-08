@@ -193,6 +193,18 @@ final class AgentConnection {
         await call(SnapshotListReply.self, timeout: .seconds(1200)) { $0.listSnapshots(planID.uuidString, withReply: $1) }
     }
 
+    /// Has the agent read the backup's contents into its index file, answering when the file is in place. No timeout:
+    /// a home folder takes about a minute, and a timeout would say "unreachable" while the agent reads on.
+    func indexSnapshot(_ request: IndexRequest) async -> Result<AgentStatus, AgentCallError> {
+        guard let data = try? XPCCoding.encode(request) else { return .failure(.badReply("index request")) }
+        return await statusCall(timeout: nil) { $0.indexSnapshot(data, withReply: $1) }
+    }
+
+    /// Stops the read this window asked for.
+    func cancelIndexing() async -> Result<AgentStatus, AgentCallError> {
+        await statusCall(timeout: .seconds(60)) { $0.cancelIndexing(withReply: $1) }
+    }
+
     /// Starts a restore of a backup into a new folder in Downloads (design of 8 Dec 2026). The reply is the status,
     /// which shows the restore waiting its turn; its progress and its ending come with later statuses.
     func restore(_ request: RestoreRequest) async -> Result<AgentStatus, AgentCallError> {

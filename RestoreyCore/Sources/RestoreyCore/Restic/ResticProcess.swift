@@ -91,6 +91,9 @@ public actor ResticProcess {
     private var exited = false
     private var killed = false
     private var intent: InterruptIntent?
+    /// When set, each line restic prints on standard output goes here as its bytes, undecoded, on the drain thread, and
+    /// never to `onMessage`: a backup's whole listing is over a million lines (`ls`). Standard error is read as usual.
+    private let rawStandardOutput: (@Sendable (ArraySlice<UInt8>) -> Void)?
 
     /// - Parameters:
     ///   - planID: the plan this run belongs to, recorded in `supervisor` from spawn until restic exits.
@@ -98,8 +101,10 @@ public actor ResticProcess {
     public init(
         executable: URL, invocation: ResticInvocation, planID: UUID,
         supervisor: SupervisedProcesses = .shared,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        rawStandardOutput: (@Sendable (ArraySlice<UInt8>) -> Void)? = nil
     ) {
+        self.rawStandardOutput = rawStandardOutput
         self.executable = executable
         self.invocation = invocation
         self.planID = planID
@@ -183,7 +188,7 @@ public actor ResticProcess {
             onMessage(message)
         }
 
-        async let out = Self.drain(stdout.fileHandleForReading, onMessage: forward)
+        async let out = Self.drain(stdout.fileHandleForReading, raw: rawStandardOutput, onMessage: forward)
         async let err = Self.drain(stderr.fileHandleForReading, onMessage: forward)
         // Wait in an unstructured task, which cancellation of this task does not reach, so we always
         // wait for the real exit.
@@ -282,12 +287,17 @@ public actor ResticProcess {
     /// actor or the cooperative thread pool. (`FileHandle.bytes` is no use here: all its reads share
     /// one serial queue, so a quiet stderr stalls stdout. The tests catch that.)
     private nonisolated static func drain(
-        _ handle: FileHandle, onMessage: @escaping @Sendable (ResticMessage) -> Void
+        _ handle: FileHandle, raw: (@Sendable (ArraySlice<UInt8>) -> Void)? = nil,
+        onMessage: @escaping @Sendable (ResticMessage) -> Void
     ) async -> Drained {
         await withCheckedContinuation { continuation in
             DispatchQueue(label: "restorey.restic.drain", qos: .utility).async {
                 var result = Drained()
                 func consume(_ bytes: ArraySlice<UInt8>) {
+                    if let raw {
+                        raw(bytes)
+                        return
+                    }
                     // A backup's verbose output is mostly unchanged items (millions on a home folder), and restic 0.20.0
                     // adds one line per excluded item: neither says anything the app keeps, so both are dropped here,
                     // before any decoding (Task 16d). They are never on stderr, so the tail a `/fail` ping uses is

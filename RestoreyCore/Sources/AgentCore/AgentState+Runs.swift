@@ -75,6 +75,21 @@ extension AgentState {
         return try await requireRunner().listSnapshots(planID: id)
     }
 
+    /// Reads the backup's contents into its index for the Restore Files window (design of 8 Dec 2026, browsing), and
+    /// returns the status once the file is in place. Refused while draining and for an unknown plan.
+    public func indexSnapshot(_ request: IndexRequest) async throws -> AgentStatus {
+        try requireRunnable(request.planID)
+        try await requireRunner().indexSnapshot(request, for: .window)
+        return status()
+    }
+
+    /// Stops the read the window asked for, if one is under way. Allowed while draining: it only stops work.
+    public func cancelIndexing() async throws -> AgentStatus {
+        try requireLoaded()
+        await runner?.cancelIndexing(for: .window)
+        return status()
+    }
+
     /// Starts a restore from the app (design of 8 Dec 2026) and returns the status, which shows it waiting its turn.
     /// The files go into a new folder in Downloads that the agent names. Refused while draining, in the config-error
     /// state, for an unknown or invalid plan, and for one already restoring. A stopped plan can restore.

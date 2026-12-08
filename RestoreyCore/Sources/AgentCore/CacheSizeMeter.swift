@@ -28,7 +28,8 @@ public actor CacheSizeMeter {
         let current = now()
         if !force, let measuredAt, current.timeIntervalSince(measuredAt) < Self.interval { return }
         guard let packs = CachePacks.list(directory) else { return }
-        bytes = packs.sizes.values.reduce(0, +)
+        // With the backup listings kept beside restic's cache (`IndexStore`): Clear removes both.
+        bytes = packs.sizes.values.reduce(0, +) + IndexStore.totalBytes(caches: directory.deletingLastPathComponent())
         measuredAt = current
     }
 }
