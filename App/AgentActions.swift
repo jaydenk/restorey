@@ -23,6 +23,10 @@ enum AgentActions {
         run(cancelFailed) { await each(plans) { await connection.cancel($0).map(\.status) } }
     }
 
+    static func cancelRestore(_ plan: UUID, _ connection: AgentConnection) {
+        run("Restorey couldn’t cancel the restore") { await each([plan], connection.cancelRestore) }
+    }
+
     static func resume(_ plans: [UUID], _ connection: AgentConnection) {
         run(resumeFailed) { await each(plans, connection.resume) }
     }

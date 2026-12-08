@@ -543,4 +543,39 @@ struct MenuLayoutTests {
         #expect(!MenuLayout.canUpdateInPlace(
             from: MenuLayout.rows(one, developer: false), to: MenuLayout.rows(other, developer: false)))
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    /// Cancel Restore is there only while a plan restores, after Cancel Backup, and names the plan when there are several.
+    @Test func cancelRestoreAppearsOnlyWhileAPlanRestores() {
+        func titled(_ rows: [MenuRow], _ prefix: String) -> [MenuItem] {
+            rows.compactMap { if case .item(let item) = $0, item.title.hasPrefix(prefix) { item } else { nil } }
+        }
+        let idle = MenuLayout.rows(
+            MenuContent(icon: .ok, actions: Self.actions([Self.choice(Self.a, "MacBook")])), developer: false)
+        #expect(titled(idle, "Cancel Restore").isEmpty)
+
+        var one = Self.choice(Self.a, "MacBook")
+        one.canCancelRestore = true
+        let single = MenuLayout.rows(MenuContent(icon: .ok, actions: Self.actions([one])), developer: false)
+        #expect(titled(single, "Cancel Restore") == [MenuItem("Cancel Restore", command: .cancelRestore(Self.a))])
+
+        var other = Self.choice(Self.b, "Photos", cancel: true)
+        other.canCancelRestore = true
+        let rows = MenuLayout.rows(MenuContent(icon: .backingUp, actions: Self.actions([one, other])), developer: false)
+        #expect(titled(rows, "Cancel Restore") == [
+            MenuItem("Cancel Restore of MacBook", command: .cancelRestore(Self.a)),
+            MenuItem("Cancel Restore of Photos", command: .cancelRestore(Self.b)),
+        ])
+        let titles = rows.compactMap { row -> String? in
+            switch row {
+            case .item(let item): item.title
+            case .submenu(let title, _): title
+            default: nil
+            }
+        }
+        let backup = try? #require(titles.firstIndex(of: "Cancel Backup"))
+        let restore = try? #require(titles.firstIndex(of: "Cancel Restore of MacBook"))
+        if let backup, let restore { #expect(backup < restore) }
+    }
 }

@@ -305,10 +305,53 @@ struct RestoreRunnerTests {
         let (gate, held) = await holdQueue(f)
         _ = try await f.state.startRestore(try request(f, id, source(f) + "/d/sub"))
 
-        _ = try await f.state.cancelRestore(f.planID)
+        // It ends at once, not when its turn would have come: the window stops saying "Waiting", and another restore
+        // can be asked for straight away.
+        let cancelled = try await f.state.cancelRestore(f.planID)
+        #expect(cancelled.plans.first?.restore == nil)
+        #expect(cancelled.plans.first?.lastRestore?.ending == .cancelled)
+        _ = try await f.state.startRestore(try request(f, id, source(f) + "/d/sub"))
+        #expect(await f.status().restore?.waiting == true)
+
         gate.open()
         await held.value
 
+        // The cancelled one's turn comes and goes without touching the second.
+        let report = try #require(await f.runner.waitForRestore(planID: f.planID))
+        #expect(report.ending == .restored(items: 2, bytes: 3))
+        #expect(folders(f).count == 1)
+        #expect(await f.status().restore == nil)
+        #expect(await f.history().lastRestore == report)
+        #expect(await f.history().recent.filter { $0.operation.isRestore }.count == 1)
+    }
+
+    @Test func deletingThePlanDoesNotWaitForARestoreStillWaitingItsTurn() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let (gate, held) = await holdQueue(f)
+        defer { gate.open() }
+        _ = try await f.state.startRestore(try request(f, id, source(f) + "/d/sub"))
+
+        // The queue is still held: the delete must not wait for it.
+        let status = try await f.state.deletePlan(f.planID)
+        #expect(status.plans.isEmpty)
+
+        gate.open()
+        await held.value
+        _ = await f.runner.waitForRestore(planID: f.planID)
+        #expect(folders(f).isEmpty)
+    }
+
+    @Test func cancellingAWaitingRestoreRecordsNothing() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let (gate, held) = await holdQueue(f)
+        _ = try await f.state.startRestore(try request(f, id, source(f) + "/d/sub"))
+        _ = try await f.state.cancelRestore(f.planID)
+        gate.open()
+        await held.value
         let report = try #require(await f.runner.waitForRestore(planID: f.planID))
         #expect(report.ending == .cancelled)
         #expect(report.destination == nil && folders(f).isEmpty)
@@ -466,5 +509,50 @@ struct RestoreRunnerTests {
         // An interrupted restore is no failed backup.
         #expect(history.activeAlerts.isEmpty)
         #expect(await f.pings().count == pingsBefore)
+    }
+
+    /// The marker is read from state.json: recovery acts only on a folder a restore of this agent's could have made,
+    /// and never renames or removes one that isn't provably an unfinished restore's.
+    @Test func recoveryLeavesAloneAFolderItCannotBeSureOf() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        // No run was in progress, so the restore finished: its folder, though still marked, is complete.
+        let finished = downloads(f).appendingPathComponent("Restored done")
+        try FileManager.default.createDirectory(at: finished, withIntermediateDirectories: true)
+        try "all".write(to: finished.appendingPathComponent("file"), atomically: true, encoding: .utf8)
+        try await f.state.updateHistory(f.planID) {
+            $0.runningRestore = RunningRestore(destination: finished.path, snapshotTime: Self.snapshotTime)
+        }
+        var (state, runner) = await f.reloaded()
+        await runner.recoverAfterStart()
+        #expect(folders(f) == ["Restored done"])
+        #expect(try await state.runInputs(f.planID).history.runningRestore == nil)
+
+        // A marker naming a folder outside Downloads, or one not named as a restore's, is never acted on.
+        let elsewhere = f.home.appendingPathComponent("Documents")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try "mine".write(to: elsewhere.appendingPathComponent("file"), atomically: true, encoding: .utf8)
+        let misnamed = downloads(f).appendingPathComponent("Holiday photos")
+        try FileManager.default.createDirectory(at: misnamed, withIntermediateDirectories: true)
+        try "mine".write(to: misnamed.appendingPathComponent("file"), atomically: true, encoding: .utf8)
+        let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
+        for folder in [elsewhere, misnamed] {
+            let record = RunRecord(
+                id: UUID(), planID: f.planID, operation: .restore(selection), trigger: .manual, startedAt: f.clock.now,
+                endedAt: f.clock.now, outcome: .interrupted, summary: nil, logFile: "")
+            try await state.updateHistory(f.planID) {
+                $0.runningRecord = record
+                $0.runningRecordID = record.id
+                $0.runningRestore = RunningRestore(destination: folder.path, snapshotTime: Self.snapshotTime)
+            }
+            (state, runner) = await f.reloaded()
+            await runner.recoverAfterStart()
+            let history = try await state.runInputs(f.planID).history
+            #expect(history.lastRestore?.ending == .interrupted)
+            #expect(history.lastRestore?.destination == nil)
+            #expect(history.runningRestore == nil)
+        }
+        #expect(folders(f) == ["Holiday photos", "Restored done"])
+        #expect(FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("file").path))
     }
 }

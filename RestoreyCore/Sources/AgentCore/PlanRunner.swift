@@ -97,6 +97,13 @@ public actor PlanRunner {
     /// Restores from the app, waiting or running (PlanRunner+Restore.swift): one a plan. Apart from `handles`, so a
     /// plan can back up while it restores, and Cancel Backup and Pause Backups don't reach a restore.
     var restoreHandles: [UUID: RunHandle] = [:]
+    /// The restores that have reached their turn in the repository's queue. One not here is still waiting, and a stop
+    /// ends it at once (`stopRestore`).
+    var restoresInTurn: Set<ObjectIdentifier> = []
+    /// Restores ended while they waited: when their turn comes, or their task ends, nothing more is done for them.
+    var restoresEndedWaiting: Set<ObjectIdentifier> = []
+    /// What each restore in flight was asked for and when, for the report of one ended while it waited.
+    var restoreRequests: [ObjectIdentifier: (request: RestoreRequest, startedAt: Date)] = [:]
     /// The latest restore started for each plan, for `waitForRestore`.
     var restores: [UUID: Task<RestoreReport, Never>] = [:]
     /// The latest measurement queued after an adopt, by plan, for `waitForMeasurement`.

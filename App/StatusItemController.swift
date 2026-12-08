@@ -240,6 +240,8 @@ final class StatusItemController: NSObject, NSMenuDelegate, MenuActionTarget {
             AgentActions.cancel(plans, connection)
         case .cancel(let planID):
             AgentActions.cancel([planID], connection)
+        case .cancelRestore(let planID):
+            AgentActions.cancelRestore(planID, connection)
         case .resumeAll:
             let plans = choices(supervisor).filter(\.canResume).map(\.id)
             AgentActions.resume(plans, connection)

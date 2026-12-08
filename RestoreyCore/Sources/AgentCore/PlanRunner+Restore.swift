@@ -35,18 +35,37 @@ extension PlanRunner {
             if restoreHandles[planID] === handle { restoreHandles[planID] = nil }
             throw error
         }
+        let startedAt = deps.now()
+        restoreRequests[ObjectIdentifier(handle)] = (request, startedAt)
         restores[planID] = Task {
-            let report = await restore(request, session: session, handle: handle)
+            let report = await restore(request, session: session, handle: handle, startedAt: startedAt)
+            restoreRequests[ObjectIdentifier(handle)] = nil
+            // Ended while it waited (`stopRestore`): its ending is already told, and the plan may have a newer restore.
+            guard restoresEndedWaiting.remove(ObjectIdentifier(handle)) == nil else { return report }
             if restoreHandles[planID] === handle { restoreHandles[planID] = nil }
             await deps.state.endRestore(planID: planID, report: report)
             return report
         }
     }
 
-    /// Asks the plan's restore, waiting or running, to stop: one running is cancelled (SIGINT, then SIGKILL), one
-    /// still waiting never starts. Cancel in the window and `AgentState.deletePlan` are the ways in.
+    /// Stops the plan's restore. One running is cancelled (SIGINT, then SIGKILL) and ends when restic has. One still
+    /// waiting its turn ends here and now, cancelled: its turn may be hours away behind a backup, and neither the
+    /// window nor a delete of the plan should wait for that. Cancel Restore and `AgentState.deletePlan` are the ways in.
     func stopRestore(planID: UUID) async {
-        guard let handle = restoreHandles[planID], let process = handle.request(.cancel) else { return }
+        guard let handle = restoreHandles[planID] else { return }
+        let key = ObjectIdentifier(handle)
+        // The request and the check with no suspension between them, as in `restoreInTurn`: the restore is either
+        // seen waiting here, and finds the request when its turn comes, or it is already in its turn.
+        let process = handle.request(.cancel)
+        guard restoresInTurn.contains(key) else {
+            guard restoresEndedWaiting.insert(key).inserted, let (request, startedAt) = restoreRequests[key] else { return }
+            restoreHandles[planID] = nil
+            await deps.state.endRestore(planID: planID, report: RestoreReport(
+                selection: request.selection, snapshotTime: request.snapshotTime, destination: nil, startedAt: startedAt,
+                endedAt: deps.now(), ending: .cancelled))
+            return
+        }
+        guard let process else { return }
         await process.interrupt(.cancel, killAfter: deps.interruptGracePeriod)
     }
 
@@ -57,8 +76,9 @@ extension PlanRunner {
 
     // MARK: The restore
 
-    private func restore(_ request: RestoreRequest, session: RunSession, handle: RunHandle) async -> RestoreReport {
-        let startedAt = deps.now()
+    private func restore(
+        _ request: RestoreRequest, session: RunSession, handle: RunHandle, startedAt: Date
+    ) async -> RestoreReport {
         let ended = await deps.queues.run(repository: session.key) { [self] () async -> RestoreEnded in
             await restoreInTurn(request, session: session, handle: handle)
         }
@@ -79,6 +99,9 @@ extension PlanRunner {
         let planID = request.planID
         // Asked to stop while it waited: nothing was started and no folder made.
         if let intent = handle.intent { return RestoreEnded(ending: intent == .cancel ? .cancelled : .interrupted) }
+        // From here a stop reaches restic (`stopRestore`). No suspension since the check above.
+        restoresInTurn.insert(ObjectIdentifier(handle))
+        defer { restoresInTurn.remove(ObjectIdentifier(handle)) }
         guard !(await isWindingDown()) else { return RestoreEnded(ending: .failed(Self.restoreFailed(AgentError.draining.message))) }
         do {
             try await deps.state.beginMeasurement(planID: planID)
@@ -125,7 +148,9 @@ extension PlanRunner {
         // No `stoppedReason`: a restore that meets a wrong password reports it and leaves the plan's schedule alone.
         var record = step.record
         record.outcome = ending.recordOutcome(from: record.outcome)
-        await commit(record, plan: plan)
+        // The folder's marker goes in the same write as the in-progress record: an agent that dies after this finds
+        // neither, and never takes a finished restore's folder for an unfinished one.
+        await commit(record, plan: plan, clearingRunningRestore: true)
         return RestoreEnded(ending: ending, destination: destination)
     }
 
@@ -137,6 +162,14 @@ extension PlanRunner {
 
     static func downloads(home: URL) -> URL { home.appendingPathComponent("Downloads", isDirectory: true) }
 
+    /// Whether `path` is a folder a restore of this agent's makes: directly in Downloads and named as one
+    /// (`RestoreDestination.name`). Recovery reads the path from the state file, and acts on nothing else.
+    static func isRestoreFolder(_ path: String, home: URL) -> Bool {
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        return url.deletingLastPathComponent().path == downloads(home: home).standardizedFileURL.path
+            && url.lastPathComponent.hasPrefix("Restored ")
+    }
+
     /// What becomes of the restore's folder once restic has ended: removed when nothing arrived in it, left as it is
     /// when everything asked for did, and otherwise renamed to say it is incomplete. Returns where it is now, or nil.
     /// Only ever a folder this agent made for this restore.
@@ -144,8 +177,8 @@ extension PlanRunner {
         let fm = FileManager.default
         guard let contents = try? fm.contentsOfDirectory(atPath: target.path) else { return nil }
         if contents.isEmpty {
-            try? fm.removeItem(at: target)
-            return nil
+            // `rmdir`, which removes only an empty folder: nothing that arrived since the look above can go with it.
+            return rmdir(target.path) == 0 ? nil : target
         }
         if complete { return target }
         let marked = RestoreDestination.incomplete(target) { fm.fileExists(atPath: $0.path) }

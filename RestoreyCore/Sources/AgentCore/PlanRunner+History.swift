@@ -12,7 +12,8 @@ extension PlanRunner {
     ///   - fda: the probe result this run saw, which raises or clears `fullDiskAccessMissing`.
     ///   - stoppedReason: set for a backup that stops the plan.
     func commit(
-        _ record: RunRecord, plan: Plan, fda: FDAProbeResult? = nil, stoppedReason: String? = nil
+        _ record: RunRecord, plan: Plan, fda: FDAProbeResult? = nil, stoppedReason: String? = nil,
+        clearingRunningRestore: Bool = false
     ) async {
         let now = deps.now()
         await write(plan.id) { history in
@@ -23,6 +24,7 @@ extension PlanRunner {
                 history.runningRecord = nil
             }
             history.record(record)
+            if clearingRunningRestore { history.runningRestore = nil }
             let attemptBeforeRun = history.attemptBeforeRun
             Self.apply(record, stoppedReason: stoppedReason, to: &history)
             if record.operation == .backup, record.outcome == .cancelled {

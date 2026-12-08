@@ -1035,4 +1035,16 @@ struct MenuPresentationTests {
         #expect(MenuPresentation.planLine(
             for: Self.restoring(stopped, percent: 0.42), now: Self.now, calendar: Self.calendar, locale: Self.locale) == stoppedLine)
     }
+
+    @Test func aRestoringPlanCanHaveItsRestoreCancelledFromTheMenu() {
+        let plan = Self.plan()
+        let status = AgentStatus(
+            plans: [Self.restoring(Self.line(plan), percent: 0.4)], configError: nil, fdaMissing: false, generatedAt: Self.now)
+        let content = Self.make(status)
+        #expect(content.actions.plans.map(\.canCancelRestore) == [true])
+        #expect(content.actions.plans.map(\.canCancel) == [false])
+        let idle = AgentStatus(plans: [Self.line(plan)], configError: nil, fdaMissing: false, generatedAt: Self.now)
+        let quiet = Self.make(idle)
+        #expect(quiet.actions.plans.map(\.canCancelRestore) == [false])
+    }
 }

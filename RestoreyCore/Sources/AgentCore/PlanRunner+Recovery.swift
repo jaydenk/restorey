@@ -33,10 +33,11 @@ extension PlanRunner {
             }
         }
 
-        // A restore's folder made just before the agent died, with restic never started: nothing is in it, so it goes.
+        // A restore's marker with no run in progress: the agent died after making the folder and before restic started
+        // (the folder is empty and goes), or after the restore's record was written (it is finished, and stays as it is).
         for (plan, history) in entries where history.runningRecordID == nil && history.runningRecord == nil {
             guard let running = history.runningRestore else { continue }
-            _ = Self.settle(URL(fileURLWithPath: running.destination), complete: false)
+            if Self.isRestoreFolder(running.destination, home: deps.homeDirectory) { rmdir(running.destination) }
             await write(plan.id) { $0.runningRestore = nil }
         }
 
@@ -90,7 +91,10 @@ extension PlanRunner {
     private func recoverRestore(
         _ selection: RestoreSelection, record: RunRecord, running: RunningRestore?, plan: Plan
     ) async {
-        let destination = running.flatMap { Self.settle(URL(fileURLWithPath: $0.destination), complete: false) }
+        let destination = running.flatMap { running -> URL? in
+            guard Self.isRestoreFolder(running.destination, home: deps.homeDirectory) else { return nil }
+            return Self.settle(URL(fileURLWithPath: running.destination), complete: false)
+        }
         let report = RestoreReport(
             selection: selection, snapshotTime: running?.snapshotTime ?? record.startedAt,
             destination: destination?.path, startedAt: record.startedAt, endedAt: record.endedAt, ending: .interrupted)

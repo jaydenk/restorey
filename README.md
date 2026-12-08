@@ -1727,11 +1727,12 @@ everything arrives at its full path under it.
 - **Nothing on the Mac is replaced or deleted.** The folder is always new, and Restorey's background process makes
   it; the window can't choose another place.
 - **It carries on with the window, or the app, closed.** The window shows progress and Cancel Restore; the menu notes
-  "Restoring files — 42%" under the plan; a notification says how it ended. Reopening the window shows the progress, or
+  "Restoring files — 42%" under the plan and offers Cancel Restore; a notification says how it ended. Reopening the window shows the progress, or
   how the plan's last restore ended, with Show in Finder.
 - **It waits its turn.** A restore and a backup of the same repository never run together: a restore asked for
   during a backup starts when the backup ends, and a backup that comes due during a restore runs after it. Cancel
-  Backup and Pause Backups don't stop a restore, and Cancel Restore doesn't stop a backup. An update waits for a
+  Backup and Pause Backups don't stop a restore, and Cancel Restore doesn't stop a backup. Cancelling a restore that is
+  still waiting ends it at once. An update waits for a
   running restore, as it does for a backup.
 - **Anything short of everything is marked.** If the restore was cancelled or interrupted, or some items couldn't be
   restored, what arrived is kept in a folder whose name ends "(incomplete)", and the window lists each item that
