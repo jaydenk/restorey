@@ -1,10 +1,11 @@
 import RestoreyCore
 import SwiftUI
 
-/// "Restore Files…" (UI design §5; design of 8 Dec 2026): the plan's backups by date (`RestoreSnapshotList`), and a
-/// restore of the one chosen, whole or one folder or file, into a new folder in Downloads. The agent runs the restore;
-/// this window shows its progress, Cancel and how it ended (`RestoreFilesModel`), and it carries on with the window
-/// closed. The file browser and timeline of the restore window are still to come.
+/// "Restore Files…" (UI design §5; design of 8 Dec 2026): the plan's backups by date (`RestoreSnapshotList`), the
+/// chosen one's contents in columns to tick (`RestoreBrowserView`), and a restore of what is ticked into a new folder
+/// in Downloads. While the contents are being read, or when they can't be, a path field stands in, so a restore by
+/// path never waits. The agent runs the restore; this window shows its progress, Cancel and how it ended
+/// (`RestoreFilesModel`), and it carries on with the window closed.
 ///
 /// Under a disclosure, the plan's restic commands, as the recovery kit's "Restore without Restorey" has them, with a
 /// copy button each. Passwords and keys show as dots; "Show Passwords and Keys" keeps them shown and holding Option
@@ -39,10 +40,13 @@ struct RestoreFilesView: View {
             }
         }
         .padding(20)
-        .frame(width: 600, alignment: .topLeading)
+        // Wide enough for three columns of the browser.
+        .frame(width: 760, alignment: .topLeading)
         .frame(minHeight: 240, alignment: .topLeading)
         // Again whenever the plan shown changes, and once a plan is known (the status can arrive after the window).
         .task(id: SnapshotRequest(planID: model.planID, known: model.plan != nil)) { await model.loadSnapshots() }
+        // The chosen backup's contents, read again whenever another is chosen.
+        .task(id: model.snapshots.selectedID) { await model.loadContents() }
         .background(OptionKeyMonitor(
             onChange: { model.optionChanged($0) }, onResignKey: { model.resignedKey() }, onBecomeKey: { model.becameKey() }))
     }
@@ -91,28 +95,26 @@ struct RestoreFilesView: View {
     @ViewBuilder private var restore: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What to restore").font(.callout).foregroundStyle(.secondary)
-            Picker("What to restore", selection: Binding(get: { model.form.what }, set: { model.form.what = $0 })) {
-                Text("One folder or file").tag(RestoreForm.What.item)
-                Text("Everything in this backup").tag(RestoreForm.What.everything)
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            if model.form.what == .item {
-                HStack(spacing: 8) {
-                    TextField(
-                        "Path", text: Binding(get: { model.form.path }, set: { model.form.path = $0 }),
-                        prompt: Text("/Users/you/Documents/A Folder"))
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.callout, design: .monospaced))
-                        .accessibilityLabel("The folder’s or file’s full path")
-                    Button("Choose…") { choose() }
+            if model.snapshots.chosenEntry != nil {
+                switch model.browser.contents {
+                case .ready:
+                    RestoreBrowserView(model: model)
+                case .reading:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(model.contentsProgressText ?? "").explanatoryNote().monospacedDigit()
+                    }
+                case .unavailable:
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        SeverityText(model.browser.unavailableText ?? "", severity: .warning)
+                        Spacer()
+                        Button("Try Again") { model.retryContents() }
+                    }
                 }
-                Text("Choose it on this Mac, or type the path it had when it was backed up if it has since gone.")
-                    .explanatoryNote()
             }
+            if model.showsPathField { pathField }
             if let problem = model.formProblem { SeverityText(problem, severity: .warning) }
         }
-        .disabled(model.restoreState != nil)
 
         if let text = model.progressText {
             VStack(alignment: .leading, spacing: 4) {
@@ -136,7 +138,9 @@ struct RestoreFilesView: View {
                 Button("Cancel Restore") { Task { await model.cancelRestore() } }.disabled(model.askingAgent)
             } else {
                 Button("Restore to Downloads") { Task { await model.restore() } }
-                    .keyboardShortcut(.defaultAction)
+                    // Return belongs to the browser while it shows (it goes into a folder), so it can't start a
+                    // restore by accident; with the path field it restores, as before.
+                    .keyboardShortcut(model.showsPathField ? .defaultAction : nil)
                     .disabled(!model.canRestore)
             }
         }
@@ -175,6 +179,24 @@ struct RestoreFilesView: View {
                 }
             }
         }
+    }
+
+    /// The stand-in for the browser: a path typed or chosen.
+    @ViewBuilder private var pathField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField(
+                    "Path", text: Binding(get: { model.form.path }, set: { model.form.path = $0 }),
+                    prompt: Text("/Users/you/Documents/A Folder"))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.callout, design: .monospaced))
+                    .accessibilityLabel("The folder’s or file’s full path")
+                Button("Choose…") { choose() }
+            }
+            Text("Choose it on this Mac, or type the path it had when it was backed up if it has since gone. / restores everything in the backup.")
+                .explanatoryNote()
+        }
+        .disabled(model.restoreState != nil)
     }
 
     private func choose() {

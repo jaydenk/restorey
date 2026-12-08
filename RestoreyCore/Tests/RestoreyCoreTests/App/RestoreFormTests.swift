@@ -13,9 +13,8 @@ struct RestoreFormTests {
         SnapshotEntry(id: Self.id, time: Date(timeIntervalSince1970: 0), paths: paths, origin: .thisPlan)
     }
 
-    private func form(_ what: RestoreForm.What, _ path: String = "") -> RestoreForm {
+    private func form(_ path: String = "") -> RestoreForm {
         var form = RestoreForm()
-        form.what = what
         form.path = path
         return form
     }
@@ -24,39 +23,45 @@ struct RestoreFormTests {
         form.selection(for: snapshot, home: Self.home)
     }
 
-    @Test func aNewFormAsksForOneItem() {
-        // Everything can be the whole home folder: it is chosen, never the default.
-        #expect(RestoreForm().what == .item)
+    @Test func aNewFormHasNoPath() {
         #expect(RestoreForm().path.isEmpty)
     }
 
     @Test func noBackupChosenIsAProblemWithNothingToSay() {
-        #expect(selection(form(.everything), nil) == .failure(.noBackup))
+        #expect(selection(form("/Users/k"), nil) == .failure(.noBackup))
         #expect(RestoreForm.Problem.noBackup.sentence == nil)
     }
 
-    @Test func everythingIgnoresThePath() throws {
-        let chosen = try selection(form(.everything, "not a path"), snapshot()).get()
-        #expect(chosen == RestoreSelection(snapshotID: Self.id, path: nil))
+    @Test func theTopOfTheBackupIsEverything() throws {
+        // The path field is the fallback while the browser can't show the contents; `/` is the top, as ticking it is.
+        #expect(try selection(form("/"), snapshot()).get() == RestoreSelection(snapshotID: Self.id, path: nil))
+        #expect(try selection(form(" / "), snapshot()).get().paths.isEmpty)
+    }
+
+    @Test func theBrowsersProblems() {
+        // Nothing ticked yet is not a mistake to point at; too many separate items is, with what to do instead.
+        #expect(RestoreForm.Problem.nothingTicked.sentence == nil)
+        #expect(RestoreForm.Problem.tooManyItems.sentence
+            == "That’s too many separate items for one restore. Tick the folder they’re in instead, and remove what you don’t want afterwards.")
     }
 
     @Test func anItemUnderOneOfTheBackupsFoldersIsTaken() throws {
-        #expect(try selection(form(.item, "/Users/k/Documents/FabFilter"), snapshot()).get().path == "/Users/k/Documents/FabFilter")
+        #expect(try selection(form("/Users/k/Documents/FabFilter"), snapshot()).get().path == "/Users/k/Documents/FabFilter")
         // A backed-up folder itself, a trailing slash, spaces around it and `~` are all read as meant.
-        #expect(try selection(form(.item, "/Users/k"), snapshot()).get().path == "/Users/k")
-        #expect(try selection(form(.item, "  /Volumes/Photos/2026/ "), snapshot()).get().path == "/Volumes/Photos/2026")
-        #expect(try selection(form(.item, "~/Documents"), snapshot()).get().path == "/Users/k/Documents")
-        #expect(try selection(form(.item, "~"), snapshot()).get().path == "/Users/k")
+        #expect(try selection(form("/Users/k"), snapshot()).get().path == "/Users/k")
+        #expect(try selection(form("  /Volumes/Photos/2026/ "), snapshot()).get().path == "/Volumes/Photos/2026")
+        #expect(try selection(form("~/Documents"), snapshot()).get().path == "/Users/k/Documents")
+        #expect(try selection(form("~"), snapshot()).get().path == "/Users/k")
     }
 
     @Test func anEmptyPathSaysNothingAndIsNotTaken() {
-        #expect(selection(form(.item, "  "), snapshot()) == .failure(.noPath))
+        #expect(selection(form("  "), snapshot()) == .failure(.noPath))
         #expect(RestoreForm.Problem.noPath.sentence == nil)
     }
 
     @Test func aPathThatIsNotAFullOneSaysSo() {
         for path in ["Documents/a", "/Users/k/../x", "/Users/k//a"] {
-            #expect(selection(form(.item, path), snapshot()) == .failure(.notAFullPath), "\(path)")
+            #expect(selection(form(path), snapshot()) == .failure(.notAFullPath), "\(path)")
         }
         #expect(RestoreForm.Problem.notAFullPath.sentence == "Enter the item’s full path, starting with /.")
     }
@@ -64,14 +69,14 @@ struct RestoreFormTests {
     @Test func aPathOutsideTheBackupsFoldersNamesThem() {
         // Compared part by part: `/Users/kate` is not under `/Users/k`.
         for path in ["/Users/kate/a", "/Applications", "/Users"] {
-            #expect(selection(form(.item, path), snapshot()) == .failure(.notInBackup(folders: "Home, Volumes/Photos")), "\(path)")
+            #expect(selection(form(path), snapshot()) == .failure(.notInBackup(folders: "Home, Volumes/Photos")), "\(path)")
         }
         #expect(RestoreForm.Problem.notInBackup(folders: "Home, Volumes/Photos").sentence
             == "This backup doesn’t hold that path. It holds: Home, Volumes/Photos.")
     }
 
     @Test func aBackupOfTheWholeDiskHoldsEveryPath() throws {
-        #expect(try selection(form(.item, "/Applications/X.app"), snapshot(["/"])).get().path == "/Applications/X.app")
+        #expect(try selection(form("/Applications/X.app"), snapshot(["/"])).get().path == "/Applications/X.app")
     }
 
     // MARK: A restore under way

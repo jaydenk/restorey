@@ -1,16 +1,10 @@
 import Foundation
 
-/// The Restore Files window's form (design of 8 Dec 2026): what to restore from the backup chosen in the list, and
-/// the lines for a restore under way. The restore itself is the agent's (`RestoreRequest`).
+/// The Restore Files window's path field (design of 8 Dec 2026): what to restore from the backup chosen in the list
+/// while the browser can't show its contents (they are being read, or can't be), and the lines for a restore under
+/// way. The browser replaced stage 1's "One folder or file / Everything" choice: everything is ticking the top, and
+/// here it is the path `/`. The restore itself is the agent's (`RestoreRequest`).
 public struct RestoreForm: Sendable, Equatable {
-    public enum What: Sendable, Equatable {
-        case everything
-        /// One folder or file, by `path`.
-        case item
-    }
-
-    /// One item to begin with: everything can be a whole home folder, so it is chosen, never the default.
-    public var what: What = .item
     /// The item's path as typed, or as the open panel gave it.
     public var path = ""
 
@@ -22,27 +16,34 @@ public struct RestoreForm: Sendable, Equatable {
         case notAFullPath
         /// The path isn't one of the backup's folders or inside one. `folders`: what it holds, as the list names them.
         case notInBackup(folders: String)
+        /// The browser has nothing ticked.
+        case nothingTicked
+        /// The browser's ticks name more separate items than one restic command carries (`RestoreSelection.itemLimit`).
+        case tooManyItems
 
         /// What to say under the form. Nil when there is nothing wrong to point at, only something not yet filled in.
         public var sentence: String? {
             switch self {
-            case .noBackup, .noPath: nil
+            case .noBackup, .noPath, .nothingTicked: nil
             case .notAFullPath: "Enter the item’s full path, starting with /."
             case .notInBackup(let folders): "This backup doesn’t hold that path. It holds: \(folders)."
+            case .tooManyItems:
+                "That’s too many separate items for one restore. Tick the folder they’re in instead, and remove what you don’t want afterwards."
             }
         }
     }
 
-    /// What the form asks to restore from `snapshot`, or why Restore can't be pressed yet. The path is read as meant
-    /// (spaces around it and a trailing slash dropped, `~` taken as `home`) and otherwise goes to restic as given:
-    /// restic matches it exactly, capitals included, and links aren't followed.
+    /// What the form asks to restore from `snapshot`, or why Restore can't be pressed yet. `/` is everything. The path
+    /// is read as meant (spaces around it and a trailing slash dropped, `~` taken as `home`) and otherwise goes to
+    /// restic as given: restic matches it exactly, capitals included, and links aren't followed.
     public func selection(for snapshot: SnapshotEntry?, home: String) -> Result<RestoreSelection, Problem> {
         guard let snapshot else { return .failure(.noBackup) }
-        guard what == .item else {
-            return RestoreSelection(snapshotID: snapshot.id, path: nil).map(Result.success) ?? .failure(.noBackup)
-        }
         var path = self.path.trimmingCharacters(in: .whitespaces)
         guard !path.isEmpty else { return .failure(.noPath) }
+        // The top of the backup: everything in it.
+        if path == "/" {
+            return RestoreSelection(snapshotID: snapshot.id, path: nil).map(Result.success) ?? .failure(.noBackup)
+        }
         if path == "~" {
             path = home
         } else if path.hasPrefix("~/") {

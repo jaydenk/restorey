@@ -3,9 +3,11 @@ import Foundation
 import Observation
 import RestoreyCore
 
-/// One opening of the Restore Files window (UI design §5; design of 8 Dec 2026): the plan's backups by date, a
-/// restore of the one chosen into a new folder in Downloads (`RestoreForm`; the agent runs it and this window shows
-/// its progress and ending from the agent's status), and, for those who want them, a plan's restic restore commands
+/// One opening of the Restore Files window (UI design §5; design of 8 Dec 2026): the plan's backups by date, the
+/// chosen one's contents to browse and tick (`RestoreBrowser`: the agent reads them into an index file, opened here
+/// off the main actor), a restore of what is ticked into a new folder in Downloads (or, while the contents can't be
+/// shown, of a path typed in `RestoreForm`; the agent runs it and this window shows its progress and ending from the
+/// agent's status), and, for those who want them, a plan's restic restore commands
 /// (`RestoreCommands`), masked. "Show Passwords and Keys" keeps them shown until hidden, the window stops being key
 /// or closes; holding Option shows them while held (`SecretReveal`). The copy buttons copy the real command.
 /// The first reveal or copy of a secret asks for Touch ID or the login password, once per opening, and only then
@@ -21,9 +23,14 @@ final class RestoreFilesModel {
             // A list being fetched for the plan shown before answers for that plan, and is ignored.
             snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
             restoreProblem = nil
+            // Another plan is another repository: nothing of this one's ticks or place carries over.
+            stopReadingContents()
+            browser = RestoreBrowser(home: NSHomeDirectory(), locale: .current)
         }
     }
-    /// What to restore from the backup chosen in the list.
+    /// The chosen backup's contents, ticks and search.
+    private(set) var browser = RestoreBrowser(home: NSHomeDirectory(), locale: .current)
+    /// The path to restore while the browser can't show the contents.
     var form = RestoreForm()
     /// Why the last press of Restore or Cancel didn't take, in the agent's words.
     private(set) var restoreProblem: String?
@@ -50,6 +57,15 @@ final class RestoreFilesModel {
     /// Observed copy of whether the secrets for the plan shown are here.
     private(set) var hasSecrets = false
     @ObservationIgnored private let supervisor: AgentSupervisor
+    /// Bumped when the backup chosen changes, the plan changes or the window closes: an answer for an earlier one is
+    /// dropped (the browser also checks the snapshot ID).
+    @ObservationIgnored private var contentsGeneration = 0
+    /// The window's requests to the agent to read contents not yet answered, so a change of backup or a close stops
+    /// the read (`cancelIndexing`) only when there is one of the window's to stop.
+    @ObservationIgnored private var windowReads = 0
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// The rows' date formatters, made once for the opening.
+    @ObservationIgnored let rowFormat = RestoreBrowser.RowFormat(calendar: .current, locale: .current, now: Date())
     /// The window's key state, fed by `OptionKeyMonitor`, for the reveal's wait.
     @ObservationIgnored private let keyWaiter = KeyWaiter()
 
@@ -103,11 +119,15 @@ final class RestoreFilesModel {
     /// How the plan's newest restore ended. Shown until its next one starts, across closing the window.
     var lastRestore: RestoreReport? { planStatus?.lastRestore }
 
+    /// The ticked items once the browser shows the chosen backup's contents; the path field until then, and when they
+    /// can't be shown. A browser still showing the backup chosen before answers `noBackup` for the new one.
     private var formSelection: Result<RestoreSelection, RestoreForm.Problem> {
-        form.selection(for: snapshots.chosenEntry, home: NSHomeDirectory())
+        guard let entry = snapshots.chosenEntry else { return .failure(.noBackup) }
+        if browser.tree != nil { return browser.selection(snapshotID: entry.id) }
+        return form.selection(for: entry, home: NSHomeDirectory())
     }
 
-    /// Why the form can't be restored from as it stands, when there is something to point at.
+    /// Why Restore can't be pressed as things stand, when there is something to point at.
     var formProblem: String? {
         if case .failure(let problem) = formSelection { problem.sentence } else { nil }
     }
@@ -168,7 +188,6 @@ final class RestoreFilesModel {
     /// The open panel's choice: its path as the panel gave it, with no link followed, since a backup holds paths as
     /// they were written.
     func choose(_ url: URL) {
-        form.what = .item
         form.path = url.path
     }
 
@@ -194,6 +213,106 @@ final class RestoreFilesModel {
 
     func select(snapshot id: String) {
         snapshots.select(id)
+    }
+
+    // MARK: Browsing the backup chosen
+
+    /// The line in place of the columns while the chosen backup's contents are read, from the agent's status.
+    var contentsProgressText: String? {
+        browser.progressText(supervisor.lastKnownStatus?.indexing)
+    }
+
+    /// The path field shows while the browser can't show the contents, so a restore by path never waits.
+    var showsPathField: Bool { browser.tree == nil }
+
+    /// Asks the agent to read the chosen backup's contents into its index (at once when it already has), then opens
+    /// the file and builds the tree off the main actor: a home folder is 1.4 million entries. Run whenever the backup
+    /// chosen changes. A read the window asked for earlier is stopped first; any answer for a backup no longer chosen
+    /// is dropped. About a minute for a home folder the first time; the agent keeps the file.
+    func loadContents() async {
+        guard let entry = snapshots.chosenEntry else { return }
+        let planID = self.planID
+        browser.backupChanged(to: entry.id)
+        guard case .reading = browser.contents else { return }
+        contentsGeneration += 1
+        let generation = contentsGeneration
+        if windowReads > 0 { _ = await supervisor.connection.cancelIndexing() }
+        guard generation == contentsGeneration else { return }
+        windowReads += 1
+        let answer = await supervisor.connection.indexSnapshot(
+            IndexRequest(planID: planID, snapshotID: entry.id, itemCount: entry.itemCount))
+        windowReads -= 1
+        guard generation == contentsGeneration else { return }
+        if case .failure(let error) = answer {
+            browser.failed(FormValidation.sentence(error.description), for: entry.id)
+            return
+        }
+        let url = SnapshotIndex.url(caches: supervisor.identity.cachesDirectory(), planID: planID, snapshotID: entry.id)
+        let snapshotID = entry.id
+        let opened = await Task.detached(priority: .userInitiated) { () -> Result<BackupTree, SnapshotIndexError> in
+            do throws(SnapshotIndexError) {
+                return .success(BackupTree(try SnapshotIndex.readPacked(url, expecting: snapshotID)))
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        guard generation == contentsGeneration else { return }
+        switch opened {
+        case .success(let tree):
+            browser.arrived(tree, for: snapshotID)
+            // Text typed while the contents were read is searched for now.
+            if browser.isSearching { search(after: .zero) }
+        case .failure(let error):
+            browser.failed(RestoreBrowser.sentence(for: error), for: snapshotID)
+        }
+    }
+
+    /// Try Again, after the contents couldn't be had.
+    func retryContents() {
+        browser.retry()
+        Task { await loadContents() }
+    }
+
+    /// Drops any answer still to come and stops the read the window asked for, if one is under way. A read the
+    /// "keep new backups ready" setting started carries on: the agent stops only the window's.
+    private func stopReadingContents() {
+        contentsGeneration += 1
+        searchTask?.cancel()
+        guard windowReads > 0 else { return }
+        let connection = supervisor.connection
+        Task { _ = await connection.cancelIndexing() }
+    }
+
+    func open(_ node: BackupTree.Node) { browser.open(node) }
+    func toggle(_ node: BackupTree.Node) { browser.toggle(node) }
+    func reveal(_ node: BackupTree.Node) { browser.reveal(node) }
+
+    /// The search field. Each change searches again after a pause in typing, off the main actor; only the newest
+    /// search's answer is shown (`RestoreBrowser.searchFound`).
+    var searchText: String {
+        get { browser.searchText }
+        set {
+            guard newValue != browser.searchText else { return }
+            browser.searchText = newValue
+            search(after: Self.searchPause)
+        }
+    }
+
+    static let searchPause: Duration = .milliseconds(250)
+
+    private func search(after pause: Duration) {
+        searchTask?.cancel()
+        guard browser.isSearching, let tree = browser.tree, let snapshotID = browser.snapshotID else { return }
+        let text = browser.searchText
+        searchTask = Task { [weak self] in
+            if pause > .zero {
+                try? await Task.sleep(for: pause)
+                guard !Task.isCancelled else { return }
+            }
+            let found = await Task.detached(priority: .userInitiated) { RestoreBrowser.search(tree, text) }.value
+            guard !Task.isCancelled else { return }
+            self?.browser.searchFound(found, for: text, in: snapshotID)
+        }
     }
 
     var revealed: Bool { reveal.visible && hasSecrets }
@@ -339,6 +458,7 @@ final class RestoreFilesModel {
     }
 
     func close() {
+        stopReadingContents()
         dropSecrets()
         authenticated = false
         declined = false
