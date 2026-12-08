@@ -1,9 +1,11 @@
+import CryptoKit
 import Foundation
 import RestoreyCore
 import Synchronization
 
 /// Reading a backup's contents into its index (design of 8 Dec 2026, browsing): `restic ls --no-lock <id>`, streamed
-/// straight into a compact compressed file (`SnapshotIndex`) that the Restore Files window opens by itself.
+/// straight into a compact compressed, encrypted file (`SnapshotIndex`) whose contents the Restore Files window asks
+/// for (`loadIndex`).
 ///
 /// - Outside the repository's queue, like the list of backups: it reads only and takes no lock, so it runs beside a
 ///   backup or a restore. About fifty seconds for a home folder on B2, once per backup; the file is kept.
@@ -13,6 +15,8 @@ import Synchronization
 /// - Not a run of the plan and never recorded. Registered with the state while restic runs, so a drain waits for it
 ///   and a delete of the plan stops it; the plan's listings go with the plan.
 /// - The file is whole or absent: written under a temporary name and renamed only when restic exited 0.
+/// - Encrypted (owner, 8 Dec 2026) with the plan's listing key, which the agent makes, keeps in the Keychain and
+///   alone uses: only the agent opens a listing, and the window gets its compressed contents (`loadIndex`).
 extension PlanRunner {
     public enum IndexRequester: Sendable, Equatable {
         /// The Restore Files window, for the backup chosen in it.
@@ -44,12 +48,11 @@ extension PlanRunner {
         try await deps.state.requireRunnable(request.planID)
         let caches = cachesRoot
         let (planID, snapshotID) = (request.planID, request.snapshotID)
-        // A listing already here is used as it is, once it has been checked: a damaged one is read again.
-        let ready = await RestoreFolder.offActor { () -> Bool in
-            guard let url = IndexStore.existing(caches: caches, planID: planID, snapshotID: snapshotID) else { return false }
-            if IndexStore.isWhole(url, snapshotID: snapshotID) { return true }
-            try? FileManager.default.removeItem(at: url)
-            return false
+        // A listing already here is used as it is, once it has opened with the plan's key: one that doesn't (damaged,
+        // or under a key since replaced) is removed and read again. With no key yet, any file there is removed.
+        let key = try listingKey(planID: planID, creating: false)
+        let ready = await RestoreFolder.offActor {
+            IndexStore.open(caches: caches, planID: planID, snapshotID: snapshotID, key: key) != nil
         }
         if ready { return }
 
@@ -99,6 +102,48 @@ extension PlanRunner {
         indexRead = IndexRead(
             request: request, requester: requester, wantedBySetting: requester == .setting, handle: handle, task: task)
         try await task.value.get()
+    }
+
+    /// The backup's listing for the Restore Files window: its compressed contents, decrypted here so the key and the
+    /// file stay with the agent, and the app parses them. Reads the backup first when there is no listing to open
+    /// (`indexSnapshot`, as the window), so the window's Cancel and close stop it as before. Holds the compressed
+    /// stream only, about 21 MB for a home folder, never the listing decompressed.
+    public func loadIndex(_ request: IndexRequest) async throws -> Data {
+        let caches = cachesRoot
+        let (planID, snapshotID) = (request.planID, request.snapshotID)
+        // Twice at most: a listing removed between the read and this (a Clear, a prune, a key replaced) is read once
+        // more.
+        for _ in 0..<2 {
+            try await indexSnapshot(request, for: .window)
+            let key = try listingKey(planID: planID, creating: false)
+            let opened = await RestoreFolder.offActor {
+                IndexStore.open(caches: caches, planID: planID, snapshotID: snapshotID, key: key)
+            }
+            if let opened { return opened }
+        }
+        throw AgentError.operationFailed("Restorey couldn’t open what it read of this backup’s contents.")
+    }
+
+    /// The plan's listing key, from the Keychain: made and kept there first when `creating` and there is none (or what
+    /// is there isn't a key), otherwise nil without one. On the runner's actor with no suspension between the read and
+    /// the write, so two reads can never make two keys. A Keychain that can't be read or written throws the sentence,
+    /// which names neither the key nor the plan's account.
+    func listingKey(planID: UUID, creating: Bool) throws(AgentError) -> SymmetricKey? {
+        let account = SecretKey.listingKey(planID)
+        do {
+            if let text = try deps.secrets.read(account), let key = SnapshotIndex.key(fromText: text) { return key }
+            guard creating else { return nil }
+            // A value that isn't a key opens nothing: replaced, and the plan's listings are read again under the new one.
+            let key = SnapshotIndex.makeKey()
+            try deps.secrets.write(SnapshotIndex.text(of: key), for: account)
+            return key
+        } catch {
+            let detail = if case .keychain(let status, let message)? = error as? SecretStoreError {
+                " (Keychain error \(status): \(message))"
+            } else { "" }
+            throw .operationFailed(
+                "Restorey couldn’t get the key it keeps this plan’s backup listings safe with from the Keychain\(detail).")
+        }
     }
 
     /// Stops the read in progress when `requester` asked for it; another's is left alone. A read the setting wants too
@@ -215,8 +260,17 @@ extension PlanRunner {
         let snapshotID = request.snapshotID
         let state = deps.state
         let (planID, expected) = (request.planID, request.itemCount)
+        // Made the first time one of the plan's listings is written. Without it nothing is written.
+        let key: SymmetricKey
+        do {
+            guard let made = try listingKey(planID: planID, creating: true) else { throw AgentError.unknownPlan }
+            key = made
+        } catch {
+            return .failure((error as? AgentError) ?? .unknownPlan)
+        }
         let opened = await RestoreFolder.offActor { () -> IndexSink? in
-            guard let writer = try? SnapshotIndexWriter(snapshotID: snapshotID, partial: final.appendingPathExtension("partial"))
+            guard let writer = try? SnapshotIndexWriter(
+                snapshotID: snapshotID, planID: planID, key: key, partial: final.appendingPathExtension("partial"))
             else { return nil }
             return IndexSink(writer: writer) { read in
                 Task { await state.updateIndexing(IndexProgress(planID: planID, snapshotID: snapshotID, read: read, expected: expected)) }

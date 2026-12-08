@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RestoreyCore
 
@@ -20,9 +21,20 @@ enum IndexStore {
         return url
     }
 
-    /// Whether the listing at `url` is whole and this backup's. Reads it.
-    static func isWhole(_ url: URL, snapshotID: String) -> Bool {
-        (try? SnapshotIndex.readPacked(url, expecting: snapshotID)) != nil
+    /// The listing's compressed contents, once every chunk has opened with the plan's `key` (nil: it has none yet),
+    /// marking it as just used. A listing that doesn't open (another key, another plan's or backup's, damaged, cut
+    /// short, from before encryption) is removed, so it is read again rather than shown. Holds the compressed stream
+    /// (about 21 MB for a home folder), never the listing decompressed.
+    ///
+    /// Opening is the whole check: the writer seals the last chunk only once restic has listed everything, so a file
+    /// that opens is whole, and is this plan's and this backup's.
+    static func open(caches: URL, planID: UUID, snapshotID: String, key: SymmetricKey?) -> Data? {
+        guard let url = existing(caches: caches, planID: planID, snapshotID: snapshotID) else { return nil }
+        if let key, let contents = try? SnapshotIndex.decrypt(url, key: key, planID: planID, expecting: snapshotID) {
+            return contents
+        }
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
     /// Removes the plan's listings for backups not in `keeping` (nil: keeps them all) and, with `unfinished`, any

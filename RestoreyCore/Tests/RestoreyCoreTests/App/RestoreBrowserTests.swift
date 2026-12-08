@@ -367,7 +367,7 @@ struct RestoreBrowserTests {
     @Test func anIndexFileTheAppCantOpenHasASentence() {
         #expect(RestoreBrowser.sentence(for: .unreadable)
             == "Restorey couldn’t open what it read of this backup’s contents.")
-        for error in [SnapshotIndexError.wrongVersion, .wrongSnapshot, .truncated] {
+        for error in [SnapshotIndexError.wrongVersion, .wrongSnapshot, .truncated, .unauthentic] {
             #expect(RestoreBrowser.sentence(for: error) == RestoreBrowser.sentence(for: .unreadable))
         }
     }

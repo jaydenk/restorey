@@ -134,6 +134,23 @@ struct HelperResponderTests {
         #expect(try result.get() == expected)
     }
 
+    /// The plan's listing key (`SecretKey.listingKey`) is in the same Keychain, under the same plan: no answer of the
+    /// helper's carries it, served or refused.
+    @Test func theListingKeyIsNeverInTheHelpersAnswers() async throws {
+        let key = SnapshotIndex.text(of: SnapshotIndex.makeKey())
+        let f = try await Fixture()
+        try f.secrets.inner.write(key, for: .listingKey(f.planID))
+        await f.superviseRestic()
+        for kind in [HelperRequest.Kind.repositoryPassword, .s3Credentials] {
+            let answer = try await f.responder.respond(to: try f.request(kind), callerPID: Self.caller).get()
+            #expect(answer.range(of: Data(key.utf8)) == nil)
+        }
+        try f.secrets.inner.delete(.repositoryPassword(f.planID))
+        let refused = await f.responder.respond(to: try f.request(.repositoryPassword), callerPID: Self.caller)
+        let reason = try #require(Self.refusal(refused)).description
+        #expect(!reason.contains(key))
+    }
+
     // MARK: Refused
 
     @Test func unsupervisedCallerIsRefusedWithoutReadingTheKeychain() async throws {

@@ -241,16 +241,16 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
-    func indexSnapshot(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
-        respond(reply, "indexSnapshot") { [state, log] in
+    func loadIndex(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respondWithBytes(reply, "loadIndex") { [state, log] in
             let decoded = try Self.decode(IndexRequest.self, from: request)
             let asked = ContinuousClock.now
-            let status = try await state.indexSnapshot(decoded)
+            let contents = try await state.loadIndex(decoded)
             let seconds = (ContinuousClock.now - asked) / .seconds(1)
-            // Which backup and how long, never what it holds.
+            // Which backup, how many bytes and how long: never what it holds.
             log.info(
-                "The contents of backup \(decoded.snapshotID.prefix(8)) of plan \(decoded.planID.uuidString) are ready to browse (\(String(format: "%.1f", seconds)) s)")
-            return status
+                "Sent the contents of backup \(decoded.snapshotID.prefix(8)) of plan \(decoded.planID.uuidString) to the app’s Restore Files window: \(contents.count) bytes (\(String(format: "%.1f", seconds)) s)")
+            return contents
         }
     }
 
@@ -455,6 +455,26 @@ final class AgentService: NSObject, AgentXPC, Sendable {
                 // A refusal is an answer, not a fault, but it must leave a trace (final review M5). The
                 // message never names a secret.
                 if logsRefusal { log.info("Refused \(call): \(error.message)") }
+                reply(nil, error.message)
+            } catch {
+                log.error("Unexpected error handling an XPC request: \(error)")
+                reply(nil, "Restorey's agent hit an unexpected error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// `respond` for the one call whose reply is bytes rather than JSON (`loadIndex`): the reply's `Data` is `work`'s
+    /// result as it is. Refusals and errors as `respond`.
+    private func respondWithBytes(
+        _ reply: @escaping @Sendable (Data?, String?) -> Void,
+        _ call: String,
+        _ work: @escaping @Sendable () async throws -> Data
+    ) {
+        Task { [log] in
+            do {
+                reply(try await work(), nil)
+            } catch let error as AgentError {
+                log.info("Refused \(call): \(error.message)")
                 reply(nil, error.message)
             } catch {
                 log.error("Unexpected error handling an XPC request: \(error)")

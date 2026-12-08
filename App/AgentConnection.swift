@@ -198,11 +198,13 @@ final class AgentConnection {
         await call(SnapshotListReply.self, timeout: .seconds(1200)) { $0.listSnapshots(planID.uuidString, withReply: $1) }
     }
 
-    /// Has the agent read the backup's contents into its index file, answering when the file is in place. No timeout:
-    /// a home folder takes about a minute, and a timeout would say "unreachable" while the agent reads on.
-    func indexSnapshot(_ request: IndexRequest) async -> Result<AgentStatus, AgentCallError> {
+    /// The backup's listing, compressed, for `SnapshotIndex.parse(compressed:expecting:)`: the agent reads the backup
+    /// first when it has no listing, then opens its encrypted listing and sends the contents (the app never sees the
+    /// file or its key). The reply is the bytes themselves, not JSON. No timeout: a home folder takes about a minute
+    /// the first time, and a timeout would say "unreachable" while the agent reads on.
+    func loadIndex(_ request: IndexRequest) async -> Result<Data, AgentCallError> {
         guard let data = try? XPCCoding.encode(request) else { return .failure(.badReply("index request")) }
-        return await statusCall(timeout: nil) { $0.indexSnapshot(data, withReply: $1) }
+        return await call(timeout: nil, decode: { $0 }) { $0.loadIndex(data, withReply: $1) }
     }
 
     /// Stops the read this window asked for.
@@ -306,9 +308,18 @@ final class AgentConnection {
         return result
     }
 
-    /// Makes one call. Exactly one of the reply, the XPC error handler and the timeout resolves it.
+    /// Makes one call whose reply is JSON.
     private func call<T: Decodable & Sendable>(
         _ type: T.Type, timeout: Duration?,
+        _ send: (AgentXPC, @escaping @Sendable (Data?, String?) -> Void) -> Void
+    ) async -> Result<T, AgentCallError> {
+        await call(timeout: timeout, decode: { try XPCCoding.decode(T.self, from: $0) }, send)
+    }
+
+    /// Makes one call, `decode` turning the reply's bytes into its answer. Exactly one of the reply, the XPC error
+    /// handler and the timeout resolves it.
+    private func call<T: Sendable>(
+        timeout: Duration?, decode: @escaping @Sendable (Data) throws -> T,
         _ send: (AgentXPC, @escaping @Sendable (Data?, String?) -> Void) -> Void
     ) async -> Result<T, AgentCallError> {
         let connection = current()
@@ -335,7 +346,7 @@ final class AgentConnection {
             send(agent) { @Sendable data, error in
                 if let data {
                     do {
-                        once.resume(.success(try XPCCoding.decode(T.self, from: data)))
+                        once.resume(.success(try decode(data)))
                     } catch {
                         once.resume(.failure(.badReply(String(describing: error))))
                     }

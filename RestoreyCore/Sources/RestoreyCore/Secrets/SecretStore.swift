@@ -8,6 +8,11 @@ public enum SecretKey: Hashable, Sendable {
     case s3SecretAccessKey(UUID)
     case environment(UUID, name: String)
     case checkInURL(UUID)
+    /// The key the plan's backup listings are encrypted with (`SnapshotIndex`): 256 random bits in base64, made by
+    /// the agent the first time it writes one of the plan's listings and used only there. Not a credential: never in
+    /// the recovery kit, never served to the helper, never sent by or to the app (it doesn't code, below), and
+    /// missing it costs only reading a backup's contents again. Deleted with the plan (`deleteAll`, by the prefix).
+    case listingKey(UUID)
 
     /// The prefix shared by every account that belongs to one plan.
     public static func accountPrefix(planID: UUID) -> String { "plan.\(planID.uuidString)." }
@@ -19,11 +24,14 @@ public enum SecretKey: Hashable, Sendable {
         case .s3SecretAccessKey(let id): Self.accountPrefix(planID: id) + "s3-secret-access-key"
         case .environment(let id, let name): Self.accountPrefix(planID: id) + "environment." + name
         case .checkInURL(let id): Self.accountPrefix(planID: id) + "check-in-url"
+        case .listingKey(let id): Self.accountPrefix(planID: id) + "listing-key"
         }
     }
 }
 
 /// The app names the secrets it sends in `SavePlanRequest` with this.
+/// `listingKey` has no form here, by design: the agent's alone, it can't be sent to the agent to save or check, nor
+/// sent back. Encoding it throws, and decoding a type the app might invent for it fails as any unknown type does.
 /// JSON: `{"type":"repositoryPassword","planID":"…"}` (likewise `s3AccessKeyID`, `s3SecretAccessKey`,
 /// `checkInURL`) and `{"type":"environment","planID":"…","name":"RESTIC_REST_PASSWORD"}`.
 extension SecretKey: Codable {
@@ -63,6 +71,9 @@ extension SecretKey: Codable {
         case .checkInURL(let id):
             try c.encode("checkInURL", forKey: .type)
             try c.encode(id, forKey: .planID)
+        case .listingKey:
+            throw EncodingError.invalidValue(
+                self, EncodingError.Context(codingPath: encoder.codingPath, debugDescription: "the listing key never leaves the agent"))
         }
     }
 
@@ -70,7 +81,7 @@ extension SecretKey: Codable {
     public var planID: UUID {
         switch self {
         case .repositoryPassword(let id), .s3AccessKeyID(let id), .s3SecretAccessKey(let id),
-             .environment(let id, _), .checkInURL(let id):
+             .environment(let id, _), .checkInURL(let id), .listingKey(let id):
             id
         }
     }

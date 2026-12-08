@@ -4,8 +4,8 @@ import Observation
 import RestoreyCore
 
 /// One opening of the Restore Files window (UI design §5; design of 8 Dec 2026): the plan's backups by date, the
-/// chosen one's contents to browse and tick (`RestoreBrowser`: the agent reads them into an index file, opened here
-/// off the main actor), a restore of what is ticked into a new folder in Downloads (or, while the contents can't be
+/// chosen one's contents to browse and tick (`RestoreBrowser`: the agent reads them into an encrypted listing and
+/// sends its compressed contents, parsed here off the main actor), a restore of what is ticked into a new folder in Downloads (or, while the contents can't be
 /// shown, of a path typed in `RestoreForm`; the agent runs it and this window shows its progress and ending from the
 /// agent's status), and, for those who want them, a plan's restic restore commands
 /// (`RestoreCommands`), masked. "Show Passwords and Keys" keeps them shown until hidden, the window stops being key
@@ -225,8 +225,9 @@ final class RestoreFilesModel {
     /// The path field shows while the browser can't show the contents, so a restore by path never waits.
     var showsPathField: Bool { browser.tree == nil }
 
-    /// Asks the agent to read the chosen backup's contents into its index (at once when it already has), then opens
-    /// the file and builds the tree off the main actor: a home folder is 1.4 million entries. Run whenever the backup
+    /// Asks the agent for the chosen backup's contents (it reads them first when it has no listing of them), then parses
+    /// them and builds the tree off the main actor: a home folder is 1.4 million entries. The listing on disk is
+    /// encrypted and only the agent opens it; what comes back is its compressed contents, about 21 MB. Run whenever the backup
     /// chosen changes. A read the window asked for earlier is stopped first; any answer for a backup no longer chosen
     /// is dropped. About a minute for a home folder the first time; the agent keeps the file.
     func loadContents() async {
@@ -239,19 +240,21 @@ final class RestoreFilesModel {
         if windowReads > 0 { _ = await supervisor.connection.cancelIndexing() }
         guard generation == contentsGeneration else { return }
         windowReads += 1
-        let answer = await supervisor.connection.indexSnapshot(
+        let answer = await supervisor.connection.loadIndex(
             IndexRequest(planID: planID, snapshotID: entry.id, itemCount: entry.itemCount))
         windowReads -= 1
         guard generation == contentsGeneration else { return }
-        if case .failure(let error) = answer {
+        let compressed: Data
+        switch answer {
+        case .failure(let error):
             browser.failed(FormValidation.sentence(error.description), for: entry.id)
             return
+        case .success(let contents): compressed = contents
         }
-        let url = SnapshotIndex.url(caches: supervisor.identity.cachesDirectory(), planID: planID, snapshotID: entry.id)
         let snapshotID = entry.id
         let opened = await Task.detached(priority: .userInitiated) { () -> Result<BackupTree, SnapshotIndexError> in
             do throws(SnapshotIndexError) {
-                return .success(BackupTree(try SnapshotIndex.readPacked(url, expecting: snapshotID)))
+                return .success(BackupTree(try SnapshotIndex.parse(compressed: compressed, expecting: snapshotID)))
             } catch {
                 return .failure(error)
             }

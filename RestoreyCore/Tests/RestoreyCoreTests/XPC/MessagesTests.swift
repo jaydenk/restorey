@@ -300,6 +300,13 @@ struct MessagesTests {
         #expect(throws: DecodingError.self) {
             try XPCCoding.decode(SecretKey.self, from: Data(#"{"type":"sshKey","planID":"\#(id)"}"#.utf8))
         }
+        // The listing key is the agent's alone: it has no shape to be sent or received in.
+        #expect(throws: EncodingError.self) { try XPCCoding.encode(SecretKey.listingKey(Self.planID)) }
+        for type in ["listingKey", "listing-key"] {
+            #expect(throws: DecodingError.self) {
+                try XPCCoding.decode(SecretKey.self, from: Data(#"{"type":"\#(type)","planID":"\#(id)"}"#.utf8))
+            }
+        }
     }
 
     @Test func savePlanRequestRoundTrips() throws {

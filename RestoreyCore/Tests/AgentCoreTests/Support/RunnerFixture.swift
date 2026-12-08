@@ -34,12 +34,24 @@ enum ResticBinary {
 final class CountingSecretStore: SecretStore {
     let inner: InMemorySecretStore
     let reads = Locked(0)
+    /// Accounts whose reads and writes fail as a locked Keychain's would.
+    private let failing = Locked<Set<String>>([])
     init(_ inner: InMemorySecretStore) { self.inner = inner }
+    func failReads(of account: String) { failing.mutate { $0.insert(account) } }
+    private func check(_ key: SecretKey) throws {
+        if failing.value.contains(key.account) {
+            throw SecretStoreError.keychain(status: -25308, message: "User interaction is not allowed.")
+        }
+    }
     func read(_ key: SecretKey) throws -> String? {
         reads.mutate { $0 += 1 }
+        try check(key)
         return try inner.read(key)
     }
-    func write(_ value: String, for key: SecretKey) throws { try inner.write(value, for: key) }
+    func write(_ value: String, for key: SecretKey) throws {
+        try check(key)
+        try inner.write(value, for: key)
+    }
     func delete(_ key: SecretKey) throws { try inner.delete(key) }
     func deleteAll(planID: UUID) throws { try inner.deleteAll(planID: planID) }
 }
@@ -106,7 +118,7 @@ final class RunnerFixture: Sendable {
     let secrets: InMemorySecretStore
     /// How many times the state and the runner have read `secrets`.
     var secretReads: Int { countingSecrets.reads.value }
-    private let countingSecrets: CountingSecretStore
+    let countingSecrets: CountingSecretStore
     let checkIn: RecordingCheckIn
     let fda: Locked<FDAProbeResult>
     let power: Locked<PowerState>

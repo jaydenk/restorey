@@ -37,6 +37,11 @@ extension AgentState {
         guard request.secrets.allSatisfy({ $0.key.planID == request.plan.id }) else {
             throw AgentError.foreignSecret
         }
+        // The listing key is the agent's own (`SecretKey.listingKey`): a save never writes or restores it. It can't
+        // come over XPC (it doesn't decode); this keeps any other caller from replacing it too.
+        if request.secrets.contains(where: { if case .listingKey = $0.key { true } else { false } }) {
+            throw AgentError.invalidRequest("the key for the backup listings can’t be saved with a plan")
+        }
         let checkInKey = SecretKey.checkInURL(request.plan.id)
         if !request.plan.hasCheckInURL, request.secrets.contains(where: { $0.key == checkInKey }) {
             throw AgentError.invalidRequest("a check-in URL was sent for a plan saved without one")

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import AgentCore
@@ -66,9 +67,36 @@ struct IndexStoreTests {
         let caches = try scratch()
         defer { try? FileManager.default.removeItem(at: caches) }
         let partial = caches.appendingPathComponent("x.listing.partial")
-        let sink = IndexSink(writer: try SnapshotIndexWriter(snapshotID: Self.id("a"), partial: partial)) { _ in }
+        let sink = IndexSink(
+            writer: try SnapshotIndexWriter(snapshotID: Self.id("a"), planID: UUID(), key: SnapshotIndex.makeKey(), partial: partial)) { _ in }
         #expect(!sink.finish(renamingTo: caches.appendingPathComponent("missing/x.listing")))
         #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    /// Opening a listing is decrypting it with the plan's key: what doesn't open (another key, none, damage) is
+    /// removed, so it is read again rather than shown.
+    @Test func openingAListingDecryptsItAndRemovesOneThatDoesNotOpen() throws {
+        let caches = try scratch()
+        defer { try? FileManager.default.removeItem(at: caches) }
+        let plan = UUID(), key = SnapshotIndex.makeKey()
+        let url = SnapshotIndex.url(caches: caches, planID: plan, snapshotID: Self.id("a"))
+        let writer = try SnapshotIndexWriter(snapshotID: Self.id("a"), planID: plan, key: key, partial: url.appendingPathExtension("partial"))
+        try writer.append(IndexEntry(depth: 1, kind: .file, size: 1, modified: Date(timeIntervalSince1970: 0), name: "a"))
+        _ = try writer.finish(renamingTo: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -5000)], ofItemAtPath: url.path)
+
+        let opened = try #require(IndexStore.open(caches: caches, planID: plan, snapshotID: Self.id("a"), key: key))
+        #expect(try SnapshotIndex.parse(compressed: opened, expecting: Self.id("a")).count == 1)
+        let used = try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+        #expect(abs(used.timeIntervalSinceNow) < 60)
+        #expect(IndexStore.open(caches: caches, planID: plan, snapshotID: Self.id("b"), key: key) == nil)
+
+        #expect(IndexStore.open(caches: caches, planID: plan, snapshotID: Self.id("a"), key: SnapshotIndex.makeKey()) == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        try listing(caches, plan, "c")
+        #expect(IndexStore.open(caches: caches, planID: plan, snapshotID: Self.id("c"), key: nil) == nil)
+        #expect(names(caches, plan).isEmpty)
     }
 
     @Test func pastTheLimitTheLeastRecentlyUsedGoFirstAcrossPlans() throws {

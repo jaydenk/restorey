@@ -75,12 +75,12 @@ extension AgentState {
         return try await requireRunner().listSnapshots(planID: id)
     }
 
-    /// Reads the backup's contents into its index for the Restore Files window (design of 8 Dec 2026, browsing), and
-    /// returns the status once the file is in place. Refused while draining and for an unknown plan.
-    public func indexSnapshot(_ request: IndexRequest) async throws -> AgentStatus {
+    /// The backup's contents for the Restore Files window (design of 8 Dec 2026, browsing): its listing's compressed
+    /// contents, read into a listing first when there is none. The listing is encrypted and only the agent opens it;
+    /// the app parses what this returns. Refused while draining and for an unknown plan.
+    public func loadIndex(_ request: IndexRequest) async throws -> Data {
         try requireRunnable(request.planID)
-        try await requireRunner().indexSnapshot(request, for: .window)
-        return status()
+        return try await requireRunner().loadIndex(request)
     }
 
     /// Stops the read the window asked for, if one is under way. Allowed while draining: it only stops work.

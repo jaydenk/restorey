@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import TestSupport
@@ -38,6 +39,16 @@ struct IndexRunnerTests {
 
     private func listings(_ f: RunnerFixture) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: SnapshotIndex.directory(caches: caches(f), planID: f.planID).path)) ?? []).sorted()
+    }
+
+    /// The plan's listing key as the agent keeps it, or nil before it has made one.
+    private func listingKey(_ f: RunnerFixture) throws -> SymmetricKey? {
+        try f.secrets.read(.listingKey(f.planID)).flatMap(SnapshotIndex.key(fromText:))
+    }
+
+    /// The listing for `id`, opened with the plan's key.
+    private func readIndex(_ f: RunnerFixture, _ id: String) throws -> [IndexEntry] {
+        try SnapshotIndex.read(file(f, id), key: try #require(try listingKey(f)), planID: f.planID, expecting: id)
     }
 
     private func request(_ f: RunnerFixture, _ id: String) -> IndexRequest {
@@ -93,7 +104,7 @@ struct IndexRunnerTests {
 
         try await f.runner.indexSnapshot(request(f, id), for: .window)
 
-        let entries = try SnapshotIndex.read(file(f, id), expecting: id)
+        let entries = try readIndex(f, id)
         #expect(entries == (try await resticLists(f, id)))
         #expect(entries.contains { $0.name == "tab\tname" && $0.kind == .file })
         #expect(listings(f) == ["\(id).listing"])
@@ -127,7 +138,7 @@ struct IndexRunnerTests {
 
         try await f.runner.indexSnapshot(request(f, id), for: .window)
 
-        #expect(try SnapshotIndex.read(file(f, id), expecting: id).count > 3)
+        #expect(try readIndex(f, id).count > 3)
     }
 
     @Test func itReadsWhileTheRepositorysQueueIsHeldAndReportsProgress() async throws {
@@ -152,7 +163,7 @@ struct IndexRunnerTests {
         #expect(await f.state.status().indexing == IndexProgress(planID: f.planID, snapshotID: id, read: 0, expected: 9))
         release(go)
         try await reading.value
-        #expect(try SnapshotIndex.read(file(f, id), expecting: id).count > 3)
+        #expect(try readIndex(f, id).count > 3)
         #expect(await f.state.status().indexing == nil)
         gate.open()
         await held.value
@@ -355,7 +366,7 @@ struct IndexRunnerTests {
         await f.runner.settingIndexesFinished()
 
         #expect(listings(f) == ["\(id).listing"])
-        #expect(try SnapshotIndex.read(file(f, id), expecting: id) == (try await resticLists(f, id)))
+        #expect(try readIndex(f, id) == (try await resticLists(f, id)))
         // The read is never a record of its own: History holds the backup's records only.
         #expect(!(await f.history().recent.contains { if case .listContents = $0.operation { true } else { false } }))
     }
@@ -435,7 +446,160 @@ struct IndexRunnerTests {
 
         #expect(reply.entries.map(\.id) == [id])
         // The backup's own count of files and folders, for the progress line.
-        #expect(try #require(reply.entries.first?.itemCount) == (try SnapshotIndex.read(file(f, id), expecting: id)).count)
+        #expect(try #require(reply.entries.first?.itemCount) == (try readIndex(f, id)).count)
         #expect(await eventually { listings(f) == ["\(id).listing"] })
+    }
+
+    // MARK: Encrypted listings (owner, 8 Dec 2026)
+
+    /// What the window gets: the listing's compressed contents, which parse to what restic lists, while the file on
+    /// disk is the encrypted one. The key is in no log line, run log or reply.
+    @Test func theAppsRequestReturnsTheContentsResticLists() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        #expect(try listingKey(f) == nil, "no key until a listing is written")
+
+        let contents = try await f.state.loadIndex(request(f, id))
+
+        let packed = try SnapshotIndex.parse(compressed: contents, expecting: id)
+        #expect((0..<packed.count).map { packed.entry($0) } == (try await resticLists(f, id)))
+        #expect(try readIndex(f, id) == (try await resticLists(f, id)))
+        let onDisk = try Data(contentsOf: file(f, id))
+        #expect(onDisk != contents)
+        #expect(onDisk.range(of: Data("top.txt".utf8)) == nil)
+        // Asked again, the same contents from the kept file, with restic unable to start.
+        try "#!/bin/sh\nexit 1\n".write(to: f.helper, atomically: true, encoding: .utf8)
+        #expect(try await f.state.loadIndex(request(f, id)) == contents)
+
+        let keyText = try #require(try f.secrets.read(.listingKey(f.planID)))
+        #expect(!f.agentLog.value.contains { $0.contains(keyText) })
+        #expect(contents.range(of: Data(keyText.utf8)) == nil)
+        let logs = FileManager.default.enumerator(at: f.logs, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        for log in logs {
+            guard let data = try? Data(contentsOf: log) else { continue }
+            #expect(data.range(of: Data(keyText.utf8)) == nil, "\(log.lastPathComponent)")
+        }
+    }
+
+    @Test func theAppsRequestIsRefusedWhileDrainingAndForAnUnknownPlan() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        await #expect(throws: AgentError.unknownPlan) {
+            try await f.state.loadIndex(IndexRequest(planID: UUID(), snapshotID: id, itemCount: nil))
+        }
+        #expect(await f.state.prepareForRestart())
+        await #expect(throws: AgentError.draining) { try await f.state.loadIndex(request(f, id)) }
+        #expect(listings(f).isEmpty)
+        #expect(try listingKey(f) == nil)
+    }
+
+    @Test func theKeyIsMadeOnceAndKeptForThePlansListings() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, first), for: .window)
+        let keyText = try #require(try f.secrets.read(.listingKey(f.planID)))
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+
+        try await f.runner.indexSnapshot(request(f, second), for: .window)
+
+        #expect(try f.secrets.read(.listingKey(f.planID)) == keyText)
+        #expect(try readIndex(f, first).count > 3)
+        #expect(try readIndex(f, second).count > 3)
+    }
+
+    /// A key replaced (or lost) makes the plan's listings unopenable: each is discarded and read again under the key
+    /// there is now, never shown.
+    @Test func aListingWhoseKeyWasReplacedIsReadAgain() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        let before = try Data(contentsOf: file(f, id))
+        try f.secrets.write(SnapshotIndex.text(of: SnapshotIndex.makeKey()), for: .listingKey(f.planID))
+
+        let contents = try await f.state.loadIndex(request(f, id))
+
+        #expect(try Data(contentsOf: file(f, id)) != before)
+        #expect(try readIndex(f, id) == (try await resticLists(f, id)))
+        #expect(try SnapshotIndex.parse(compressed: contents, expecting: id).count == (try readIndex(f, id)).count)
+
+        // And with the key gone altogether: a new one is made and the backup read again.
+        try f.secrets.delete(.listingKey(f.planID))
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        #expect(try readIndex(f, id).count > 3)
+    }
+
+    /// A listing written another way (before encryption, or by another plan) is replaced, not shown.
+    @Test func aListingFromBeforeEncryptionIsReadAgain() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        var plain = Data("RLST".utf8)
+        withUnsafeBytes(of: UInt32(1).littleEndian) { plain.append(contentsOf: $0) }
+        plain += Data(id.utf8)
+        withUnsafeBytes(of: UInt16(0).littleEndian) { plain.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt64(0).littleEndian) { plain.append(contentsOf: $0) }
+        try FileManager.default.createDirectory(at: file(f, id).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try ((plain as NSData).compressed(using: .lzfse) as Data).write(to: file(f, id))
+
+        let contents = try await f.state.loadIndex(request(f, id))
+
+        #expect(try SnapshotIndex.parse(compressed: contents, expecting: id).count > 3)
+    }
+
+    @Test func deletingThePlanDeletesItsListingKeyAndListings() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        #expect(try listingKey(f) != nil)
+
+        _ = try await f.state.deletePlan(f.planID)
+
+        #expect(try f.secrets.read(.listingKey(f.planID)) == nil)
+        #expect(listings(f).isEmpty)
+    }
+
+    /// The recovery kit holds what restores the backups, and the listing key restores nothing: it is never in it, nor
+    /// can a save replace it.
+    @Test func theListingKeyIsNeverInTheRecoveryKitNorSaved() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        try await f.runner.indexSnapshot(request(f, id), for: .window)
+        let keyText = try #require(try f.secrets.read(.listingKey(f.planID)))
+
+        let kit = try await f.state.recoveryKit(f.planID)
+
+        #expect(!kit.secrets.contains { if case .listingKey = $0.key { true } else { false } })
+        #expect(!kit.secrets.contains { $0.value.contains(keyText) })
+        #expect(kit.secrets.map(\.key) == (await f.plan()).credentialKeys)
+
+        let plan = await f.plan()
+        await #expect(throws: AgentError.self) {
+            _ = try await f.state.savePlan(SavePlanRequest(
+                plan: plan, secrets: [SecretEntry(key: .listingKey(f.planID), value: SnapshotIndex.text(of: SnapshotIndex.makeKey()))]))
+        }
+        #expect(try f.secrets.read(.listingKey(f.planID)) == keyText)
+        // An ordinary save leaves it as it was, and a save that fails puts back only what it was sent.
+        _ = try await f.state.savePlan(SavePlanRequest(plan: plan, secrets: []))
+        #expect(try f.secrets.read(.listingKey(f.planID)) == keyText)
+    }
+
+    /// A key that can't be read stops the read with a sentence before any file is written.
+    @Test func aKeyThatCannotBeKeptStopsTheReadAndWritesNothing() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        f.countingSecrets.failReads(of: SecretKey.listingKey(f.planID).account)
+
+        await #expect(throws: AgentError.self) { try await f.state.loadIndex(request(f, id)) }
+
+        #expect(listings(f).isEmpty)
+        #expect(await f.state.status().indexing == nil)
     }
 }

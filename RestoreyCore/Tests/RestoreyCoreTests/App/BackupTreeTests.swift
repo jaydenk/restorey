@@ -206,13 +206,18 @@ struct BackupTreeTests {
         let id = String(repeating: "ab", count: 32)
         let file = directory.appendingPathComponent("\(id).listing", isDirectory: false)
         let entries = Self.large()
-        let writer = try SnapshotIndexWriter(snapshotID: id, partial: file.appendingPathExtension("partial"))
+        let plan = UUID(), key = SnapshotIndex.makeKey()
+        let writer = try SnapshotIndexWriter(snapshotID: id, planID: plan, key: key, partial: file.appendingPathExtension("partial"))
         for entry in entries { try writer.append(entry) }
         _ = try writer.finish(renamingTo: file)
 
         let clock = ContinuousClock()
         var tree: BackupTree?
-        let open = try clock.measure { tree = BackupTree(try SnapshotIndex.readPacked(file, expecting: id)) }
+        // The agent decrypts (`SnapshotIndex.decrypt`) and the app parses what it is sent: both are timed together.
+        let open = try clock.measure {
+            let compressed = try SnapshotIndex.decrypt(file, key: key, planID: plan, expecting: id)
+            tree = BackupTree(try SnapshotIndex.parse(compressed: compressed, expecting: id))
+        }
         let loaded = try #require(tree)
         #expect(loaded.count == entries.count)
         let big = try #require(loaded.node(atPath: "/Users/big"))

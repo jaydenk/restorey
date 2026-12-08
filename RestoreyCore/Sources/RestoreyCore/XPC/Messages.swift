@@ -700,8 +700,9 @@ public struct LocationPermissionReply: Codable, Sendable, Equatable {
     }
 }
 
-/// The app's request for a backup's contents to be read into its index (design of 8 Dec 2026, browsing). The reply
-/// comes once the index file is in place (`SnapshotIndex.url`); the app opens the file itself.
+/// The app's request for a backup's contents (design of 8 Dec 2026, browsing): `loadIndex`, whose reply is the
+/// backup's listing, compressed, read into a listing first when the agent has none. Only the agent opens the
+/// encrypted file.
 public struct IndexRequest: Codable, Sendable, Equatable {
     public var planID: UUID
     public var snapshotID: String
