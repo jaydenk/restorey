@@ -237,9 +237,10 @@ public actor SchedulerCore {
         return found
     }
 
-    /// Why the newest record was skipped, if it is a skipped backup.
+    /// Why the newest record was skipped, if it is a skipped backup. A restore from the app since isn't backup work:
+    /// it doesn't hide the skip.
     private static func skipReason(_ history: PlanRunHistory) -> SkipReason? {
-        guard let latest = history.recent.first, latest.operation == .backup,
+        guard let latest = history.recent.first(where: { !$0.operation.isRestore }), latest.operation == .backup,
             case .skipped(let reason) = latest.outcome
         else { return nil }
         return reason

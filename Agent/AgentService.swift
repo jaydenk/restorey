@@ -222,10 +222,32 @@ final class AgentService: NSObject, AgentXPC, Sendable {
 
     func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         respond(reply, "listSnapshots") { [state, log] in
+            let asked = ContinuousClock.now
             let list = try await state.listSnapshots(try Self.planID(planID))
-            // The count only: the IDs and folders are in the reply.
-            log.info("Listed \(list.entries.count) snapshots for plan \(planID) for the app’s Restore Files window")
+            let seconds = (ContinuousClock.now - asked) / .seconds(1)
+            // The count and how long it took only: the IDs and folders are in the reply.
+            log.info(
+                "Listed \(list.entries.count) snapshots for plan \(planID) for the app’s Restore Files window in \(String(format: "%.1f", seconds)) s")
             return list
+        }
+    }
+
+    func restore(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "restore") { [state, log] in
+            let decoded = try Self.decode(RestoreRequest.self, from: request)
+            let status = try await state.startRestore(decoded)
+            // Whether a path was given, never the path: it names the user's files.
+            log.info(
+                "Started a restore for plan \(decoded.planID.uuidString): \(decoded.selection.path == nil ? "everything" : "one item") from snapshot \(decoded.selection.snapshotID.prefix(8))")
+            return status
+        }
+    }
+
+    func cancelRestore(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "cancelRestore") { [state, log] in
+            let status = try await state.cancelRestore(try Self.planID(planID))
+            log.info("Asked the restore of plan \(planID) to stop")
+            return status
         }
     }
 

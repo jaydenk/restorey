@@ -14,6 +14,8 @@ public enum MenuCommand: Sendable, Equatable {
     /// Cancel Backup: every running backup, this run only.
     case cancelAll
     case cancel(UUID)
+    /// Cancel Restore: the plan's restore from the app, waiting or running. Its backups are left alone.
+    case cancelRestore(UUID)
     case resumeAll
     case resume(UUID)
     case restoreFiles(UUID)
@@ -232,6 +234,7 @@ public enum MenuLayout {
                 "Back Up Now", submenus, enabled: actions.backUpNow, all: .backUpAll, plans, \.canBackUp, MenuCommand.backUp))
             if actions.pause { rows.append(pauseRow(submenus, plans)) }
             if actions.cancel { rows.append(cancelRow(plans)) }
+            rows += cancelRestoreRows(plans)
             let restorable = plans.filter(\.canRestore)
             if submenus, !restorable.isEmpty {
                 rows.append(.submenu(
@@ -296,6 +299,16 @@ public enum MenuLayout {
             return .item(MenuItem("Cancel Backup", command: .cancel(only.id)))
         }
         return perPlan("Cancel Backup", true, enabled: true, all: .cancelAll, running, \.canCancel, MenuCommand.cancel)
+    }
+
+    /// Cancel Restore, after Cancel Backup, only while a plan restores: one item each, naming the plan when more than
+    /// one is restoring.
+    private static func cancelRestoreRows(_ plans: [PlanChoice]) -> [MenuRow] {
+        let restoring = plans.filter(\.canCancelRestore)
+        if restoring.count == 1, let only = restoring.first {
+            return [.item(MenuItem("Cancel Restore", command: .cancelRestore(only.id)))]
+        }
+        return restoring.map { .item(MenuItem("Cancel Restore of \($0.name)", command: .cancelRestore($0.id))) }
     }
 
     /// A plan's status: the line's status as the title, its detail and destination as the subtitle, and its state's

@@ -42,7 +42,7 @@ extension PlanRunner {
     /// SIGINT would outlive launchd's exit timeout and the next start would record a false failure.
     /// `AgentState.stopForSystem` is the way in.
     func interruptAll(_ intent: InterruptIntent, killAfter: Duration) async {
-        for handle in Array(handles.values) + measurementHandles.values.flatMap({ $0 }) {
+        for handle in Array(handles.values) + measurementHandles.values.flatMap({ $0 }) + Array(restoreHandles.values) {
             if handle.intent == nil {
                 guard let process = handle.request(intent) else { continue }
                 await process.interrupt(intent, killAfter: killAfter)

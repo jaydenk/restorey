@@ -100,6 +100,7 @@ final class WindowRouter: NSObject, NSWindowDelegate {
     /// so the secrets they hold go at once.
     private var recoveryKitModel: RecoveryKitWindowModel?
     private var restoreFilesModel: RestoreFilesModel?
+    private let snapshotListCache = SnapshotListCache()
 
     /// Shows setup, at `progress` when the window isn't already open (an open one comes forward as it is).
     func showSetup(progress: SetupProgress? = nil) {
@@ -228,7 +229,7 @@ final class WindowRouter: NSObject, NSWindowDelegate {
         guard let supervisor else { return }
         show(.restoreFiles, planID: planID) { [weak self] in
             self?.restoreFilesModel?.close()
-            let model = RestoreFilesModel(planID: planID, supervisor: supervisor)
+            let model = RestoreFilesModel(planID: planID, supervisor: supervisor, listCache: self?.snapshotListCache ?? SnapshotListCache())
             self?.restoreFilesModel = model
             return Self.sizedToContent(RestoreFilesView(model: model))
         }

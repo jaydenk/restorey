@@ -86,7 +86,7 @@ extension AgentState {
             phase = .stopped(reason: reason)
         } else if let until = history.pausedUntil, until > now {
             phase = .paused(until: min(until, now.addingTimeInterval(PauseLength.longest.seconds)))
-        } else if case .skipped(let reason)? = history.recent.first(where: { !$0.isForgetHeldBack })?.outcome {
+        } else if case .skipped(let reason)? = history.recent.first(where: { !$0.isForgetHeldBack && !$0.operation.isRestore })?.outcome {
             // A tidy held back for a jump in unreadable files is a note on the tidy, not a skipped backup.
             phase = .skipped(reason)
         } else {
@@ -100,8 +100,19 @@ extension AgentState {
             raised.remove(.fullDiskAccessMissing)
         }
         let alerts = raised.sorted { $0.rawValue < $1.rawValue }
-        return PlanStatus(
-            plan: plan, phase: phase, lastRecord: history.recent.first,
+        var status = planStatus(plan, history: history, phase: phase, next: next, alerts: alerts)
+        status.restore = restoring[plan.id]
+        status.lastRestore = history.lastRestore
+        return status
+    }
+
+    private func planStatus(
+        _ plan: Plan, history: PlanRunHistory, phase: PlanPhase, next: Date, alerts: [AlertCondition]
+    ) -> PlanStatus {
+        // Never a restore's record: the menu reads this as the plan's newest backup work, and Restorey 0.1.0 can't
+        // read a status holding an operation it doesn't know. A restore has `restore` and `lastRestore`.
+        PlanStatus(
+            plan: plan, phase: phase, lastRecord: history.recent.first { !$0.operation.isRestore },
             nextRunAt: next == .distantFuture ? nil : next, alerts: alerts,
             lastBackup: history.lastBackupRecord, repositorySize: history.repositorySize,
             setupState: PlanSetupState(plan: plan),

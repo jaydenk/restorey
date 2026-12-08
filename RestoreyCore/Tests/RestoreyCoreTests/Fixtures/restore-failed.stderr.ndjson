@@ -1,0 +1,14 @@
+Load(<data/874875a767>, 500141, 0) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+Load(<data/874875a767>, 44, 0) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+Load(<data/874875a767>, 44, 0) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+{"message_type":"error","error":{"message":"ReadFull(\u003cdata/874875a767\u003e): open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory"},"during":"restore","item":"/d/three"}
+Load(<data/874875a767>, 300050, 44) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+Load(<data/874875a767>, 300050, 44) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+{"message_type":"error","error":{"message":"ReadFull(\u003cdata/874875a767\u003e): open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory"},"during":"restore","item":"/d/one"}
+Load(<data/874875a767>, 200047, 300094) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+Load(<data/874875a767>, 200047, 300094) failed: open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory
+{"message_type":"error","error":{"message":"ReadFull(\u003cdata/874875a767\u003e): open /tmp/r/repo/data/87/874875a7671e33d10857058f937a8963102b2568f17d1a250ead86977928ba6a: no such file or directory"},"during":"restore","item":"/d/sub/two"}
+{"message_type":"error","error":{"message":"lchown /tmp/r/out6/d/one: no such file or directory"},"during":"restore","item":"/d/one"}
+{"message_type":"error","error":{"message":"lchown /tmp/r/out6/d/sub/two: no such file or directory"},"during":"restore","item":"/d/sub/two"}
+{"message_type":"error","error":{"message":"lchown /tmp/r/out6/d/three: no such file or directory"},"during":"restore","item":"/d/three"}
+{"message_type":"exit_error","code":1,"message":"Fatal: There were 6 errors"}

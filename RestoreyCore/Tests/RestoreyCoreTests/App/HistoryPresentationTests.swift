@@ -482,4 +482,23 @@ struct HistoryPresentationTests {
         #expect(HistoryPresentation.logURL("/etc/passwd", logsDirectory: logs) == nil)
         #expect(HistoryPresentation.logURL("agent.log", logsDirectory: logs) == nil)
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    @Test func aRestoreReadsAsWhatItBroughtBack() throws {
+        let id = String(repeating: "ab", count: 32)
+        let item = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: "/Users/me/Documents/FabFilter")))
+        let row = Self.row(Self.record(.success(snapshotID: nil), item))
+        #expect(row.operation == "Restore")
+        #expect(row.outcome == "Restored “FabFilter”")
+        #expect(row.kind == .success)
+        let everything = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: nil)))
+        #expect(Self.row(Self.record(.success(snapshotID: nil), everything)).outcome == "Restored everything")
+
+        let failed = Self.row(Self.record(.failed(exitCode: 1, reason: "3 items couldn’t be restored"), item))
+        #expect(failed.outcome == "Restore failed")
+        #expect(failed.note == "3 items couldn’t be restored")
+        #expect(failed.kind == .failure)
+        #expect(Self.row(Self.record(.cancelled, item)).outcome == "Cancelled")
+    }
 }

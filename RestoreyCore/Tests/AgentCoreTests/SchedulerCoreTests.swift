@@ -786,4 +786,23 @@ struct SchedulerCoreTests {
         await w.core.runsFinished()
         #expect(w.logs.value.count == 3)
     }
+
+    /// A restore since the skip is no backup: the plan is still one skipped for the network (final review, 8 Dec 2026).
+    @Test func aRestoreSinceTheSkipDoesNotHideIt() async throws {
+        let w = World()
+        let now = w.now.value
+        let offline = Self.plan("Offline", now: now)
+        var history = Self.history(attempted: 60, before: now, latest: .skipped(.noNetwork), planID: offline.id)
+        let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
+        history.record(RunRecord(
+            id: UUID(), planID: offline.id, operation: .restore(selection), trigger: .manual,
+            startedAt: now.addingTimeInterval(-30), endedAt: now.addingTimeInterval(-20), outcome: .success(snapshotID: nil),
+            summary: nil, logFile: ""))
+        await w.runner.set([(offline, history)])
+
+        await w.core.nudge(reason: .networkRestored)
+        await w.core.runsFinished()
+
+        #expect(await w.runner.starts.map(\.planID) == [offline.id])
+    }
 }

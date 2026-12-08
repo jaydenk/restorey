@@ -100,7 +100,9 @@ extension AgentState {
         }
     }
 
-    private var isIdle: Bool { running.isEmpty && measuring.isEmpty && !writeInFlight && writeWaiters.isEmpty }
+    private var isIdle: Bool {
+        running.isEmpty && measuring.isEmpty && restoring.isEmpty && !writeInFlight && writeWaiters.isEmpty
+    }
 
     /// Wakes every drainer; each re-checks `isIdle` and waits again if something is still going on.
     func wakeDrainersIfIdle() {

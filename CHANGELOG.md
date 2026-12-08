@@ -13,6 +13,18 @@ All notable changes to Restorey are listed here. The format follows
   choose, by its ID, and a second command restores one folder from it. When the list can't be had, the window gives
   the earlier commands, restoring the latest. The recovery kit's commands are unchanged.
 
+- Restore Files restores from the app. Choose a backup, then one folder or file (by path, or picked on this Mac) or
+  everything, and Restore to Downloads puts it in a new folder in Downloads, with progress, Cancel Restore and a list
+  of anything that couldn't be restored. Nothing on the Mac is replaced; a restore that didn't bring everything back
+  leaves its folder marked "(incomplete)". It runs in the background process, waits its turn with the plan's backups,
+  is in History, and raises no backup alert.
+
+### Changed
+
+- The list of backups in Restore Files no longer waits for a running backup: it arrives in a few seconds whatever
+  else is running, and a list the window has already had shows at once while it is checked for newer backups.
+- The restic commands in Restore Files are under "Show restic Commands". They, and the recovery kit, are unchanged.
+
 ### Fixed
 
 - A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing

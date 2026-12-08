@@ -56,6 +56,11 @@ public struct ResticContext: Sendable {
     /// percentage, and those are known closely enough from last time (`BackupStatus.estimated`). Nil for a first
     /// backup, which keeps the scanner.
     public var backupEstimate: BackupSize?
+    /// The Restore Files list (`PlanRunner.listSnapshots`): `snapshots` with `--no-lock`, so it reads beside a backup
+    /// or any other client without waiting for, or failing on, a lock. Only `snapshots` reads it.
+    public var snapshotsWithoutLock = false
+    /// The new, empty folder a restore writes into (`--target`), made by the runner. Only `restore` reads it.
+    public var restoreTarget: URL?
 
     public init(
         cacheDirectory: URL,
@@ -87,6 +92,7 @@ public struct ResticContext: Sendable {
         self.otherFileSystemMountPoints = otherFileSystemMountPoints
         self.checkReadDataSubset = checkReadDataSubset
         self.backupEstimate = backupEstimate
+        self.restoreTarget = nil
     }
 }
 
@@ -119,6 +125,15 @@ public enum ResticOperation: Codable, Sendable, Equatable {
     /// IDs the user confirmed that a fresh `forgetPreview` still puts in the action's scope (`EarlierSnapshots`). Its
     /// record keeps the IDs restic removed, so the history says exactly what went.
     case forgetSnapshots(ids: [String])
+    /// `restore <id> --target <new folder>`, or for one item `restore <id>:<its folder> --include /<its name>`, so the
+    /// item arrives directly under the target (design of 8 Dec 2026). The target is `ResticContext.restoreTarget`:
+    /// always a new, empty folder, so nothing is overwritten and nothing deleted.
+    case restore(RestoreSelection)
+
+    /// A restore from the app. Its records are in History, but aren't the plan's backup work.
+    public var isRestore: Bool {
+        if case .restore = self { true } else { false }
+    }
 
     /// A short, stable, file-name-safe name for this operation, used in run log file names.
     /// Never change an existing value: it would orphan the names of logs already on disk.
@@ -135,10 +150,11 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .stats: "stats"
         case .forgetPreview(let kind): "forget-preview-\(kind.rawValue)"
         case .forgetSnapshots: "forget-snapshots"
+        case .restore: "restore"
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case type, dryRun, allHosts, ids, of }
+    private enum CodingKeys: String, CodingKey { case type, dryRun, allHosts, ids, of, snapshotID, path }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -159,6 +175,8 @@ public enum ResticOperation: Codable, Sendable, Equatable {
             }
             self = .forgetPreview(kind)
         case "forgetSnapshots": self = .forgetSnapshots(ids: try c.decode([String].self, forKey: .ids))
+        // The selection's own keys sit beside `type`, and its decoding checks them again.
+        case "restore": self = .restore(try RestoreSelection(from: decoder))
         case let other: throw UnknownCase.error(kind: "restic operation", name: other, in: c, forKey: .type)
         }
     }
@@ -185,6 +203,10 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .forgetSnapshots(let ids):
             try c.encode("forgetSnapshots", forKey: .type)
             try c.encode(ids, forKey: .ids)
+        case .restore(let selection):
+            try c.encode("restore", forKey: .type)
+            try c.encode(selection.snapshotID, forKey: .snapshotID)
+            try c.encodeIfPresent(selection.path, forKey: .path)
         }
     }
 }
@@ -284,12 +306,24 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         // Joined with `=`, like every value that isn't a number of the builder's own.
         if let subset = context.checkReadDataSubset { args.append("--read-data-subset=\(subset)") }
     case .snapshots(let allHosts):
-        args = ["snapshots"] + common(context)
+        args = ["snapshots"] + common(context) + (context.snapshotsWithoutLock ? ["--no-lock"] : [])
         if !allHosts { args.append("--host=\(plan.hostLabel)") }
     case .unlock:
         args = ["unlock"] + common(context)
     case .catConfig:
         args = ["cat", "config"] + common(context)
+    case .restore(let selection):
+        // Values joined with `=`, and the snapshot after `--`, like every value that isn't the builder's own. The
+        // ID is given in full, so no `--host`, `--tag` or `--path` chooses it. No `--delete`, `--overwrite` or
+        // `--verify`: the target is new and empty, and restic checks each blob as it downloads it.
+        // Without a target (the runner always sets one) restic refuses the command, restoring nothing.
+        args = ["restore"] + common(context)
+        if let target = context.restoreTarget { args.append("--target=\(target.path)") }
+        if let subfolder = selection.subfolder, let pattern = selection.includePattern {
+            args += ["--include=\(pattern)", "--", "\(selection.snapshotID):\(subfolder)"]
+        } else {
+            args += ["--", selection.snapshotID]
+        }
     case .stats:
         // No `--host`: the size is the repository's, whichever Macs back up to it. A shared lock, so it waits
         // like the maintenance commands rather than failing at once while another client prunes.

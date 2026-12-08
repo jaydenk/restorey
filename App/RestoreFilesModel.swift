@@ -1,8 +1,11 @@
+import AppKit
 import Foundation
 import Observation
 import RestoreyCore
 
-/// One opening of the Restore Files window (UI design §5, v0.1): a plan's restic restore commands
+/// One opening of the Restore Files window (UI design §5; design of 8 Dec 2026): the plan's backups by date, a
+/// restore of the one chosen into a new folder in Downloads (`RestoreForm`; the agent runs it and this window shows
+/// its progress and ending from the agent's status), and, for those who want them, a plan's restic restore commands
 /// (`RestoreCommands`), masked. "Show Passwords and Keys" keeps them shown until hidden, the window stops being key
 /// or closes; holding Option shows them while held (`SecretReveal`). The copy buttons copy the real command.
 /// The first reveal or copy of a secret asks for Touch ID or the login password, once per opening, and only then
@@ -16,9 +19,18 @@ final class RestoreFilesModel {
             guard planID != oldValue else { return }
             dropSecrets()
             // A list being fetched for the plan shown before answers for that plan, and is ignored.
-            snapshots = RestoreSnapshotList(planID: planID)
+            snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
+            restoreProblem = nil
         }
     }
+    /// What to restore from the backup chosen in the list.
+    var form = RestoreForm()
+    /// Why the last press of Restore or Cancel didn't take, in the agent's words.
+    private(set) var restoreProblem: String?
+    /// A press of Restore or Cancel is on its way to the agent.
+    private(set) var askingAgent = false
+    /// The restic commands are shown (the disclosure is open).
+    var commandsShown = false
     /// The plan's backups to choose from (`loadSnapshots`); the commands restore the one chosen.
     private(set) var snapshots: RestoreSnapshotList
     /// What shows: the button's kept reveal and Option's peek.
@@ -41,9 +53,14 @@ final class RestoreFilesModel {
     /// The window's key state, fed by `OptionKeyMonitor`, for the reveal's wait.
     @ObservationIgnored private let keyWaiter = KeyWaiter()
 
-    init(planID: UUID, supervisor: AgentSupervisor) {
+    /// The lists the window has had, kept for as long as the app runs: reopening the window, or coming back to a
+    /// plan, shows its list at once while the fresh one is fetched.
+    @ObservationIgnored private let listCache: SnapshotListCache
+
+    init(planID: UUID, supervisor: AgentSupervisor, listCache: SnapshotListCache) {
         self.planID = planID
-        self.snapshots = RestoreSnapshotList(planID: planID)
+        self.listCache = listCache
+        self.snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
         self.supervisor = supervisor
     }
 
@@ -75,6 +92,91 @@ final class RestoreFilesModel {
         return false
     }
 
+    // MARK: Restoring from the app
+
+    private var planStatus: PlanStatus? {
+        supervisor.lastKnownStatus?.plans.first { $0.plan.id == planID }
+    }
+
+    /// The plan's restore under way, waiting or running, as the agent's latest status has it.
+    var restoreState: RestoreState? { planStatus?.restore }
+    /// How the plan's newest restore ended. Shown until its next one starts, across closing the window.
+    var lastRestore: RestoreReport? { planStatus?.lastRestore }
+
+    private var formSelection: Result<RestoreSelection, RestoreForm.Problem> {
+        form.selection(for: snapshots.chosenEntry, home: NSHomeDirectory())
+    }
+
+    /// Why the form can't be restored from as it stands, when there is something to point at.
+    var formProblem: String? {
+        if case .failure(let problem) = formSelection { problem.sentence } else { nil }
+    }
+
+    var canRestore: Bool {
+        guard restoreState == nil, !askingAgent, case .success = formSelection else { return false }
+        return true
+    }
+
+    var progressText: String? {
+        restoreState.map { RestoreForm.progressText($0, backupRunning: backupRunning, locale: .current) }
+    }
+
+    var progressFraction: Double? { restoreState.flatMap(RestoreForm.fraction) }
+
+    var ending: RestoreText.Ending? {
+        guard restoreState == nil, let lastRestore else { return nil }
+        return RestoreText.ending(lastRestore, locale: .current)
+    }
+
+    /// The items the last restore couldn't bring back, and how many more it didn't keep.
+    var failedItems: (items: [RestoreFailedItem], more: Int)? {
+        guard restoreState == nil, case .withFailures(_, let failed, let more)? = lastRestore?.ending else { return nil }
+        return (failed, more)
+    }
+
+    /// Asks the agent to restore what the form says from the backup chosen. The agent names and makes the folder in
+    /// Downloads; the answer is a status showing the restore waiting, and later statuses carry it on.
+    func restore() async {
+        guard canRestore, case .success(let selection) = formSelection, let snapshot = snapshots.chosenEntry else { return }
+        askingAgent = true
+        defer { askingAgent = false }
+        restoreProblem = nil
+        let request = RestoreRequest(planID: planID, selection: selection, snapshotTime: snapshot.time)
+        if case .failure(let error) = await supervisor.connection.restore(request) {
+            restoreProblem = Self.sentence(for: error)
+        }
+    }
+
+    func cancelRestore() async {
+        guard restoreState != nil, !askingAgent else { return }
+        askingAgent = true
+        defer { askingAgent = false }
+        restoreProblem = nil
+        if case .failure(let error) = await supervisor.connection.cancelRestore(planID) {
+            restoreProblem = Self.sentence(for: error)
+        }
+    }
+
+    /// A background process from before restoring existed doesn't know the request, and the call fails as unreachable
+    /// or unreadable: the one thing that fixes it is said with the error.
+    private static func sentence(for error: AgentCallError) -> String {
+        let sentence = FormValidation.sentence(error.description)
+        if case .refused = error { return sentence }
+        return sentence + " If Restorey was just updated, quit it and open it again."
+    }
+
+    /// The open panel's choice: its path as the panel gave it, with no link followed, since a backup holds paths as
+    /// they were written.
+    func choose(_ url: URL) {
+        form.what = .item
+        form.path = url.path
+    }
+
+    func showInFinder() {
+        guard let destination = lastRestore?.destination else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: destination)])
+    }
+
     /// Asks the agent for the plan's backups, when the window opens and when the plan shown changes. No secret comes
     /// back and nothing asks for Touch ID. The answer is for the plan asked about: if another is shown by then, the
     /// list ignores it. An agent that can't be reached or doesn't know the request leaves the commands restoring the
@@ -83,7 +185,9 @@ final class RestoreFilesModel {
         let asked = planID
         guard plan != nil else { return }
         switch await supervisor.connection.listSnapshots(asked) {
-        case .success(let reply): snapshots.arrived(.list(reply), for: asked)
+        case .success(let reply):
+            listCache.lists[asked] = reply
+            snapshots.arrived(.list(reply), for: asked)
         case .failure(let error): snapshots.arrived(.failed(FormValidation.sentence(error.description)), for: asked)
         }
     }
@@ -240,4 +344,11 @@ final class RestoreFilesModel {
         declined = false
         reveal.reset()
     }
+}
+
+/// Each plan's list of backups as the Restore Files window last had it. In memory only: it holds snapshot IDs, times
+/// and folder paths, no secret, and a list from before the app last started is fetched afresh.
+@MainActor
+final class SnapshotListCache {
+    var lists: [UUID: SnapshotListReply] = [:]
 }

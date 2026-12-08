@@ -111,6 +111,12 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
     /// repository isn't measured against the old one's backups. Nil until known, and in state written before it
     /// existed. Omitted from JSON when nil.
     public var repositoryID: String?
+    /// How the plan's newest restore ended (design of 8 Dec 2026), for the Restore Files window to show until the next
+    /// one starts. Nil when there has been none, and when a later build wrote one this build can't read.
+    public var lastRestore: RestoreReport?
+    /// The restore under way, so an agent that dies mid-restore can mark its folder incomplete and report it when it
+    /// next starts (`PlanRunner.recover`). Nil when no restore is running.
+    public var runningRestore: RunningRestore?
 
     public static let recentLimit = 50
 
@@ -144,7 +150,7 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         case lastSuccessAt, lastAttemptAt, attemptBeforeRun, lastSnapshotAt, lastForgetAt, lastPruneAt, lastCheckAt
         case runningRecordID, runningRecord, recent, activeAlerts, stoppedReason, pausedUntil, repositorySize
         case lastBackupRecord, pendingEarlierRemoval, pendingEarlierRemovalFailures, completeBackup
-        case lastReadBackAt, lastReadBackGroup, repositoryID
+        case lastReadBackAt, lastReadBackGroup, repositoryID, lastRestore, runningRestore
     }
 
     public init(from decoder: any Decoder) throws {
@@ -196,6 +202,21 @@ public struct PlanRunHistory: Codable, Sendable, Equatable {
         completeBackup = try c.decodeIfPresent(BackupSize.self, forKey: .completeBackup)
             ?? lastBackupRecord.flatMap { $0.shrink == nil ? BackupSize($0) : nil }
         repositoryID = try c.decodeIfPresent(String.self, forKey: .repositoryID)
+        // A report is only for showing: one that can't be read is dropped, never the history with it.
+        lastRestore = (try? c.decodeIfPresent(RestoreReport.self, forKey: .lastRestore)) ?? nil
+        runningRestore = (try? c.decodeIfPresent(RunningRestore.self, forKey: .runningRestore)) ?? nil
+    }
+}
+
+/// A restore that restic is running: the new folder it writes into and the time of the backup it restores, which the
+/// report needs and the run's record doesn't hold.
+public struct RunningRestore: Codable, Sendable, Equatable {
+    public var destination: String
+    public var snapshotTime: Date
+
+    public init(destination: String, snapshotTime: Date) {
+        self.destination = destination
+        self.snapshotTime = snapshotTime
     }
 }
 

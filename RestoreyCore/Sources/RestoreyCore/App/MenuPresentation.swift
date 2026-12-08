@@ -145,6 +145,8 @@ public struct PlanChoice: Sendable, Equatable {
     public var canRestore: Bool
     /// A backup is running now (and the agent can be asked): Cancel Backup stops it, this run only.
     public var canCancel: Bool
+    /// A restore from the app is waiting or running (design of 8 Dec 2026): Cancel Restore stops it, and only it.
+    public var canCancelRestore = false
 
     public init(
         id: UUID, name: String, canBackUp: Bool, canPause: Bool, canResume: Bool, canRestore: Bool, canCancel: Bool = false
@@ -356,13 +358,15 @@ public enum MenuPresentation {
     private static func actions(_ plans: [PlanStatus]) -> MenuActions {
         let choices = plans.map { plan in
             let ready = plan.setupState == .complete
-            return PlanChoice(
+            var choice = PlanChoice(
                 id: plan.plan.id, name: plan.plan.name,
                 canBackUp: ready && !plan.phase.isRunning,
                 // Only a backup in progress can be paused (owner, 20 Nov 2026), as only one can be cancelled.
                 canPause: ready && plan.phase.isRunning,
                 canResume: ready && plan.phase.isPaused, canRestore: plan.setupState != .unfinished,
                 canCancel: ready && plan.phase.isRunning)
+            choice.canCancelRestore = plan.restore != nil
+            return choice
         }
         return MenuActions(
             backUpNow: choices.contains(where: \.canBackUp), pause: choices.contains(where: \.canPause),
@@ -464,6 +468,12 @@ public enum MenuPresentation {
             line.menuDetail = line.detail
         case .idle, .skipped, .stopped:
             settled(status, into: &line, format)
+        }
+        // A restore from the app, beside whatever the plan's backups are doing: a note, where nothing more pressing is
+        // said (a backup's progress, a pause's end, a problem's reason).
+        if let restore = status.restore, !line.isRunning, !line.isPaused, line.severity == nil {
+            line.detail = RestoreForm.menuLine(restore)
+            line.menuDetail = line.detail
         }
         if let suffix { line.status += " \(suffix)" }
         return line

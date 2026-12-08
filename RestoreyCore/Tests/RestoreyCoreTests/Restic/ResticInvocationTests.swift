@@ -743,4 +743,50 @@ struct ResticInvocationTests {
         #expect(!inv(.backup, p, context).arguments.contains { $0.contains("DeviceFS") })
         #expect(!inv(.forget(dryRun: false), plan(), context).arguments.contains { $0.contains("DeviceFS") })
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    private static let snapshot = String(repeating: "ab", count: 32)
+    private var restoreContext: ResticContext {
+        var context = Self.context
+        context.restoreTarget = URL(fileURLWithPath: "/Users/x/Downloads/Restored A")
+        return context
+    }
+
+    @Test func restoringEverythingNamesTheSnapshotAndTheTarget() throws {
+        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: nil))
+        let args = inv(.restore(selection), nil, restoreContext).arguments
+        #expect(args == ["restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A", "--", Self.snapshot])
+    }
+
+    @Test func restoringOneItemNamesItsParentAndIncludesItsName() throws {
+        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: "/Users/x/Documents/Fab*Filter"))
+        let args = inv(.restore(selection), nil, restoreContext).arguments
+        #expect(args == [
+            "restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A",
+            #"--include=/Fab\*Filter"#, "--", "\(Self.snapshot):/Users/x/Documents",
+        ])
+    }
+
+    @Test func aRestoreNeverDeletesOverwritesByChoiceOrPicksByHost() throws {
+        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: "/a/b"))
+        let args = inv(.restore(selection), nil, restoreContext).arguments
+        for flag in ["--delete", "--overwrite", "--verify", "--host", "--tag", "--path", "--exclude"] {
+            #expect(!args.contains { $0 == flag || $0.hasPrefix(flag + "=") }, "\(flag)")
+        }
+    }
+
+    /// The Restore Files list reads beside whatever else runs (owner, 8 Dec 2026): no lock, so it never waits for or
+    /// fails on another client's. Only that listing: adopting a repository lists with restic's ordinary lock.
+    @Test func theRestoreListTakesNoLock() {
+        var context = Self.context
+        context.snapshotsWithoutLock = true
+        let args = inv(.snapshots(allHosts: false), nil, context).arguments
+        #expect(args == ["snapshots", "--json", "--cache-dir", Self.cache, "--no-lock", "--host=pepper"])
+        #expect(!inv(.snapshots(allHosts: false)).arguments.contains("--no-lock"))
+        // Nothing but a listing reads the flag.
+        for op in [ResticOperation.backup, .forget(dryRun: false), .prune, .check, .unlock, .stats] {
+            #expect(!inv(op, nil, context).arguments.contains("--no-lock"), "\(op)")
+        }
+    }
 }

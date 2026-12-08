@@ -66,6 +66,11 @@ public actor AgentState {
     /// Registered measurements and credential checks per plan, counted: an adopt's size measurement and a check
     /// can overlap, and the first to end mustn't end the other's registration.
     var measuring: [UUID: Int] = [:]
+    /// Restores from the app, waiting their turn or running (`beginRestore`, design of 8 Dec 2026). Beside `running`,
+    /// never in it: the plan can back up, and its phase stays as it was. A drain waits for one and a delete stops it.
+    var restoring: [UUID: RestoreState] = [:]
+    /// When a restore's progress was last pushed (`updateRestore`).
+    var lastRestoreProgressPush: Date?
     /// `deletePlan` callers waiting for a measurement they stopped to end.
     var measuringWaiters: [CheckedContinuation<Void, Never>] = []
     /// `prepareForRestart` callers, woken whenever the agent may have become idle.

@@ -193,6 +193,18 @@ final class AgentConnection {
         await call(SnapshotListReply.self, timeout: .seconds(1200)) { $0.listSnapshots(planID.uuidString, withReply: $1) }
     }
 
+    /// Starts a restore of a backup into a new folder in Downloads (design of 8 Dec 2026). The reply is the status,
+    /// which shows the restore waiting its turn; its progress and its ending come with later statuses.
+    func restore(_ request: RestoreRequest) async -> Result<AgentStatus, AgentCallError> {
+        guard let data = try? XPCCoding.encode(request) else { return .failure(.badReply("restore request")) }
+        return await statusCall(timeout: .seconds(60)) { $0.restore(data, withReply: $1) }
+    }
+
+    /// Stops the plan's restore, waiting or running. Its backups are left alone.
+    func cancelRestore(_ planID: UUID) async -> Result<AgentStatus, AgentCallError> {
+        await statusCall(timeout: .seconds(60)) { $0.cancelRestore(planID.uuidString, withReply: $1) }
+    }
+
     /// What the plan's retention would remove from its earlier snapshots (Task 14b). 20 minutes, like the probes: it
     /// waits its turn in the repository's queue, and restic retries an unreachable backend for up to 15.
     func previewEarlierSnapshots(_ planID: UUID) async -> Result<EarlierSnapshotsPreview, AgentCallError> {

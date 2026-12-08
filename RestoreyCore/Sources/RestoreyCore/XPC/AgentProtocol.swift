@@ -71,6 +71,14 @@ import Foundation
     /// ID is restic's full one and nothing else (`SnapshotEntry.isValidID`). `restic snapshots` in the repository's
     /// queue, so it waits behind a backup; nothing is changed or recorded, and no secret is in the reply.
     func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// `RestoreRequest` → `AgentStatus` (design of 8 Dec 2026): starts a restore of one snapshot, whole or one folder or
+    /// file, into a new folder in Downloads that the agent names and makes; nothing on the Mac is replaced. The reply
+    /// comes once the restore is waiting its turn in the repository's queue: its progress (`PlanStatus.restore`) and
+    /// its ending (`PlanStatus.lastRestore`) come with later statuses. Recorded in History. No secret is in the reply.
+    func restore(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// → `AgentStatus`: stops the plan's restore, waiting or running. Its backups are left alone, as Cancel Backup
+    /// leaves a restore alone.
+    func cancelRestore(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// `EarlierSnapshotsRequest` → `EarlierSnapshotsRemoval` (Task 14b): removes the confirmed snapshots a fresh preview
     /// still puts in the confirmation's action, and nothing else. Recorded in History. Waits its turn in the repository's
     /// queue and for another client's lock (`--retry-lock`), so it can take minutes.

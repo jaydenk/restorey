@@ -54,16 +54,18 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
   somewhere other than this Mac, then start one backup. The backup must finish with success: the plan's Overview says so
   and its latest run in History is a success, with a log that opens.
 
-- [ ] **4. A real restore.** Open the menu's "Restore Files…" and run its restic commands in Terminal, restoring into
-  `~/Restored`. Pick three files from the restored tree whose size and modification time haven't changed on this Mac
-  since the snapshot, and compare each with its original:
+- [ ] **4. A real restore.** Open the menu's "Restore Files…". In "Backup to restore", choose the backup step 3 made
+  (its row says "this plan"). Choose "One folder or file", pick a folder with Choose…, and press Restore to Downloads.
+  When it says "Restored … to Downloads", press Show in Finder. Pick three files from the restored folder whose size
+  and modification time haven't changed on this Mac since the snapshot, and compare each with its original:
 
   ```sh
-  diff -r ~/Restored/<path of the file or folder> /<path of the file or folder>
+  diff -r ~/Downloads/"Restored <name> <date>"/<name>/<file> /<path of the folder>/<file>
   ```
 
-  Each `diff` must print nothing. If no three files qualify, say so in the record rather than passing it. Delete
-  `~/Restored` afterwards.
+  Each `diff` must print nothing. If no three files qualify, say so in the record rather than passing it. Then open
+  "Show restic Commands" and check the third command names the same backup's ID. Delete the restored folder
+  afterwards.
 
 - [ ] **5. An update keeps working (from the second release on; not applicable to 0.1.0).** With the previous release
   installed and running, drag the new DMG's `Restorey.app` over it in Finder (Replace), then open it. Check:

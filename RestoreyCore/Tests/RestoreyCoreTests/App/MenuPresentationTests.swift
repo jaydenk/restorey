@@ -996,4 +996,55 @@ struct MenuPresentationTests {
         parts.append(content.message ?? "")
         return parts.joined(separator: "\n")
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    private static func restoring(_ status: PlanStatus, waiting: Bool = false, percent: Double? = nil) -> PlanStatus {
+        var status = status
+        status.restore = RestoreState(
+            selection: RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil)!, startedAt: now,
+            waiting: waiting,
+            progress: percent.map { RestoreStatus(percentDone: $0, totalFiles: 10, filesRestored: 4, totalBytes: 10, bytesRestored: 4) })
+        return status
+    }
+
+    @Test func aPlanThatIsRestoringSaysSoUnderItsLastBackup() {
+        let plan = Self.plan()
+        let idle = MenuPresentation.planLine(for: Self.line(plan), now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        let line = MenuPresentation.planLine(
+            for: Self.restoring(Self.line(plan), percent: 0.42), now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        #expect(line.status == idle.status)
+        #expect(line.detail == "Restoring files — 42%")
+        #expect(line.menuDetail == "Restoring files — 42%")
+        #expect(line.severity == nil && !line.isRunning)
+        let waiting = MenuPresentation.planLine(
+            for: Self.restoring(Self.line(plan), waiting: true), now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        #expect(waiting.detail == "Waiting to restore files")
+    }
+
+    /// A backup's progress and a problem's reason both matter more than the note.
+    @Test func aRestoreNoteNeverReplacesABackupsProgressOrAProblem() {
+        let plan = Self.plan()
+        let running = Self.line(plan, phase: .running(nil, retrying: nil))
+        let plain = MenuPresentation.planLine(for: running, now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        let both = MenuPresentation.planLine(
+            for: Self.restoring(running, percent: 0.42), now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        #expect(both == plain)
+        let stopped = Self.line(plan, phase: .stopped(reason: "The repository password is wrong"), alerts: [.configurationError])
+        let stoppedLine = MenuPresentation.planLine(for: stopped, now: Self.now, calendar: Self.calendar, locale: Self.locale)
+        #expect(MenuPresentation.planLine(
+            for: Self.restoring(stopped, percent: 0.42), now: Self.now, calendar: Self.calendar, locale: Self.locale) == stoppedLine)
+    }
+
+    @Test func aRestoringPlanCanHaveItsRestoreCancelledFromTheMenu() {
+        let plan = Self.plan()
+        let status = AgentStatus(
+            plans: [Self.restoring(Self.line(plan), percent: 0.4)], configError: nil, fdaMissing: false, generatedAt: Self.now)
+        let content = Self.make(status)
+        #expect(content.actions.plans.map(\.canCancelRestore) == [true])
+        #expect(content.actions.plans.map(\.canCancel) == [false])
+        let idle = AgentStatus(plans: [Self.line(plan)], configError: nil, fdaMissing: false, generatedAt: Self.now)
+        let quiet = Self.make(idle)
+        #expect(quiet.actions.plans.map(\.canCancelRestore) == [false])
+    }
 }

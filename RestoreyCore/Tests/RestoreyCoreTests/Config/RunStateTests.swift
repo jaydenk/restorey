@@ -364,4 +364,32 @@ struct RunStateTests {
         #expect(history.recent.first?.id == ids[59])
         #expect(history.recent.last?.id == ids[10])
     }
+
+    // MARK: Restore (design of 8 Dec 2026)
+
+    @Test func aHistorysRestoreRoundTripsAndIsAbsentFromOlderState() throws {
+        var history = PlanRunHistory()
+        let plain = try JSONEncoder().encode(history)
+        let object = try #require(try JSONSerialization.jsonObject(with: plain) as? [String: Any])
+        #expect(object["lastRestore"] == nil && object["runningRestore"] == nil)
+        #expect(try JSONDecoder().decode(PlanRunHistory.self, from: plain).lastRestore == nil)
+
+        let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
+        history.lastRestore = RestoreReport(
+            selection: selection, snapshotTime: date(1_800_000_000), destination: nil, startedAt: date(1_800_000_001),
+            endedAt: date(1_800_000_002), ending: .nothingThere)
+        history.runningRestore = RunningRestore(destination: "/Users/me/Downloads/Restored Home", snapshotTime: date(1_800_000_000))
+        let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONEncoder().encode(history))
+        #expect(decoded == history)
+    }
+
+    @Test func aRestoreReportThisBuildCannotReadIsDroppedNotTheHistory() throws {
+        var history = PlanRunHistory()
+        history.lastAttemptAt = date(1_800_000_000)
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(history)) as? [String: Any])
+        object["lastRestore"] = ["ending": ["someLaterEnding": [String: Any]()]]
+        let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.lastRestore == nil)
+        #expect(decoded.lastAttemptAt == history.lastAttemptAt)
+    }
 }

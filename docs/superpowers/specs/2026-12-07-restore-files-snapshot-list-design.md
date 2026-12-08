@@ -120,6 +120,9 @@ is what the recovery kit keeps calling. Paste-safety rules apply to the new comm
 - The full 64-character ID goes in the command, not restic's 8-character short form: it can't be ambiguous.
 - The list waits its turn behind a running backup instead of running beside it. That can be minutes; the window is
   usable meanwhile with `latest`.
+  **Reversed by the owner, 8 Dec 2026**, once the window restored from the app: a restore couldn't be chosen while a
+  backup ran. The list now reads with `--no-lock`, outside the repository's queue (about five seconds against B2),
+  and the window shows the list it last had at once while the fresh one is read.
 - The recovery kit is left exactly as it is.
 - The fourth command's path is a placeholder the person edits; the window has no folder picker.
 - "Before this plan" needs only no Restorey tag and a time no later than the plan's adoption. It doesn't also need

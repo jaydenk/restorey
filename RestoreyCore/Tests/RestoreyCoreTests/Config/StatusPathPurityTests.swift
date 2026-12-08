@@ -74,6 +74,9 @@ struct StatusPathPurityTests {
         // Checking that a marked item still exists, in the Spotlight finder that only ever runs through `OwnThread`
         // with a deadline and `OneOutstandingGate.spotlight`.
         "RestoreyCore/Restic/SpotlightMarkedItems.swift": ["FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)"],
+        // A restore from the app makes, renames or removes its own new folder in Downloads: every function there runs
+        // off the agent's actors (`RestoreFolder.offActor`), on the restore's own path, never while a status is built.
+        "AgentCore/RestoreFolder.swift": ["fm.fileExists(atPath: $0.path)"],
         // `fileExists` here is the injected check (a closure, so the decision stays pure and tests never touch the disk),
         // not a call to the file system.
         "RestoreyCore/Schedule/Preflight.swift": ["fileExists"],
