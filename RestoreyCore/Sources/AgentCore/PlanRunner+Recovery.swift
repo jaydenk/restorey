@@ -37,7 +37,10 @@ extension PlanRunner {
         // (the folder is empty and goes), or after the restore's record was written (it is finished, and stays as it is).
         for (plan, history) in entries where history.runningRecordID == nil && history.runningRecord == nil {
             guard let running = history.runningRestore else { continue }
-            if Self.isRestoreFolder(running.destination, home: deps.homeDirectory) { rmdir(running.destination) }
+            let home = deps.homeDirectory
+            if RestoreFolder.isRestoreFolder(running.destination, home: home) {
+                await RestoreFolder.offActor { RestoreFolder.removeIfEmpty(running.destination) }
+            }
             await write(plan.id) { $0.runningRestore = nil }
         }
 
@@ -91,9 +94,9 @@ extension PlanRunner {
     private func recoverRestore(
         _ selection: RestoreSelection, record: RunRecord, running: RunningRestore?, plan: Plan
     ) async {
-        let destination = running.flatMap { running -> URL? in
-            guard Self.isRestoreFolder(running.destination, home: deps.homeDirectory) else { return nil }
-            return Self.settle(URL(fileURLWithPath: running.destination), complete: false)
+        var destination: URL?
+        if let folder = running.flatMap({ RestoreFolder.url(ofMarked: $0.destination, home: deps.homeDirectory) }) {
+            destination = await RestoreFolder.offActor { RestoreFolder.settle(folder, complete: false) }
         }
         let report = RestoreReport(
             selection: selection, snapshotTime: running?.snapshotTime ?? record.startedAt,

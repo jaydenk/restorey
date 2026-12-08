@@ -11,7 +11,7 @@ import RestoreyCore
 /// - It is recorded, with a run log and the in-progress marker, so History shows it and an agent that dies mid-restore
 ///   reports it interrupted (`recover`). It is not a backup: it never stops the plan, raises no alert and sends no
 ///   check-in ping, and the conditions that skip a backup (battery, network) don't apply. A stopped plan can restore.
-/// - Nothing on the Mac is replaced or deleted: the target is a folder that didn't exist. What arrived is kept
+/// - Nothing on the Mac is replaced or deleted: the target is a folder that didn't exist (`RestoreFolder`). What arrived is kept
 ///   whatever the ending, in a folder marked `(incomplete)` unless everything asked for came back; a folder nothing
 ///   arrived in is removed.
 extension PlanRunner {
@@ -115,19 +115,16 @@ extension PlanRunner {
 
     private func runRestore(_ request: RestoreRequest, session: RunSession, handle: RunHandle) async -> RestoreEnded {
         let plan = session.plan
-        let fm = FileManager.default
         let name = RestoreDestination.name(
             for: request.selection, planName: plan.name, snapshotTime: request.snapshotTime, calendar: .current,
             locale: .current)
-        let target = RestoreDestination.unused(name, in: Self.downloads(home: deps.homeDirectory)) {
-            fm.fileExists(atPath: $0.path)
-        }
-        do {
-            // Made here, never by restic: it must not exist before (`withIntermediateDirectories` false on the last
-            // part), so a restore can't write into a folder that was already there.
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.createDirectory(at: target, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        } catch {
+        let home = deps.homeDirectory
+        // Disk work, so off this actor (`RestoreFolder`).
+        let made = await RestoreFolder.offActor { Result { try RestoreFolder.make(named: name, home: home) } }
+        let target: URL
+        switch made {
+        case .success(let folder): target = folder
+        case .failure(let error):
             return RestoreEnded(ending: .failed(
                 "Restorey couldn’t make a folder in Downloads to restore into: \(error.localizedDescription)"))
         }
@@ -144,7 +141,8 @@ extension PlanRunner {
             droppedErrors: termination?.droppedErrorCount ?? 0, exitErrorMessage: termination?.exitErrorMessage,
             selection: request.selection,
             failureSentence: Self.restoreFailed(Self.explain(step.record.outcome, stoppedReason: step.stoppedReason)))
-        let destination = Self.settle(target, complete: ending.isComplete)
+        let complete = ending.isComplete
+        let destination = await RestoreFolder.offActor { RestoreFolder.settle(target, complete: complete) }
         // No `stoppedReason`: a restore that meets a wrong password reports it and leaves the plan's schedule alone.
         var record = step.record
         record.outcome = ending.recordOutcome(from: record.outcome)
@@ -158,35 +156,5 @@ extension PlanRunner {
         var reason = reason
         while reason.hasSuffix(".") { reason.removeLast() }
         return "Restorey couldn’t restore: \(reason)."
-    }
-
-    static func downloads(home: URL) -> URL { home.appendingPathComponent("Downloads", isDirectory: true) }
-
-    /// Whether `path` is a folder a restore of this agent's makes: directly in Downloads and named as one
-    /// (`RestoreDestination.name`). Recovery reads the path from the state file, and acts on nothing else.
-    static func isRestoreFolder(_ path: String, home: URL) -> Bool {
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        return url.deletingLastPathComponent().path == downloads(home: home).standardizedFileURL.path
-            && url.lastPathComponent.hasPrefix("Restored ")
-    }
-
-    /// What becomes of the restore's folder once restic has ended: removed when nothing arrived in it, left as it is
-    /// when everything asked for did, and otherwise renamed to say it is incomplete. Returns where it is now, or nil.
-    /// Only ever a folder this agent made for this restore.
-    static func settle(_ target: URL, complete: Bool) -> URL? {
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(atPath: target.path) else { return nil }
-        if contents.isEmpty {
-            // `rmdir`, which removes only an empty folder: nothing that arrived since the look above can go with it.
-            return rmdir(target.path) == 0 ? nil : target
-        }
-        if complete { return target }
-        let marked = RestoreDestination.incomplete(target) { fm.fileExists(atPath: $0.path) }
-        do {
-            try fm.moveItem(at: target, to: marked)
-            return marked
-        } catch {
-            return target
-        }
     }
 }
