@@ -73,6 +73,49 @@ struct IndexStoreTests {
         #expect(!FileManager.default.fileExists(atPath: partial.path))
     }
 
+    /// The tree is built from each entry's depth, so a node line dropped would file every later entry at its depth under
+    /// the wrong folder while the listing still opened as whole. A node that can't be read fails the read; restic's
+    /// snapshot line, printed first, and blank lines are skipped (final review, re-graded Important).
+    @Test func aNodeLineThatCannotBeReadFailsTheReadAndTheSnapshotLineAndBlankLinesDoNot() throws {
+        let caches = try scratch()
+        defer { try? FileManager.default.removeItem(at: caches) }
+        // As restic 0.20.0 prints them (RestoreyCoreTests' ls.ndjson): the snapshot line, then a node per entry.
+        let lines = [
+            #"{"time":"2026-12-08T14:05:57+10:30","paths":["/a"],"hostname":"h","id":"\#(Self.id("a"))","message_type":"snapshot","struct_type":"snapshot"}"#,
+            #"{"name":"a","type":"dir","path":"/a","mtime":"2026-01-01T00:00:00Z","message_type":"node","struct_type":"node"}"#,
+            #"{"name":"b","type":"dir","path":"/a/b","mtime":"2026-01-01T00:00:00Z","message_type":"node","struct_type":"node"}"#,
+            #"{"name":"c.txt","type":"file","path":"/a/b/c.txt","size":3,"mtime":"2026-01-01T00:00:00Z","message_type":"node","struct_type":"node"}"#,
+            #"{"name":"d.txt","type":"file","path":"/a/d.txt","size":1,"mtime":"2026-01-01T00:00:00Z","message_type":"node","struct_type":"node"}"#,
+        ]
+        func sink(_ name: String) throws -> IndexSink {
+            try IndexSink(writer: SnapshotIndexWriter(
+                snapshotID: Self.id("a"), planID: UUID(), key: SnapshotIndex.makeKey(),
+                partial: caches.appendingPathComponent("\(name).listing.partial"))) { _ in }
+        }
+        func feed(_ sink: IndexSink, _ lines: [String]) {
+            for line in lines { sink.consume(Array(line.utf8)[...]) }
+        }
+
+        let whole = try sink("whole")
+        feed(whole, [""] + lines.prefix(1) + [""] + lines.dropFirst() + ["", " "])
+        #expect(!whole.failed)
+        #expect(whole.finish(renamingTo: caches.appendingPathComponent("whole.listing")))
+
+        let node = lines[3]
+        let broken = try sink("broken")
+        feed(broken, Array(lines.prefix(3)) + [String(node.prefix(node.count / 2))] + lines.dropFirst(4))
+        #expect(broken.failed)
+
+        let notNode = try sink("not-node")
+        feed(notNode, Array(lines.prefix(3)) + [#"{"message_type":"summary"}"#] + lines.dropFirst(3))
+        #expect(notNode.failed)
+
+        // The snapshot line comes first: a second one among the nodes isn't restic's output.
+        let late = try sink("late")
+        feed(late, Array(lines) + lines.prefix(1))
+        #expect(late.failed)
+    }
+
     /// Opening a listing is decrypting it with the plan's key: what doesn't open (another key, none, damage) is
     /// removed, so it is read again rather than shown.
     @Test func openingAListingDecryptsItAndRemovesOneThatDoesNotOpen() throws {

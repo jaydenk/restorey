@@ -4,7 +4,7 @@ import Foundation
 /// tick boxes, and search by name, with no call to restic or the agent.
 ///
 /// Built once from the index (`SnapshotIndex.readPacked`) off the main actor, then only read. A home folder is about
-/// 1.4 million entries, so there are no objects per entry: the index's columns, plus four more of the same length
+/// 1.4 million entries, so there are no objects per entry: the index's columns, plus five more of the same length
 /// worked out in one pass over restic's depth-first order.
 public struct BackupTree: Sendable {
     /// An entry, by its place in the index. `root` is the backup itself, above every entry.
@@ -19,6 +19,9 @@ public struct BackupTree: Sendable {
     private let ends: [Node]
     /// Bytes of every entry before this one, with the total at the end.
     private let bytesBefore: [Int64]
+    /// Whether the entry can be named to restic by itself: its own name and every folder's above it are ones restic's
+    /// command line carries (`canTick`). Worked out once here, since a row asks for every entry it shows.
+    private let tickable: [Bool]
 
     public var count: Int { index.count }
 
@@ -33,6 +36,7 @@ public struct BackupTree: Sendable {
         var nextSiblings = [Node](repeating: -1, count: count)
         var ends = [Node](repeating: 0, count: count)
         var bytesBefore = [Int64](repeating: 0, count: count + 1)
+        var tickable = [Bool](repeating: false, count: count)
         // The open folders on the way down to the entry being read, and the newest child seen in each (and at the top).
         var stack: [Node] = []
         var lastChild: [Node] = [-1]
@@ -60,6 +64,8 @@ public struct BackupTree: Sendable {
             stack.append(node)
             lastChild.append(-1)
             bytesBefore[position + 1] = bytesBefore[position] + index.sizes[position]
+            // A folder comes before what is in it, so its answer is already here.
+            tickable[position] = (parent < 0 || tickable[Int(parent)]) && Self.isSafeName(index.nameBytes(position))
         }
         for open in stack { ends[Int(open)] = Node(count) }
         self.index = index
@@ -68,6 +74,7 @@ public struct BackupTree: Sendable {
         self.nextSiblings = nextSiblings
         self.ends = ends
         self.bytesBefore = bytesBefore
+        self.tickable = tickable
         self.rootFirst = rootFirst
     }
 
@@ -123,11 +130,15 @@ public struct BackupTree: Sendable {
         return current
     }
 
-    /// Whether the entry can be ticked by itself: not one whose name holds a control character, which restic's
-    /// command line can't safely carry (`RestoreSelection`). Ticking the folder it is in still restores it.
+    /// Whether the entry can be ticked by itself: one whose path restic's command line can safely carry
+    /// (`RestoreSelection`), so neither its name nor any folder's above it holds a control character. A clean name
+    /// inside a folder with such a name is restored only by ticking a folder above that one.
     public func canTick(_ node: Node) -> Bool {
-        guard node != Self.root else { return true }
-        let name = index.nameBytes(Int(node))
+        node == Self.root || tickable[Int(node)]
+    }
+
+    /// A name `RestoreSelection` takes: not empty, and no control character (general category Cc).
+    private static func isSafeName(_ name: ArraySlice<UInt8>) -> Bool {
         var previous: UInt8 = 0
         for byte in name {
             // C0 controls and DEL, and the C1 controls (U+0080 to U+009F: `C2 80` to `C2 9F`).
@@ -209,6 +220,9 @@ public struct BackupTree: Sendable {
         }
 
         private mutating func untick(_ node: Node, in tree: BackupTree) {
+            // An entry that can't be ticked by itself can't be unticked by itself either: giving way to its siblings
+            // would name paths restic can't carry.
+            guard tree.canTick(node) else { return }
             if roots.remove(node) != nil { return }
             // Ticked through a folder above it: that folder gives way to everything in it but the way down to this.
             var ancestors: [Node] = []

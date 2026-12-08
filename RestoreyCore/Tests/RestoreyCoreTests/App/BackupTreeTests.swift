@@ -131,6 +131,52 @@ struct BackupTreeTests {
         #expect(ticks.state(of: bad, in: tree) == .clear)
     }
 
+    /// Whether an entry can be ticked by itself is a property of its whole path, not its own name: restic's command line
+    /// can't carry a clean name inside a folder whose name it can't carry either (final review I1).
+    @Test func anEntryInsideAFolderWithAControlCharacterCantBeTickedByItself() throws {
+        // /top/{bad\nfolder/{x.txt, deeper/y.txt}, fine.txt}, /other
+        let tree = BackupTree(entries: [
+            Self.entry(1, "top"),
+            Self.entry(2, "bad\nfolder"),
+            Self.entry(3, "x.txt", .file, size: 1),
+            Self.entry(3, "deeper"),
+            Self.entry(4, "y.txt", .file, size: 2),
+            Self.entry(2, "fine.txt", .file, size: 4),
+            Self.entry(1, "other"),
+        ])
+        let x = try node("/top/bad\nfolder/x.txt", in: tree)
+        let deeper = try node("/top/bad\nfolder/deeper", in: tree)
+        let y = try node("/top/bad\nfolder/deeper/y.txt", in: tree)
+        let fine = try node("/top/fine.txt", in: tree)
+        let top = try node("/top", in: tree)
+        #expect(!tree.canTick(x))
+        #expect(!tree.canTick(deeper))
+        #expect(!tree.canTick(y))
+        #expect(tree.canTick(fine))
+        #expect(tree.canTick(top))
+
+        var ticks = BackupTree.Ticks()
+        ticks.set(x, ticked: true, in: tree)
+        #expect(ticks.isEmpty)
+        // A folder above the badly named one covers everything in it.
+        ticks.set(top, ticked: true, in: tree)
+        #expect(ticks.state(of: y, in: tree) == .ticked)
+        #expect(ticks.selectedPaths(in: tree) == ["/top"])
+        // Unticking something inside the badly named folder can't be done by itself either: the folder above stays.
+        ticks.set(y, ticked: false, in: tree)
+        #expect(ticks.selectedPaths(in: tree) == ["/top"])
+        // Unticking a sibling gives way to the tickable rest only, which is nothing here: no path that restic can't
+        // carry is ever named.
+        ticks.set(fine, ticked: false, in: tree)
+        #expect(ticks.isEmpty)
+        #expect(ticks.state(of: x, in: tree) == .clear)
+        // Every tickable child ticked is the folder, which brings the badly named one back with it.
+        ticks.set(fine, ticked: true, in: tree)
+        #expect(ticks.selectedPaths(in: tree) == ["/top"])
+        #expect(ticks.state(of: x, in: tree) == .ticked)
+        #expect(ticks.selectedPaths(in: tree).allSatisfy { RestoreSelection(snapshotID: String(repeating: "a", count: 64), paths: [$0]) != nil })
+    }
+
     @Test func ticksCarryToAnotherBackupWhereThePathsExist() throws {
         let tree = Self.tree
         var ticks = BackupTree.Ticks()

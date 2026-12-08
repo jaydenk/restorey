@@ -45,8 +45,11 @@ struct RestoreFilesView: View {
         .frame(minHeight: 240, alignment: .topLeading)
         // Again whenever the plan shown changes, and once a plan is known (the status can arrive after the window).
         .task(id: SnapshotRequest(planID: model.planID, known: model.plan != nil)) { await model.loadSnapshots() }
-        // The chosen backup's contents, read again whenever another is chosen.
-        .task(id: model.snapshots.selectedID) { await model.loadContents() }
+        // The chosen backup's contents, read again whenever another plan or backup is chosen. Keyed on both: two plans on
+        // one repository can have the same backup chosen, and a new plan starts a new browser that must be asked again.
+        .task(id: ContentsRequest(planID: model.planID, snapshotID: model.snapshots.selectedID)) {
+            await model.loadContents()
+        }
         .background(OptionKeyMonitor(
             onChange: { model.optionChanged($0) }, onResignKey: { model.resignedKey() }, onBecomeKey: { model.becameKey() }))
     }
@@ -97,6 +100,9 @@ struct RestoreFilesView: View {
             Text("What to restore").font(.callout).foregroundStyle(.secondary)
             if model.snapshots.chosenEntry != nil {
                 switch model.browser.contents {
+                case .notAsked:
+                    // For the moment between choosing a plan and its backup being asked about.
+                    EmptyView()
                 case .ready:
                     RestoreBrowserView(model: model)
                 case .reading:
@@ -263,4 +269,10 @@ struct RestoreFilesView: View {
 private struct SnapshotRequest: Hashable {
     var planID: UUID
     var known: Bool
+}
+
+/// What the chosen backup's contents are asked for again on: the plan shown and the backup chosen in it.
+private struct ContentsRequest: Hashable {
+    var planID: UUID
+    var snapshotID: String?
 }

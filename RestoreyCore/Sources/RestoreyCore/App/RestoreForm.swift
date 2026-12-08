@@ -20,6 +20,10 @@ public struct RestoreForm: Sendable, Equatable {
         case nothingTicked
         /// The browser's ticks name more separate items than one restic command carries (`RestoreSelection.itemLimit`).
         case tooManyItems
+        /// A ticked item's path holds a character restic's command line can't carry (`RestoreSelection.Refusal`).
+        case unsafeName
+        /// The ticks can't make one restore for another reason (a path inside another, or not a path at all).
+        case notRestorable
 
         /// What to say under the form. Nil when there is nothing wrong to point at, only something not yet filled in.
         public var sentence: String? {
@@ -29,6 +33,9 @@ public struct RestoreForm: Sendable, Equatable {
             case .notInBackup(let folders): "This backup doesn’t hold that path. It holds: \(folders)."
             case .tooManyItems:
                 "That’s too many separate items for one restore. Tick the folder they’re in instead, and remove what you don’t want afterwards."
+            case .unsafeName:
+                "A ticked item’s path holds a character restic’s command line can’t carry safely. Tick a folder above it instead."
+            case .notRestorable: "Restorey can’t make one restore of what’s ticked. Tick a folder above it instead."
             }
         }
     }

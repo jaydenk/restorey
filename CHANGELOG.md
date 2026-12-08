@@ -55,8 +55,9 @@ All notable changes to Restorey are listed here. The format follows
 ### Security
 
 - The backup listings Restore Files keeps in `~/Library/Caches` (the name, size and date of everything backed up) are
-  encrypted with AES-256-GCM under a key per plan kept in the Keychain, and only the background process opens them;
-  the key never reaches the app.
+  encrypted with AES-256-GCM under a key per plan kept in the Keychain, and only the background process opens them.
+  The app never reads the key, but could: the app and the background process share a Keychain access group, so the
+  encryption doesn't protect the listings from code running inside Restorey.
 
 ## [0.1.0] - 2026-12-03
 

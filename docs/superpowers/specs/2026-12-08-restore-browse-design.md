@@ -97,6 +97,11 @@ app directly, since both run as the same user and the app isn't sandboxed. Nothi
   header's count equals the records written. restic prints no total of its own, so its exit status is the proof the
   listing is complete. A cancelled or failed read leaves nothing. A file whose header, count or decompression doesn't check out
   is deleted and read again.
+  *As built (8 Dec 2026, after the final review):* every line restic prints must be the snapshot line (first only), a
+  blank line or a node that reads whole (`LsNode.read`, `IndexSink`); restic 0.20.0 prints nothing else (the
+  `ls.ndjson` fixture is its output). Any other line fails the read and nothing is written: the tree is built from each
+  entry's depth, so a node dropped would put everything after it at that depth under the wrong folder in a listing
+  that still opened as whole.
 - **Kept until:** its backup is no longer in the plan's list (tidied away), or the total passes a limit, least recently
   asked for first. The process owns all of this: each request for a backup's contents marks its file as just used
   (its modification date), and after reading an index or listing a plan's backups it removes files for backups no
@@ -164,6 +169,10 @@ like the list of backups, streamed straight into the compact file without holdin
   the window closes before it finishes. Closing the window never leaves restic running for the window's sake; a read
   the advanced setting started carries on.
 - It runs at utility priority and is never recorded in History. A drain waits for it; a delete of the plan stops it.
+  *As built (8 Dec 2026, after the final review):* the read's handle is its own (`indexRead`), not among the plan's
+  measurements, as a restore's is its own: Pause Backups and Cancel Backup leave it alone (Cancel Backup with only a
+  read under way has nothing to cancel), and the system stop (`interruptAll`) and a delete (`stopIndexing`) stop it.
+  It is still registered with the state while restic runs, so a drain and a delete wait for it.
 - **The advanced setting**, in Settings ▸ General: "Keep new backups ready to browse". On, the background process
   reads each backup's contents once the backup and its tidy-up have ended, about a minute for a home folder, after
   restic's lock is released, so the next backup is never held up. Only backups made while it is on: turning it on
@@ -218,6 +227,20 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
 - Return doesn't press Restore to Downloads while the browser shows (it would fire before the list saw the key); it
   still does with the path field. When the contents can't be read, Try Again reads them again.
 - Each row's control characters show as Control Pictures (`␊`), so a row stays on one line.
+
+*As built (8 Dec 2026, after the final review):*
+
+- Whether an entry can be ticked by itself depends on its whole path, not its own name (`BackupTree.canTick`, worked
+  out once as the tree is built): an entry inside a folder whose name restic's command line can't carry has no box
+  either, and says a folder above it is the trouble and that ticking a folder above that one restores it. It can't be
+  unticked by itself either, so the ticks never name a path restic can't carry, and the roll-up and the unticking
+  above follow from that rule unchanged.
+- A selection restic can't be given for a reason other than its size (more than 1,000 items or 200,000 bytes of
+  patterns) says so in its own sentence (`RestoreSelection.checked` says why), never "too many separate items".
+- Whether Restore can be pressed is worked out once each time the ticks or contents change, the number of items
+  first, so ticks far over the limit cost nothing and a render never builds paths.
+- A browser no backup has been asked about isn't "reading". The window asks for the contents again whenever the plan
+  or the backup chosen changes (keyed on both): two plans on one repository can have the same backup chosen.
 
 ### Restoring what is ticked
 

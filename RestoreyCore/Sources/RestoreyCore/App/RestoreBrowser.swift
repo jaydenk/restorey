@@ -11,6 +11,9 @@ public struct RestoreBrowser: Sendable {
     public typealias Node = BackupTree.Node
 
     public enum Contents: Sendable {
+        /// No backup's contents asked for yet (`backupChanged` hasn't been called). Never `reading`: nothing would
+        /// answer, and the window would say "Reading…" for ever.
+        case notAsked
         /// Asked for; the agent is reading them (its progress is in the status: `progressText`).
         case reading
         case ready(BackupTree)
@@ -24,7 +27,7 @@ public struct RestoreBrowser: Sendable {
 
     /// The backup whose contents are shown or awaited.
     public private(set) var snapshotID: String?
-    public private(set) var contents: Contents = .reading
+    public private(set) var contents: Contents = .notAsked
     /// The open folders, the backup's top first: each column lists the children of one.
     public private(set) var columns: [Node] = []
     /// A file chosen in the last column, marked there. Nil when the last thing chosen was a folder.
@@ -32,6 +35,10 @@ public struct RestoreBrowser: Sendable {
     public private(set) var ticks = BackupTree.Ticks()
     /// Ticked items the backup just chosen doesn't have, left out when the ticks were carried over.
     public private(set) var dropped = 0
+    /// What a restore of the ticks from `snapshotID` is asked for (`selection`), worked out once each time the ticks or
+    /// the contents change (`refreshSelection`): the window asks on every render, and building the paths of tens of
+    /// thousands of ticked entries each time would make it lag.
+    private var tickedSelection: Result<RestoreSelection, RestoreForm.Problem> = .failure(.noBackup)
 
     /// Each column's children, worked out once when it opens: a folder can hold 10,000 entries, and the views read
     /// them on every change.
@@ -76,6 +83,7 @@ public struct RestoreBrowser: Sendable {
         dropped = 0
         searchResults = nil
         searchCapped = false
+        refreshSelection()
     }
 
     /// The contents of `snapshotID`, read. Opens at the place held from the backup before, or the nearest folder
@@ -102,12 +110,14 @@ public struct RestoreBrowser: Sendable {
         let place = held?.place ?? home
         held = nil
         open(Self.nearest(place, in: tree))
+        refreshSelection()
     }
 
     /// The contents of `snapshotID` couldn't be had. Held ticks stay held for the next backup chosen.
     public mutating func failed(_ sentence: String, for snapshotID: String) {
         guard snapshotID == self.snapshotID else { return }
         contents = .unavailable(sentence)
+        refreshSelection()
     }
 
     /// Try Again: the contents are being asked for afresh.
@@ -153,10 +163,11 @@ public struct RestoreBrowser: Sendable {
 
     // MARK: Ticks
 
-    /// Ticks or unticks an entry. A name that can't be ticked by itself is left as it is.
+    /// Ticks or unticks an entry. One that can’t be ticked by itself (`BackupTree.canTick`) is left as it is.
     public mutating func toggle(_ node: Node) {
         guard let tree, node != BackupTree.root, Self.isNode(node, in: tree), tree.canTick(node) else { return }
         ticks.set(node, ticked: ticks.state(of: node, in: tree) != .ticked, in: tree)
+        refreshSelection()
     }
 
     /// "3 items ticked, 1.2 GB": every entry the ticks cover, folders and what is in them.
@@ -174,20 +185,43 @@ public struct RestoreBrowser: Sendable {
             : "\(count) ticked items aren’t in this backup, so they were left out."
     }
 
-    /// What a restore of the ticked items from `snapshotID` is asked for, or why there is none.
+    /// What a restore of the ticked items from `snapshotID` is asked for, or why there is none. As worked out when the
+    /// ticks last changed, so it costs nothing however often it is asked.
     public func selection(snapshotID: String) -> Result<RestoreSelection, RestoreForm.Problem> {
-        guard snapshotID == self.snapshotID, let tree else { return .failure(.noBackup) }
+        snapshotID == self.snapshotID ? tickedSelection : .failure(.noBackup)
+    }
+
+    /// Works out `tickedSelection` for the ticks and contents as they are now.
+    private mutating func refreshSelection() {
+        tickedSelection = Self.selection(of: ticks, in: tree, snapshotID: snapshotID)
+    }
+
+    /// The count comes first: ticks over the item limit are refused without building a single path.
+    private static func selection(
+        of ticks: BackupTree.Ticks, in tree: BackupTree?, snapshotID: String?
+    ) -> Result<RestoreSelection, RestoreForm.Problem> {
+        guard let tree, let snapshotID else { return .failure(.noBackup) }
+        let paths: [String]
         if ticks.isEverything {
-            return RestoreSelection(snapshotID: snapshotID, paths: []).map(Result.success) ?? .failure(.noBackup)
+            paths = []
+        } else {
+            guard !ticks.isEmpty else { return .failure(.nothingTicked) }
+            guard ticks.count <= RestoreSelection.itemLimit else { return .failure(.tooManyItems) }
+            paths = ticks.selectedPaths(in: tree)
         }
-        let paths = ticks.selectedPaths(in: tree)
-        guard !paths.isEmpty else { return .failure(.nothingTicked) }
-        guard paths.count <= RestoreSelection.itemLimit else { return .failure(.tooManyItems) }
-        guard let selection = RestoreSelection(snapshotID: snapshotID, paths: paths) else {
-            // Tickable names are ones restic's command line carries, so what is left is the patterns' total size.
-            return .failure(SnapshotEntry.isValidID(snapshotID) ? .tooManyItems : .noBackup)
+        return RestoreSelection.checked(snapshotID: snapshotID, paths: paths).mapError(problem(for:))
+    }
+
+    /// What the window says for a selection restic can't be given. Only its size is "too many items": a tickable
+    /// entry's path is one restic's command line carries (`BackupTree.canTick`), so anything else means the ticks and
+    /// that rule disagree, and is said as it is.
+    public static func problem(for refusal: RestoreSelection.Refusal) -> RestoreForm.Problem {
+        switch refusal {
+        case .notASnapshotID: .noBackup
+        case .tooManyItems, .patternsTooLong: .tooManyItems
+        case .unsafeCharacter: .unsafeName
+        case .notAPath, .inside: .notRestorable
         }
-        return .success(selection)
     }
 
     // MARK: Rows
@@ -245,6 +279,11 @@ public struct RestoreBrowser: Sendable {
     public static let cantTickReason =
         "This name holds a character restic’s command line can’t carry safely. Tick the folder it’s in to restore it."
 
+    /// Why there is no box on an entry inside a folder whose own name restic's command line can't carry: ticking the
+    /// folder it is in can't be done either.
+    public static let folderAboveCantTickReason =
+        "A folder above this one has a name holding a character restic’s command line can’t carry safely. Tick a folder above that one to restore it."
+
     /// One entry's row. Made for each row as it is shown, never for a whole folder at once.
     public func row(_ node: Node, format: RowFormat) -> Row {
         guard let tree, node != BackupTree.root, Self.isNode(node, in: tree) else {
@@ -272,8 +311,14 @@ public struct RestoreBrowser: Sendable {
         }
         return Row(
             id: node, name: name, kind: entry.kind, size: size, modified: isFile ? format.modified(entry.modified) : nil,
-            tick: tick, canTick: canTick, cantTickReason: canTick ? nil : Self.cantTickReason, isOpen: isOpen,
+            tick: tick, canTick: canTick, cantTickReason: canTick ? nil : cantTickReason(node, in: tree), isOpen: isOpen,
             folder: nil, accessibilityLabel: label.joined(separator: ", "))
+    }
+
+    /// An entry that can't be ticked by itself: its own name is the trouble when its folder can be ticked, and a folder
+    /// above it otherwise.
+    private func cantTickReason(_ node: Node, in tree: BackupTree) -> String {
+        tree.canTick(tree.parent(of: node)) ? Self.cantTickReason : Self.folderAboveCantTickReason
     }
 
     /// A column's rows. For tests and small folders: the views make each row as it is shown (`row`).

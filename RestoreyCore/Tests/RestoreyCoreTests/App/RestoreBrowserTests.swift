@@ -179,6 +179,60 @@ struct RestoreBrowserTests {
         #expect(try self.row("/Users/k/Documents", browser).cantTickReason == nil)
     }
 
+    /// /Users/k/{bad\nfolder/{x.txt, odd\tname}, fine.txt}, /Volumes
+    private static let badFolderTree = BackupTree(entries: [
+        entry(1, "Users"),
+        entry(2, "k"),
+        entry(3, "bad\nfolder"),
+        entry(4, "x.txt", .file, size: 1),
+        entry(4, "odd\tname", .file, size: 1),
+        entry(3, "fine.txt", .file, size: 4),
+        entry(1, "Volumes"),
+    ])
+
+    /// A clean name inside a folder restic's command line can't carry has no box, and says it is the folder above that
+    /// is the trouble and how to restore it anyway (final review I1).
+    @Test func anEntryInsideAFolderThatCantBeTickedHasNoBoxAndSaysWhy() throws {
+        var browser = ready(Self.badFolderTree)
+        let x = try node("/Users/k/bad\nfolder/x.txt", browser)
+        let row = browser.row(x, format: format)
+        #expect(!row.canTick)
+        #expect(row.cantTickReason == RestoreBrowser.folderAboveCantTickReason)
+        #expect(row.cantTickReason
+            == "A folder above this one has a name holding a character restic’s command line can’t carry safely. Tick a folder above that one to restore it.")
+        #expect(row.accessibilityLabel == "x.txt, file, 1 B, can’t be ticked by itself")
+        // A bad name inside the bad folder: its own folder can't be ticked either, so the same advice.
+        #expect(try self.row("/Users/k/bad\nfolder/odd\tname", browser).cantTickReason == RestoreBrowser.folderAboveCantTickReason)
+        // The badly named folder itself: tick the folder it's in.
+        #expect(try self.row("/Users/k/bad\nfolder", browser).cantTickReason == RestoreBrowser.cantTickReason)
+
+        // Ticking it does nothing, so Restore never meets a path it can't carry and blames the number of items.
+        browser.toggle(x)
+        #expect(browser.ticks.isEmpty)
+        #expect(browser.selection(snapshotID: Self.a) == .failure(.nothingTicked))
+        // Ticking the folder above restores it (here as /Users, whose only child it is).
+        browser.toggle(try node("/Users/k", browser))
+        #expect(try self.row("/Users/k/bad\nfolder/x.txt", browser).accessibilityLabel == "x.txt, file, 1 B, restored with its folder")
+        #expect(try browser.selection(snapshotID: Self.a).get().paths == ["/Users"])
+        // Unticking a sibling leaves nothing that can be named: still not "too many items".
+        browser.toggle(try node("/Users/k/fine.txt", browser))
+        #expect(browser.selection(snapshotID: Self.a) == .failure(.nothingTicked))
+    }
+
+    /// A selection restic can't be given for a reason other than its size says so, never "too many items".
+    @Test func aSelectionRefusedForAnotherReasonThanItsSizeHasItsOwnSentence() {
+        #expect(RestoreBrowser.problem(for: .tooManyItems) == .tooManyItems)
+        #expect(RestoreBrowser.problem(for: .patternsTooLong) == .tooManyItems)
+        #expect(RestoreBrowser.problem(for: .notASnapshotID) == .noBackup)
+        #expect(RestoreBrowser.problem(for: .unsafeCharacter) == .unsafeName)
+        #expect(RestoreBrowser.problem(for: .notAPath) == .notRestorable)
+        #expect(RestoreBrowser.problem(for: .inside) == .notRestorable)
+        #expect(RestoreForm.Problem.unsafeName.sentence
+            == "A ticked item’s path holds a character restic’s command line can’t carry safely. Tick a folder above it instead.")
+        #expect(RestoreForm.Problem.notRestorable.sentence
+            == "Restorey can’t make one restore of what’s ticked. Tick a folder above it instead.")
+    }
+
     // MARK: Ticks
 
     @Test func tickingUpdatesTheBoxesAndTheSummary() throws {
@@ -314,6 +368,39 @@ struct RestoreBrowserTests {
         #expect(browser.selection(snapshotID: Self.a) == .failure(.tooManyItems))
     }
 
+    /// Whether Restore can be pressed is asked on every render of the window. Over the item limit it is known from the
+    /// count alone, and otherwise worked out once per change of ticks, never by building every path again (final
+    /// review, Minor 2). The bounds are far above what the check costs and far below what rebuilding costs.
+    @Test(.timeLimit(.minutes(1))) func whetherRestoreCanBePressedIsCheapOnEveryRender() throws {
+        let files = (0..<50_000).map { Self.entry(2, "file \($0)", .file) }
+        var browser = ready(BackupTree(entries: [Self.entry(1, "Big")] + files + [Self.entry(1, "Other")]))
+        browser.toggle(try node("/Big", browser))
+        browser.toggle(try node("/Big/file 0", browser))
+        #expect(browser.ticks.count == 49_999)
+        let clock = ContinuousClock()
+        var refused = 0
+        let overLimit = clock.measure {
+            for _ in 0..<200 where browser.selection(snapshotID: Self.a) == .failure(.tooManyItems) { refused += 1 }
+        }
+        #expect(refused == 200)
+        #expect(overLimit < .milliseconds(500), "\(overLimit)")
+
+        // Within the limit: 1,000 separate items, asked about 2,000 times.
+        var within = ready(BackupTree(entries: [Self.entry(1, "Big")]
+            + (0...RestoreSelection.itemLimit).map { Self.entry(2, "file \($0)", .file) } + [Self.entry(1, "Other")]))
+        within.toggle(try node("/Big", within))
+        within.toggle(try node("/Big/file 0", within))
+        #expect(within.ticks.count == RestoreSelection.itemLimit)
+        var made = 0
+        let underLimit = clock.measure {
+            for _ in 0..<2_000 where (try? within.selection(snapshotID: Self.a).get())?.paths.count == RestoreSelection.itemLimit {
+                made += 1
+            }
+        }
+        #expect(made == 2_000)
+        #expect(underLimit < .milliseconds(500), "\(underLimit)")
+    }
+
     @Test func noContentsIsNoSelection() {
         var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
         browser.backupChanged(to: Self.a)
@@ -324,6 +411,24 @@ struct RestoreBrowserTests {
 
     private func progress(_ read: Int, of expected: Int?, id: String = RestoreBrowserTests.a) -> IndexProgress {
         IndexProgress(planID: UUID(), snapshotID: id, read: read, expected: expected)
+    }
+
+    /// Before any backup's contents are asked for, the browser isn't reading: nothing would ever answer it, and the
+    /// window would say "Reading…" for ever (final review: switching to a plan whose chosen backup has the same ID).
+    @Test func aBrowserNotYetAskedForABackupIsNotReading() {
+        var browser = RestoreBrowser(home: Self.home, locale: Self.locale)
+        #expect(browser.snapshotID == nil)
+        if case .reading = browser.contents { Issue.record("A browser no backup was asked for says it is reading") }
+        #expect(browser.progressText(nil) == nil)
+        browser.retry()
+        browser.arrived(Self.treeA, for: Self.a)
+        browser.failed("The repository can’t be reached.", for: Self.a)
+        if case .reading = browser.contents { Issue.record("A browser no backup was asked for says it is reading") }
+        #expect(browser.tree == nil)
+        #expect(browser.unavailableText == nil)
+        // Asked for one, it reads.
+        browser.backupChanged(to: Self.a)
+        #expect(browser.progressText(nil) == "Reading this backup’s contents…")
     }
 
     @Test func theLineWhileTheContentsAreRead() {

@@ -29,28 +29,58 @@ public struct RestoreSelection: Codable, Sendable, Equatable {
         self.init(snapshotID: snapshotID, paths: [path])
     }
 
-    /// Nil for an ID that isn't a full one; for a path that isn't absolute or has an empty, `.` or `..` part, a
-    /// trailing slash or a control character; for a path given twice or one inside another (a folder stands for what
-    /// is in it); and for more than one command carries.
+    /// Nil for anything `checked` refuses.
     public init?(snapshotID: String, paths: [String]) {
-        guard SnapshotEntry.isValidID(snapshotID), paths.count <= Self.itemLimit else { return nil }
+        guard case .success(let checked) = Self.checked(snapshotID: snapshotID, paths: paths) else { return nil }
+        self = checked
+    }
+
+    private init(unchecked snapshotID: String, paths: [String]) {
+        self.snapshotID = snapshotID
+        self.paths = paths
+    }
+
+    /// Why a selection can't be made, so the window says what is true rather than blaming the number of items.
+    public enum Refusal: Error, Sendable, Equatable {
+        /// The ID isn't a full one.
+        case notASnapshotID
+        /// More than `itemLimit` items.
+        case tooManyItems
+        /// A path that isn't absolute, or has an empty, `.` or `..` part or a trailing slash; `/` among several.
+        case notAPath
+        /// A path holding a control character, which restic's command line can't safely carry.
+        case unsafeCharacter
+        /// A path given twice, or one inside another (a folder stands for what is in it).
+        case inside
+        /// More than `patternByteLimit` bytes of patterns.
+        case patternsTooLong
+    }
+
+    /// The selection, or why there is none. The count is checked before anything is walked, so a selection far over the
+    /// limit costs nothing to refuse.
+    public static func checked(snapshotID: String, paths: [String]) -> Result<RestoreSelection, Refusal> {
+        guard SnapshotEntry.isValidID(snapshotID) else { return .failure(.notASnapshotID) }
+        guard paths.count <= itemLimit else { return .failure(.tooManyItems) }
         for path in paths {
-            guard path.hasPrefix("/"), path != "/" else { return nil }
+            guard path.hasPrefix("/"), path != "/" else { return .failure(.notAPath) }
             let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-            guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
-                !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
-            else { return nil }
+            guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return .failure(.notAPath) }
+            guard !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+                return .failure(.unsafeCharacter)
+            }
         }
         // Sorted, a path inside another comes straight after it or after others inside it.
         let sorted = paths.sorted()
         var folder: String?
         for path in sorted {
-            if let folder, path == folder || path.hasPrefix(folder + "/") { return nil }
+            if let folder, path == folder || path.hasPrefix(folder + "/") { return .failure(.inside) }
             folder = path
         }
-        self.snapshotID = snapshotID
-        self.paths = paths
-        guard includePatterns.reduce(0, { $0 + $1.utf8.count }) <= Self.patternByteLimit else { return nil }
+        let selection = RestoreSelection(unchecked: snapshotID, paths: paths)
+        guard selection.includePatterns.reduce(0, { $0 + $1.utf8.count }) <= patternByteLimit else {
+            return .failure(.patternsTooLong)
+        }
+        return .success(selection)
     }
 
     private enum CodingKeys: String, CodingKey { case snapshotID, path, paths }

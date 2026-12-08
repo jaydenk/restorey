@@ -34,30 +34,49 @@ public struct IndexEntry: Sendable, Equatable {
 ///
 /// A home folder is over a million lines, so this is a scanner over the line's bytes, not a decoder: it walks the
 /// top-level keys in whatever order they come, takes `name`, `type`, `path`, `size`, `mtime` and `struct_type`, and
-/// skips every other value. Nil for the snapshot line and for anything that isn't a whole node.
+/// skips every other value.
 public enum LsNode {
+    /// What one line of output is.
+    public enum Line: Sendable, Equatable {
+        /// A node, whole.
+        case entry(IndexEntry)
+        /// A whole object whose `struct_type` is `snapshot`: the line restic prints before the nodes.
+        case snapshot
+        /// Nothing but spaces, tabs and a carriage return.
+        case blank
+        /// Anything else: a node cut short or missing what the tree needs, a value that can't be read, or another kind
+        /// of line restic 0.20 doesn't print.
+        case unreadable
+    }
+
+    /// The entry on a node line. Nil for the snapshot line and for anything that isn't a whole node.
     public static func entry(fromLine line: ArraySlice<UInt8>) -> IndexEntry? {
+        if case .entry(let entry) = read(line) { entry } else { nil }
+    }
+
+    public static func read(_ line: ArraySlice<UInt8>) -> Line {
+        if line.allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) { return .blank }
         var scanner = Scanner(bytes: line)
-        guard scanner.take(UInt8(ascii: "{")) else { return nil }
+        guard scanner.take(UInt8(ascii: "{")) else { return .unreadable }
         var name: String?
         var kind: IndexEntry.Kind?
         var depth: Int?
         var size: Int64 = 0
         var modified: Date?
-        var isNode = false
+        var structType: String?
         scanner.skipSpace()
-        if scanner.take(UInt8(ascii: "}")) { return nil }
+        if scanner.take(UInt8(ascii: "}")) { return .unreadable }
         while true {
-            guard let key = scanner.string() else { return nil }
+            guard let key = scanner.string() else { return .unreadable }
             scanner.skipSpace()
-            guard scanner.take(UInt8(ascii: ":")) else { return nil }
+            guard scanner.take(UInt8(ascii: ":")) else { return .unreadable }
             scanner.skipSpace()
             switch key {
             case "name":
-                guard let value = scanner.string() else { return nil }
+                guard let value = scanner.string() else { return .unreadable }
                 name = value
             case "type":
-                guard let value = scanner.string() else { return nil }
+                guard let value = scanner.string() else { return .unreadable }
                 switch value {
                 case "dir": kind = .folder
                 case "file": kind = .file
@@ -66,30 +85,36 @@ public enum LsNode {
                 }
             case "path":
                 // A name can't hold a slash, so the path's slashes are its depth.
-                guard let value = scanner.string() else { return nil }
+                guard let value = scanner.string() else { return .unreadable }
                 depth = value.utf8.reduce(0) { $1 == UInt8(ascii: "/") ? $0 + 1 : $0 }
             case "size":
-                guard let value = scanner.integer() else { return nil }
+                guard let value = scanner.integer() else { return .unreadable }
                 size = value
             case "mtime":
-                guard let value = scanner.string(), let date = seconds(fromTimestamp: value) else { return nil }
+                guard let value = scanner.string(), let date = seconds(fromTimestamp: value) else { return .unreadable }
                 modified = Date(timeIntervalSince1970: TimeInterval(date))
             case "struct_type":
-                guard let value = scanner.string() else { return nil }
-                isNode = value == "node"
+                guard let value = scanner.string() else { return .unreadable }
+                structType = value
             default:
-                guard scanner.skipValue() else { return nil }
+                guard scanner.skipValue() else { return .unreadable }
             }
             scanner.skipSpace()
             if scanner.take(UInt8(ascii: ",")) {
                 scanner.skipSpace()
                 continue
             }
-            guard scanner.take(UInt8(ascii: "}")) else { return nil }
+            guard scanner.take(UInt8(ascii: "}")) else { return .unreadable }
             break
         }
-        guard isNode, let name, let kind, let depth, depth >= 1, depth <= Int(UInt16.max), let modified else { return nil }
-        return IndexEntry(depth: UInt16(depth), kind: kind, size: kind == .file ? max(size, 0) : 0, modified: modified, name: name)
+        // Only the end of the line says which it was: the keys come in any order.
+        guard scanner.index == line.endIndex || line[scanner.index...].allSatisfy({ $0 == 0x20 || $0 == 0x09 || $0 == 0x0D })
+        else { return .unreadable }
+        if structType == "snapshot" { return .snapshot }
+        guard structType == "node", let name, let kind, let depth, depth >= 1, depth <= Int(UInt16.max), let modified
+        else { return .unreadable }
+        return .entry(IndexEntry(
+            depth: UInt16(depth), kind: kind, size: kind == .file ? max(size, 0) : 0, modified: modified, name: name))
     }
 
     /// Seconds since 1970 for restic's timestamp (`2026-12-08T14:05:58.46042782+10:30`, or with `Z`), by arithmetic:

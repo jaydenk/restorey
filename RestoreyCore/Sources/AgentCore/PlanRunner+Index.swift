@@ -12,8 +12,10 @@ import Synchronization
 /// - One read at a time across the agent. The window's request comes first: it stops a read the "keep new backups
 ///   ready" setting started for another backup, and that one is read afterwards. Closing the window stops only the
 ///   window's read.
-/// - Not a run of the plan and never recorded. Registered with the state while restic runs, so a drain waits for it
-///   and a delete of the plan stops it; the plan's listings go with the plan.
+/// - Not a run of the plan and never recorded. Its handle is its own (`indexRead`), not among the plan's runs or
+///   measurements, so Pause Backups and Cancel Backup leave it alone; the system stop (`interruptAll`) and a delete of
+///   the plan (`stopIndexing`) stop it. Registered with the state while restic runs, so a drain and a delete wait for
+///   it; the plan's listings go with the plan.
 /// - The file is whole or absent: written under a temporary name and renamed only when restic exited 0.
 /// - Encrypted (owner, 8 Dec 2026) with the plan's listing key, which the agent makes, keeps in the Keychain and
 ///   alone uses: only the agent opens a listing, and the window gets its compressed contents (`loadIndex`).
@@ -31,6 +33,7 @@ extension PlanRunner {
         var requester: IndexRequester
         /// The setting wants this backup read too, so a window that stops or closes puts it back in the queue.
         var wantedBySetting: Bool
+        /// The read's only registration: reached by the window's Cancel and close, the system stop and a delete.
         var handle: RunHandle
         /// Clears `indexRead` itself before it ends, so whoever sees it finished finds the slot free.
         var task: Task<Result<Void, AgentError>, Never>
@@ -163,6 +166,13 @@ extension PlanRunner {
         await process.interrupt(.cancel, killAfter: deps.interruptGracePeriod)
     }
 
+    /// Stops the plan's read, if one is under way; the caller waits for it through the state's registration.
+    /// `AgentState.deletePlan` is the way in.
+    func stopIndexing(planID: UUID) async {
+        guard let current = indexRead, current.request.planID == planID else { return }
+        await stop(current)
+    }
+
     /// Stops any read and forgets the ones waiting, then waits for the read to end. For Clear.
     func stopAllIndexing() async {
         settingIndexQueue.removeAll()
@@ -234,8 +244,6 @@ extension PlanRunner {
 
     private func readIndex(_ request: IndexRequest, handle: RunHandle) async -> Result<Void, AgentError> {
         let planID = request.planID
-        measurementHandles[planID, default: []].append(handle)
-        defer { measurementEnded(planID: planID, handle: handle) }
         let session: RunSession
         switch await actionSession(planID: planID) {
         case .failure(let error): return .failure(error)
@@ -309,6 +317,8 @@ final class IndexSink: @unchecked Sendable {
     private let writer: SnapshotIndexWriter
     private let progress: @Sendable (Int) -> Void
     private var read = 0
+    /// A line other than a blank one has come: only the first may be restic's snapshot line.
+    private var pastFirstLine = false
     private(set) var failed = false
 
     /// How often progress is reported, in entries.
@@ -319,8 +329,27 @@ final class IndexSink: @unchecked Sendable {
         self.progress = progress
     }
 
+    /// Writes a node's entry. restic 0.20.0 prints the snapshot line first, then only node lines (its own `ls --json`
+    /// fixture, `ls.ndjson`); the drain hands on an empty last line when the output ends with a newline. Those are
+    /// skipped. Any other line fails the read rather than being dropped: the tree is built from each entry's depth, so a
+    /// node missing would file everything after it at that depth under the wrong folder, in a listing that still opened
+    /// as whole.
     func consume(_ line: ArraySlice<UInt8>) {
-        guard !failed, let entry = LsNode.entry(fromLine: line) else { return }
+        guard !failed else { return }
+        let entry: IndexEntry
+        switch LsNode.read(line) {
+        case .blank:
+            return
+        case .snapshot where !pastFirstLine:
+            pastFirstLine = true
+            return
+        case .snapshot, .unreadable:
+            failed = true
+            return
+        case .entry(let node):
+            pastFirstLine = true
+            entry = node
+        }
         do {
             try writer.append(entry)
             read += 1

@@ -309,6 +309,59 @@ struct IndexRunnerTests {
         #expect(listings(f).isEmpty)
     }
 
+    /// A read isn't a run of the plan: Pause Backups and Cancel Backup are about backups and leave it alone, and Cancel
+    /// Backup with only a read under way has nothing to cancel (final review I2).
+    @Test func pauseBackupsAndCancelBackupLeaveARead() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let reading = Task { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+
+        let cancelled = try await f.state.cancel(f.planID)
+        #expect(cancelled.outcome == .nothingToCancel)
+        _ = try await f.state.pause(f.planID, for: .oneHour)
+        #expect(await f.runner.indexRead?.handle.intent == nil)
+        release(go)
+
+        try await reading.value
+        #expect(listings(f) == ["\(id).listing"])
+    }
+
+    /// The system stopping the agent still stops a read, and a drain still waits for one.
+    @Test func theSystemStopStopsAReadAndADrainWaitsForOne() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let first = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let stopped = Task { try await f.runner.indexSnapshot(request(f, first), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+        await f.runner.interruptAll(.systemStop, killAfter: .seconds(5))
+        #expect(await stopAsked(f, first))
+        release(go)
+        await #expect(throws: AgentError.self) { try await stopped.value }
+        #expect(listings(f).isEmpty)
+
+        try FileManager.default.removeItem(at: go)
+        let again = Task { try await f.runner.indexSnapshot(request(f, first), for: .window) }
+        #expect(await eventually { await reading(f, first) })
+        let drained = Locked(false)
+        let drain = Task {
+            let flushed = await f.state.prepareForRestart()
+            drained.mutate { $0 = true }
+            return flushed
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!drained.value)
+        release(go)
+        try await again.value
+        _ = await drain.value
+        #expect(drained.value)
+    }
+
     @Test func clearStopsAReadAndRemovesTheListingsAndTheCacheLineCountsThem() async throws {
         let f = try await fixture()
         defer { f.remove() }

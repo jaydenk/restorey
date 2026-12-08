@@ -119,6 +119,23 @@ struct RestoreSelectionTests {
         #expect(several(heavy) == nil)
     }
 
+    /// The check says why it refused, so the window can say what is true rather than blame the number of items.
+    @Test func aRefusalSaysWhy() {
+        func refusal(_ paths: [String], id: String = RestoreSelectionTests.id) -> RestoreSelection.Refusal? {
+            if case .failure(let refusal) = RestoreSelection.checked(snapshotID: id, paths: paths) { refusal } else { nil }
+        }
+        #expect(refusal(["/a"], id: "latest") == .notASnapshotID)
+        #expect(refusal((0...RestoreSelection.itemLimit).map { "/a/f\($0)" }) == .tooManyItems)
+        #expect(refusal(["/a/../b"]) == .notAPath)
+        #expect(refusal(["/"]) == .notAPath)
+        #expect(refusal(["/a/bad\nfolder/x.txt"]) == .unsafeCharacter)
+        #expect(refusal(["/a/x", "/a/x/y"]) == .inside)
+        let long = String(repeating: "n", count: 250)
+        #expect(refusal((0..<(RestoreSelection.patternByteLimit / 250 + 2)).map { "/a/\($0)\(long)" }) == .patternsTooLong)
+        #expect(refusal(["/a/x", "/a/y"]) == nil)
+        #expect((try? RestoreSelection.checked(snapshotID: Self.id, paths: ["/a/x"]).get()) == RestoreSelection(snapshotID: Self.id, path: "/a/x"))
+    }
+
     @Test func severalItemsRoundTripAndOneItemKeepsItsOldShape() throws {
         let selection = try #require(several(["/a/b/x", "/a/c/y"]))
         let data = try JSONEncoder().encode(selection)

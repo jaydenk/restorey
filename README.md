@@ -1789,16 +1789,18 @@ listing: the name, kind, size and modified time of every entry, compressed, abou
 `~/Library/Caches/<id root>/listings/<plan ID>/<snapshot ID>.listing` (mode 0600 in a 0700 folder), beside
 restic's cache rather than in it. A listing is never logged or put in a diagnostic report (a restore's log names only the items it was asked for). A listing is written under a temporary name and put in place only when restic has
 listed the whole backup, so a half-read one is never shown; one that is damaged or from another version is deleted
-and read again. Listings go when their backup is tidied away, when their plan is deleted, and, least recently opened
-first, while all of them together pass 2 GB. One backup's contents are read at a time; the window's request comes
+and read again. Listings of backups that have since been tidied away go the next time Restore Files fetches the
+plan's list of backups (not when the backup is forgotten: with the window never opened they stay until the 2 GB limit
+below reaches them); a plan's listings go when the plan is deleted; and, least recently opened first, listings go while
+all of them together pass 2 GB. One backup's contents are read at a time; the window's request comes
 first, and closing the window stops a read it asked for. Deleting a listing costs only reading the backup again.
 
 The listings are encrypted, since they name everything you backed up, things since deleted included, where restic's
 own cache and the repository are already encrypted: AES-256-GCM (CryptoKit), in 1 MiB chunks, under a key made for
 each file (HKDF-SHA256) from a 256-bit key per plan kept in the Keychain with the plan's other secrets. A file that is
 cut short, reordered, altered or copied from another backup or plan fails to open, and is read again. Only the
-background process opens a listing: the app asks it for a backup's contents and gets them back, and the key never
-reaches the app. The key isn't in the recovery kit (a lost key costs only reading the backups again) and goes with
+background process opens a listing: the app asks it for a backup's contents and gets them back, and never reads the
+key itself (though it could: the app and the background process share a Keychain access group). The key isn't in the recovery kit (a lost key costs only reading the backups again) and goes with
 the plan. Encryption doesn't protect the listings from a program that can read Restorey's Keychain items (Restorey
 itself, or code running inside it), nor the names in the app's memory while the window shows them.
 

@@ -39,6 +39,34 @@ struct LsNodeTests {
         #expect(entry(fifo) == IndexEntry(depth: 3, kind: .other, size: 0, modified: Date(timeIntervalSince1970: 1_767_225_600), name: "pipe"))
     }
 
+    /// What each line is, so the read can skip only what restic prints besides nodes (the snapshot line, first) and fail
+    /// on a node it can't read rather than drop it and file what follows under the wrong folder (final review).
+    @Test func eachLineIsANodeTheSnapshotLineBlankOrUnreadable() throws {
+        func kind(_ line: String) -> String {
+            switch LsNode.read(Array(line.utf8)[...]) {
+            case .entry: "entry"
+            case .snapshot: "snapshot"
+            case .blank: "blank"
+            case .unreadable: "unreadable"
+            }
+        }
+        let lines = try Fixtures.lines("ls.ndjson")
+        #expect(kind(lines[0]) == "snapshot")
+        #expect(lines.dropFirst().map(kind).allSatisfy { $0 == "entry" })
+        #expect(kind("") == "blank")
+        #expect(kind(" \t\r") == "blank")
+        #expect(kind(#"{"message_type":"snapshot","struct_type":"snapshot","paths":["/a"]}"#) == "snapshot")
+        // A node cut short, missing what the tree needs, or with a value that can't be read.
+        let node = lines[3]
+        #expect(kind(String(node.prefix(node.count / 2))) == "unreadable")
+        #expect(kind(#"{"name":"a","type":"file","struct_type":"node"}"#) == "unreadable")
+        #expect(kind(#"{"name":"a","type":"file","path":"/a","mtime":"yesterday","struct_type":"node"}"#) == "unreadable")
+        // Anything else that isn't the snapshot line is no more readable than a broken node.
+        #expect(kind("not json") == "unreadable")
+        #expect(kind(#"{"message_type":"summary"}"#) == "unreadable")
+        #expect(kind(String(lines[0].prefix(40))) == "unreadable")
+    }
+
     @Test(arguments: [
         "", "[]", "not json", #"{"name":"a","type":"file""#, #"{"message_type":"snapshot","struct_type":"snapshot","paths":["/a"]}"#,
         #"{"name":"a","type":"file","struct_type":"node"}"#, #"{"type":"file","path":"/a","struct_type":"node"}"#,
