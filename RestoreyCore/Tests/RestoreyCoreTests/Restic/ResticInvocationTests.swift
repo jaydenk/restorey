@@ -775,4 +775,18 @@ struct ResticInvocationTests {
             #expect(!args.contains { $0 == flag || $0.hasPrefix(flag + "=") }, "\(flag)")
         }
     }
+
+    /// The Restore Files list reads beside whatever else runs (owner, 8 Dec 2026): no lock, so it never waits for or
+    /// fails on another client's. Only that listing: adopting a repository lists with restic's ordinary lock.
+    @Test func theRestoreListTakesNoLock() {
+        var context = Self.context
+        context.snapshotsWithoutLock = true
+        let args = inv(.snapshots(allHosts: false), nil, context).arguments
+        #expect(args == ["snapshots", "--json", "--cache-dir", Self.cache, "--no-lock", "--host=pepper"])
+        #expect(!inv(.snapshots(allHosts: false)).arguments.contains("--no-lock"))
+        // Nothing but a listing reads the flag.
+        for op in [ResticOperation.backup, .forget(dryRun: false), .prune, .check, .unlock, .stats] {
+            #expect(!inv(op, nil, context).arguments.contains("--no-lock"), "\(op)")
+        }
+    }
 }

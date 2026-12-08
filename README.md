@@ -1754,8 +1754,11 @@ has no Restorey tag and was made no later than the moment the plan adopted the r
 newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID
 (`restic restore <id> --target ~/Restored`), so "latest" never quietly means a backup another install made under the
 same label; a fourth command restores one folder from it (`--include`, with a path you replace), which arrives
-inside `Restored` at its full path. The list comes from the repository when the window opens: it waits its turn behind
-a backup that is running, asks for no password, and changes and records nothing. Until it arrives, and when it can't be
+inside `Restored` at its full path. The list comes from the repository when the window opens, in a few seconds, whatever else is running: it reads without taking the repository's lock, so it
+doesn't wait for a backup, asks for no password, and changes and records nothing. A list the window has already had
+for the plan shows at once, with "Checking for newer backups…" while the fresh one is read; if that can't be had, the
+earlier list stays and says so. A backup tidied away in the moment between the list and a restore fails with restic's
+sentence, and the next list drops it. Until it arrives, and when it can't be
 had (the repository can't be reached, there are no snapshots yet, or the background process is winding down for an
 update), a sentence says why and the commands are the kit's three, restoring the latest. Only an ID in restic's own
 form (64 characters of `0-9a-f`) is ever put into a command. Passwords and keys show as dots. "Show Passwords and Keys" shows them and keeps them shown (the button

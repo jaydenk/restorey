@@ -109,14 +109,15 @@ struct RestoreSnapshotListTests {
     }
 
     /// A choice that the newer list no longer holds (tidied away since) can't stand: the first choice is made again.
-    /// A failure after a list leaves nothing chosen.
+    /// A failure after a list keeps the list and its choice (owner, 8 Dec 2026: the list from earlier stays usable).
     @Test func aSecondAnswerWithoutTheChosenBackupChoosesAgain() {
         var list = Self.listed([Self.entry("a", .thisPlan), Self.entry("b", .thisPlan, minutesEarlier: 60)])
         list.select(Self.id("b"))
         list.arrived(.list(SnapshotListReply(entries: [Self.entry("a", .thisPlan)])), for: Self.planID)
         #expect(list.selectedID == Self.id("a"))
         list.arrived(.failed("Restorey’s background process isn’t answering."), for: Self.planID)
-        #expect(list.selectedID == nil)
+        #expect(list.selectedID == Self.id("a"))
+        #expect(list.refreshProblem != nil)
     }
 
     @Test func selectingAnUnknownIDChangesNothing() {
@@ -158,8 +159,54 @@ struct RestoreSnapshotListTests {
     }
 
     @Test func theWordsWhileFetching() {
-        #expect(RestoreSnapshotList.fetchingText(backupRunning: false) == "Listing this plan’s backups…")
-        #expect(RestoreSnapshotList.fetchingText(backupRunning: true)
-            == "Listing this plan’s backups… The list follows the backup that’s running.")
+        // The list no longer waits for a backup (owner, 8 Dec 2026), so it says the same whatever is running.
+        #expect(RestoreSnapshotList.fetchingText == "Listing this plan’s backups…")
+    }
+
+    // MARK: The list kept from last time (owner, 8 Dec 2026)
+
+    @Test func aListKeptFromLastTimeShowsAtOnceAndIsMarkedAsBeingChecked() {
+        let kept = SnapshotListReply(entries: [Self.entry("a", .thisPlan), Self.entry("b", .other, minutesEarlier: 5)])
+        let list = RestoreSnapshotList(planID: Self.planID, kept: kept)
+        #expect(list.state == .listed(kept.entries))
+        #expect(list.selectedID == Self.id("a"))
+        #expect(list.refreshing)
+        #expect(list.refreshProblem == nil)
+        // With nothing kept, or an empty list kept, it fetches as before.
+        #expect(RestoreSnapshotList(planID: Self.planID, kept: nil).state == .fetching)
+        #expect(!RestoreSnapshotList(planID: Self.planID, kept: nil).refreshing)
+        #expect(RestoreSnapshotList(planID: Self.planID, kept: SnapshotListReply(entries: [])).state == .fetching)
+    }
+
+    @Test func theFreshListReplacesTheKeptOneAndKeepsTheChoice() {
+        var list = RestoreSnapshotList(
+            planID: Self.planID, kept: SnapshotListReply(entries: [Self.entry("a", .thisPlan), Self.entry("b", .other, minutesEarlier: 5)]))
+        list.select(Self.id("b"))
+        let fresh = [Self.entry("c", .thisPlan, minutesEarlier: -5), Self.entry("a", .thisPlan), Self.entry("b", .other, minutesEarlier: 5)]
+        list.arrived(.list(SnapshotListReply(entries: fresh)), for: Self.planID)
+        #expect(list.state == .listed(fresh))
+        #expect(list.selectedID == Self.id("b"))
+        #expect(!list.refreshing && list.refreshProblem == nil)
+    }
+
+    @Test func aRefreshThatFailsKeepsTheListAndSaysSo() {
+        let kept = SnapshotListReply(entries: [Self.entry("a", .thisPlan)])
+        var list = RestoreSnapshotList(planID: Self.planID, kept: kept)
+        list.arrived(.failed("Restorey couldn’t reach its background process."), for: Self.planID)
+        #expect(list.state == .listed(kept.entries))
+        #expect(list.selectedID == Self.id("a"))
+        #expect(!list.refreshing)
+        #expect(list.refreshProblem
+            == "This list is from earlier and couldn’t be checked: Restorey couldn’t reach its background process.")
+        // A later answer clears it.
+        list.arrived(.list(kept), for: Self.planID)
+        #expect(list.refreshProblem == nil)
+    }
+
+    @Test func aFreshListThatIsEmptyReplacesTheKeptOne() {
+        var list = RestoreSnapshotList(planID: Self.planID, kept: SnapshotListReply(entries: [Self.entry("a", .thisPlan)]))
+        list.arrived(.list(SnapshotListReply(entries: [])), for: Self.planID)
+        #expect(list.state == .unavailable(RestoreSnapshotList.emptyText))
+        #expect(list.selectedID == nil)
     }
 }

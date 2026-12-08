@@ -56,6 +56,9 @@ public struct ResticContext: Sendable {
     /// percentage, and those are known closely enough from last time (`BackupStatus.estimated`). Nil for a first
     /// backup, which keeps the scanner.
     public var backupEstimate: BackupSize?
+    /// The Restore Files list (`PlanRunner.listSnapshots`): `snapshots` with `--no-lock`, so it reads beside a backup
+    /// or any other client without waiting for, or failing on, a lock. Only `snapshots` reads it.
+    public var snapshotsWithoutLock = false
     /// The new, empty folder a restore writes into (`--target`), made by the runner. Only `restore` reads it.
     public var restoreTarget: URL?
 
@@ -303,7 +306,7 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         // Joined with `=`, like every value that isn't a number of the builder's own.
         if let subset = context.checkReadDataSubset { args.append("--read-data-subset=\(subset)") }
     case .snapshots(let allHosts):
-        args = ["snapshots"] + common(context)
+        args = ["snapshots"] + common(context) + (context.snapshotsWithoutLock ? ["--no-lock"] : [])
         if !allHosts { args.append("--host=\(plan.hostLabel)") }
     case .unlock:
         args = ["unlock"] + common(context)

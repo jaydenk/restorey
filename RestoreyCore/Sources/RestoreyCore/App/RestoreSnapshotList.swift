@@ -25,8 +25,23 @@ public struct RestoreSnapshotList: Sendable, Equatable {
     /// The chosen snapshot's ID, one of the listed. Nil unless listed.
     public private(set) var selectedID: String?
 
+    /// A list kept from last time is shown while the fresh one is fetched (`init(planID:kept:)`).
+    public private(set) var refreshing = false
+    /// Why the list shown, kept from last time, couldn't be checked against the repository. Nil once it has been.
+    public private(set) var refreshProblem: String?
+
     public init(planID: UUID) {
         self.planID = planID
+    }
+
+    /// With the list the window last had for this plan, shown at once and chosen from as usual while the fresh one is
+    /// fetched: a row may be of a backup tidied away since, and the fresh list then drops it. Nothing kept, or an
+    /// empty list, fetches as a new list does.
+    public init(planID: UUID, kept: SnapshotListReply?) {
+        self.planID = planID
+        guard let kept, !kept.entries.isEmpty else { return }
+        arrived(.list(kept), for: planID)
+        refreshing = true
     }
 
     /// The answer to the request made for `planID`. Ignored when this list is another plan's: the plan shown changed
@@ -35,6 +50,13 @@ public struct RestoreSnapshotList: Sendable, Equatable {
     /// as the newer list still holds it.
     public mutating func arrived(_ answer: Answer, for planID: UUID) {
         guard planID == self.planID else { return }
+        refreshing = false
+        refreshProblem = nil
+        // The fresh list couldn't be had: the one kept from last time stays, said to be from earlier.
+        if case .failed(let sentence) = answer, case .listed = state {
+            refreshProblem = "This list is from earlier and couldn’t be checked: \(sentence)"
+            return
+        }
         let kept = selectedID
         selectedID = nil
         switch answer {
@@ -98,10 +120,8 @@ public struct RestoreSnapshotList: Sendable, Equatable {
 
     // MARK: Words
 
-    /// The line under the heading while the list is fetched. It waits its turn behind a backup, which can be minutes.
-    public static func fetchingText(backupRunning: Bool) -> String {
-        "Listing this plan’s backups…" + (backupRunning ? " The list follows the backup that’s running." : "")
-    }
+    /// The line under the heading while the list is fetched. It takes a few seconds whatever else is running.
+    public static let fetchingText = "Listing this plan’s backups…"
 
     public static let emptyText = "This repository has no backups from this Mac yet, so there’s nothing to choose."
 

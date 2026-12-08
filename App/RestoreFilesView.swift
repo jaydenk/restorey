@@ -199,7 +199,7 @@ struct RestoreFilesView: View {
             case .fetching:
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(RestoreSnapshotList.fetchingText(backupRunning: model.backupRunning)).explanatoryNote()
+                    Text(RestoreSnapshotList.fetchingText).explanatoryNote()
                 }
             case .listed:
                 List(selection: Binding(
@@ -221,6 +221,15 @@ struct RestoreFilesView: View {
                 .alternatingRowBackgrounds()
                 // About eight rows; longer lists scroll.
                 .frame(height: 196)
+                // The list kept from last time shows at once; the fresh one follows in a few seconds.
+                if model.snapshots.refreshing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking for newer backups…").explanatoryNote()
+                    }
+                } else if let problem = model.snapshots.refreshProblem {
+                    SeverityText(problem, severity: .warning)
+                }
             case .unavailable(let sentence):
                 Text(sentence).explanatoryNote()
             }

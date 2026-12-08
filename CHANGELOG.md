@@ -21,6 +21,8 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Changed
 
+- The list of backups in Restore Files no longer waits for a running backup: it arrives in a few seconds whatever
+  else is running, and a list the window has already had shows at once while it is checked for newer backups.
 - The restic commands in Restore Files are under "Show restic Commands". They, and the recovery kit, are unchanged.
 
 ### Fixed

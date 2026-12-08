@@ -80,6 +80,34 @@ struct SnapshotListRunnerTests {
         #expect(f.lockFiles().isEmpty)
     }
 
+    /// The list doesn't wait its turn behind a backup or anything else in the repository's queue (owner, 8 Dec 2026):
+    /// it takes no lock, so it reads beside whatever is running.
+    @Test func theListArrivesWhileTheRepositorysQueueIsHeld() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try f.write("a.txt", "a")
+        try await snapshot(f, hour: 9)
+        // The queue is held, as by a backup that is running.
+        let gate = Gate()
+        let entered = Gate()
+        let key = RepositoryQueues.key(for: await f.plan().repository)
+        let queues = f.dependencies.queues
+        let held = Task {
+            await queues.run(repository: key) {
+                entered.open()
+                await gate.wait()
+            }
+        }
+        await entered.wait()
+        defer { gate.open() }
+        let reply = try await f.state.listSnapshots(f.planID)
+
+        #expect(reply.entries.count == 1)
+        #expect(f.lockFiles().isEmpty)
+        gate.open()
+        await held.value
+    }
+
     @Test func listingIsRefusedWhileDrainingAndForAnUnknownPlan() async throws {
         let f = try await fixture()
         defer { f.remove() }

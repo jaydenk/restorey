@@ -222,9 +222,12 @@ final class AgentService: NSObject, AgentXPC, Sendable {
 
     func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         respond(reply, "listSnapshots") { [state, log] in
+            let asked = ContinuousClock.now
             let list = try await state.listSnapshots(try Self.planID(planID))
-            // The count only: the IDs and folders are in the reply.
-            log.info("Listed \(list.entries.count) snapshots for plan \(planID) for the app’s Restore Files window")
+            let seconds = (ContinuousClock.now - asked) / .seconds(1)
+            // The count and how long it took only: the IDs and folders are in the reply.
+            log.info(
+                "Listed \(list.entries.count) snapshots for plan \(planID) for the app’s Restore Files window in \(String(format: "%.1f", seconds)) s")
             return list
         }
     }

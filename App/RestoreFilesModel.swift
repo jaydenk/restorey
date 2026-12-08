@@ -19,7 +19,7 @@ final class RestoreFilesModel {
             guard planID != oldValue else { return }
             dropSecrets()
             // A list being fetched for the plan shown before answers for that plan, and is ignored.
-            snapshots = RestoreSnapshotList(planID: planID)
+            snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
             restoreProblem = nil
         }
     }
@@ -53,9 +53,14 @@ final class RestoreFilesModel {
     /// The window's key state, fed by `OptionKeyMonitor`, for the reveal's wait.
     @ObservationIgnored private let keyWaiter = KeyWaiter()
 
-    init(planID: UUID, supervisor: AgentSupervisor) {
+    /// The lists the window has had, kept for as long as the app runs: reopening the window, or coming back to a
+    /// plan, shows its list at once while the fresh one is fetched.
+    @ObservationIgnored private let listCache: SnapshotListCache
+
+    init(planID: UUID, supervisor: AgentSupervisor, listCache: SnapshotListCache) {
         self.planID = planID
-        self.snapshots = RestoreSnapshotList(planID: planID)
+        self.listCache = listCache
+        self.snapshots = RestoreSnapshotList(planID: planID, kept: listCache.lists[planID])
         self.supervisor = supervisor
     }
 
@@ -180,7 +185,9 @@ final class RestoreFilesModel {
         let asked = planID
         guard plan != nil else { return }
         switch await supervisor.connection.listSnapshots(asked) {
-        case .success(let reply): snapshots.arrived(.list(reply), for: asked)
+        case .success(let reply):
+            listCache.lists[asked] = reply
+            snapshots.arrived(.list(reply), for: asked)
         case .failure(let error): snapshots.arrived(.failed(FormValidation.sentence(error.description)), for: asked)
         }
     }
@@ -337,4 +344,11 @@ final class RestoreFilesModel {
         declined = false
         reveal.reset()
     }
+}
+
+/// Each plan's list of backups as the Restore Files window last had it. In memory only: it holds snapshot IDs, times
+/// and folder paths, no secret, and a list from before the app last started is fetched afresh.
+@MainActor
+final class SnapshotListCache {
+    var lists: [UUID: SnapshotListReply] = [:]
 }
