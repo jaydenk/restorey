@@ -795,7 +795,7 @@ struct SchedulerCoreTests {
         var history = Self.history(attempted: 60, before: now, latest: .skipped(.noNetwork), planID: offline.id)
         let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
         history.record(RunRecord(
-            id: UUID(), planID: offline.id, operation: .restore(selection), trigger: .manual,
+            id: UUID(), planID: offline.id, operation: .restore(selection.items), trigger: .manual,
             startedAt: now.addingTimeInterval(-30), endedAt: now.addingTimeInterval(-20), outcome: .success(snapshotID: nil),
             summary: nil, logFile: ""))
         await w.runner.set([(offline, history)])

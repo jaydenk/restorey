@@ -70,12 +70,12 @@ extension AgentState {
 
     /// Registers a restore from the app, waiting its turn. Refused while draining, in the config-error state, for an
     /// unknown plan, one being deleted, and one already restoring. Every successful call is paired with `endRestore`.
-    func beginRestore(planID: UUID, selection: RestoreSelection) throws {
+    func beginRestore(planID: UUID, items: RestoreItems) throws {
         try requireRunnable(planID)
         let plan = try requirePlan(planID)
         guard !deleting.contains(planID) else { throw AgentError.planDeleting(name: plan.name) }
         guard restoring[planID] == nil else { throw AgentError.operationFailed(Self.alreadyRestoring(plan)) }
-        restoring[planID] = RestoreState(selection: selection, startedAt: now(), waiting: true)
+        restoring[planID] = RestoreState(items: items, startedAt: now(), waiting: true)
         pushStatus(deliveringAlerts: false)
     }
 

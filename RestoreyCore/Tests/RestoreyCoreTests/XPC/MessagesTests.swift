@@ -464,14 +464,14 @@ struct MessagesTests {
 
     private static let selection = RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: "/a/b")!
     private static let report = RestoreReport(
-        selection: selection, snapshotTime: now, destination: "/Users/me/Downloads/Restored b", startedAt: now,
+        items: selection.items, snapshotTime: now, destination: "/Users/me/Downloads/Restored b", startedAt: now,
         endedAt: now.addingTimeInterval(5), ending: .restored(items: 3, bytes: 10))
 
     @Test func aPlansRestoreRoundTrips() throws {
         var plan = PlanStatus(plan: Self.plan(), phase: .idle, lastRecord: nil, nextRunAt: nil, alerts: [])
         #expect(plan.restore == nil && plan.lastRestore == nil)
         plan.restore = RestoreState(
-            selection: Self.selection, startedAt: Self.now, waiting: false,
+            items: Self.selection.items, startedAt: Self.now, waiting: false,
             progress: RestoreStatus(percentDone: 0.5, totalFiles: 4, filesRestored: 2, totalBytes: 10, bytesRestored: 5))
         plan.lastRestore = Self.report
         let data = try XPCCoding.encode(plan)

@@ -75,7 +75,7 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
     ///   - failureSentence: what to say for a failure that isn't one of the cases above.
     public static func read(
         outcome: RunOutcome, summary: RestoreSummary?, errors: [ResticItemError], droppedErrors: Int,
-        exitErrorMessage: String?, selection: RestoreSelection, failureSentence: String
+        exitErrorMessage: String?, selection: RestoreSelection, missing: [String] = [], failureSentence: String
     ) -> RestoreEnding {
         switch outcome {
         case .cancelled: return .cancelled
@@ -93,7 +93,22 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
                 more += 1
             }
         }
+        // An item restic was asked for and didn't bring back, without a word: an `--include` that matches nothing is
+        // no error to restic. The runner looks for each one afterwards (`RestoreFolder.missing`).
+        if case .success = outcome {
+            for path in missing where seen.insert("missing:" + path).inserted {
+                if failed.count < failedItemLimit {
+                    failed.append(RestoreFailedItem(path: path, message: notInBackup))
+                } else {
+                    more += 1
+                }
+            }
+        }
         if !failed.isEmpty {
+            // Nothing arrived at all and nothing but absences to report: the plain "nothing there".
+            if case .success = outcome, (summary?.filesRestored ?? 0) == 0, failed.allSatisfy({ $0.message == notInBackup }) {
+                return .nothingThere
+            }
             return .withFailures(items: summary?.filesRestored ?? 0, failed: failed, more: more + droppedErrors)
         }
         switch outcome {
@@ -108,10 +123,13 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
         }
     }
 
+    /// What a failed item says when restic was asked for it and the backup didn't hold it.
+    public static let notInBackup = "Not in this backup"
+
     /// restic 0.20.0 names an item relative to the folder it was given (`<id>:<folder>`), with a leading slash.
     private static func fullPath(of item: String, in selection: RestoreSelection) -> String {
-        guard let subfolder = selection.subfolder, subfolder != "/" else { return item }
-        return subfolder + item
+        guard let folder = selection.sharedFolder, folder != "/" else { return item }
+        return folder + item
     }
 
     /// restic 0.20.0's two messages for a folder it can't follow to (`path <p>: not found`, `path <p>: not a
@@ -125,7 +143,7 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
 /// A restore that has ended: what was asked, where it went and how it ended. Kept in the plan's history
 /// (`PlanRunHistory.lastRestore`) until the plan's next restore starts, so the window can show it later.
 public struct RestoreReport: Codable, Sendable, Equatable {
-    public var selection: RestoreSelection
+    public var items: RestoreItems
     public var snapshotTime: Date
     /// The folder as it is now named. Nil when it was removed, or never made.
     public var destination: String?
@@ -134,10 +152,10 @@ public struct RestoreReport: Codable, Sendable, Equatable {
     public var ending: RestoreEnding
 
     public init(
-        selection: RestoreSelection, snapshotTime: Date, destination: String?, startedAt: Date, endedAt: Date,
+        items: RestoreItems, snapshotTime: Date, destination: String?, startedAt: Date, endedAt: Date,
         ending: RestoreEnding
     ) {
-        self.selection = selection
+        self.items = items
         self.snapshotTime = snapshotTime
         self.destination = destination
         self.startedAt = startedAt
@@ -148,15 +166,15 @@ public struct RestoreReport: Codable, Sendable, Equatable {
 
 /// A restore under way, in the plan's status.
 public struct RestoreState: Codable, Sendable, Equatable {
-    public var selection: RestoreSelection
+    public var items: RestoreItems
     public var startedAt: Date
     /// Still waiting its turn in the repository's queue, behind a backup or another repository action.
     public var waiting: Bool
     /// restic's latest progress. Nil until it reports any.
     public var progress: RestoreStatus?
 
-    public init(selection: RestoreSelection, startedAt: Date, waiting: Bool, progress: RestoreStatus? = nil) {
-        self.selection = selection
+    public init(items: RestoreItems, startedAt: Date, waiting: Bool, progress: RestoreStatus? = nil) {
+        self.items = items
         self.startedAt = startedAt
         self.waiting = waiting
         self.progress = progress

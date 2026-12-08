@@ -16,7 +16,7 @@ struct RestoreDestinationTests {
 
     private func name(_ path: String?, plan: String = "Home") -> String {
         RestoreDestination.name(
-            for: RestoreSelection(snapshotID: Self.id, path: path)!, planName: plan, snapshotTime: Self.time,
+            for: RestoreSelection(snapshotID: Self.id, path: path)!.items, planName: plan, snapshotTime: Self.time,
             calendar: Self.calendar, locale: Self.locale)
     }
 
@@ -31,6 +31,13 @@ struct RestoreDestinationTests {
     @Test func charactersAFolderNameCannotHoldBecomeHyphens() {
         #expect(name(nil, plan: "A/B: C") == "Restored A-B- C 7 Dec 2026 at 09.51")
         #expect(name("/a/x:y") == "Restored x-y 7 Dec 2026 at 09.51")
+    }
+
+    @Test func severalItemsAreNamedByHowMany() {
+        let items = RestoreItems(snapshotID: Self.id, sharedFolder: "/a", count: 3, names: ["x", "y", "z"])
+        #expect(RestoreDestination.name(
+            for: items, planName: "Home", snapshotTime: Self.time, calendar: Self.calendar, locale: Self.locale)
+            == "Restored 3 items 7 Dec 2026 at 09.51")
     }
 
     @Test func aLongNameIsCutShort() {

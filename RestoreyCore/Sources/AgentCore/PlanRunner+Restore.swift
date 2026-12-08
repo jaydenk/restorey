@@ -30,7 +30,7 @@ extension PlanRunner {
         let session: RunSession
         do {
             session = try await actionSession(planID: planID).get()
-            try await deps.state.beginRestore(planID: planID, selection: request.selection)
+            try await deps.state.beginRestore(planID: planID, items: request.selection.items)
         } catch {
             if restoreHandles[planID] === handle { restoreHandles[planID] = nil }
             throw error
@@ -61,7 +61,7 @@ extension PlanRunner {
             guard restoresEndedWaiting.insert(key).inserted, let (request, startedAt) = restoreRequests[key] else { return }
             restoreHandles[planID] = nil
             await deps.state.endRestore(planID: planID, report: RestoreReport(
-                selection: request.selection, snapshotTime: request.snapshotTime, destination: nil, startedAt: startedAt,
+                items: request.selection.items, snapshotTime: request.snapshotTime, destination: nil, startedAt: startedAt,
                 endedAt: deps.now(), ending: .cancelled))
             return
         }
@@ -83,7 +83,7 @@ extension PlanRunner {
             await restoreInTurn(request, session: session, handle: handle)
         }
         return RestoreReport(
-            selection: request.selection, snapshotTime: request.snapshotTime, destination: ended.destination?.path,
+            items: request.selection.items, snapshotTime: request.snapshotTime, destination: ended.destination?.path,
             startedAt: startedAt, endedAt: deps.now(), ending: ended.ending)
     }
 
@@ -116,7 +116,7 @@ extension PlanRunner {
     private func runRestore(_ request: RestoreRequest, session: RunSession, handle: RunHandle) async -> RestoreEnded {
         let plan = session.plan
         let name = RestoreDestination.name(
-            for: request.selection, planName: plan.name, snapshotTime: request.snapshotTime, calendar: .current,
+            for: request.selection.items, planName: plan.name, snapshotTime: request.snapshotTime, calendar: .current,
             locale: .current)
         let home = deps.homeDirectory
         // Disk work, so off this actor (`RestoreFolder`).
@@ -134,12 +134,19 @@ extension PlanRunner {
 
         var session = session
         session.context.restoreTarget = target
-        let step = await runStep(.restore(request.selection), trigger: .manual, session: session, handle: handle)
+        session.context.restoreSelection = request.selection
+        let step = await runStep(.restore(request.selection.items), trigger: .manual, session: session, handle: handle)
+        // restic says nothing of an item it was asked for and didn't find, so each is looked for where it should be.
+        var missing: [String] = []
+        if case .success = step.record.outcome, !request.selection.paths.isEmpty {
+            let selection = request.selection
+            missing = await RestoreFolder.offActor { RestoreFolder.missing(selection, in: target) }
+        }
         let termination = step.termination
         let ending = RestoreEnding.read(
             outcome: step.record.outcome, summary: termination?.restoreSummary, errors: termination?.messages ?? [],
             droppedErrors: termination?.droppedErrorCount ?? 0, exitErrorMessage: termination?.exitErrorMessage,
-            selection: request.selection,
+            selection: request.selection, missing: missing,
             failureSentence: Self.restoreFailed(Self.explain(step.record.outcome, stoppedReason: step.stoppedReason)))
         let complete = ending.isComplete
         let destination = await RestoreFolder.offActor { RestoreFolder.settle(target, complete: complete) }

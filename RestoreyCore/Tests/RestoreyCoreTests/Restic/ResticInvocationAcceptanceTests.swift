@@ -352,10 +352,15 @@ import TestSupport
         try "plain".write(to: source.appendingPathComponent("weird.txt"), atomically: true, encoding: .utf8)
         try "i".write(to: source.appendingPathComponent("i"), atomically: true, encoding: .utf8)
         try "x".write(to: source.appendingPathComponent("sub/x"), atomically: true, encoding: .utf8)
+        let extra = dir.appendingPathComponent("source/e")
+        try fm.createDirectory(at: extra, withIntermediateDirectories: true)
+        try "h".write(to: extra.appendingPathComponent("$HOME.txt"), atomically: true, encoding: .utf8)
+        try "t".write(to: extra.appendingPathComponent("trail "), atomically: true, encoding: .utf8)
+        try "other i".write(to: extra.appendingPathComponent("i"), atomically: true, encoding: .utf8)
 
         let plan = Plan.newHotPlan(
             name: "T", repository: .raw(repository: dir.appendingPathComponent("repo").path, environmentNames: []),
-            origin: .created, hostLabel: "testhost", sources: [source.path], exclusions: [], now: Date())
+            origin: .created, hostLabel: "testhost", sources: [source.deletingLastPathComponent().path], exclusions: [], now: Date())
         var context = ResticContext(
             cacheDirectory: dir.appendingPathComponent("cache"), helperExecutable: helper,
             credentialsFile: nil, rawEnvironment: [:], homeDirectory: dir)
@@ -369,10 +374,14 @@ import TestSupport
         let id = try #require(try JSONDecoder().decode([Listed].self, from: Data(listed.stdout.utf8)).first?.id)
 
         func restore(_ path: String?, into name: String) async throws -> URL {
+            try await restoreSeveral(path.map { [$0] } ?? [], into: name)
+        }
+        func restoreSeveral(_ paths: [String], into name: String) async throws -> URL {
             let target = dir.appendingPathComponent(name)
             context.restoreTarget = target
-            let selection = try #require(RestoreSelection(snapshotID: id, path: path))
-            let r = try await run(restic, makeInvocation(.restore(selection), plan: plan, context: context), dir: dir, tag: name)
+            let selection = try #require(RestoreSelection(snapshotID: id, paths: paths))
+            context.restoreSelection = selection
+            let r = try await run(restic, makeInvocation(.restore(selection.items), plan: plan, context: context), dir: dir, tag: name)
             #expect(r.status == 0, "\(name): \(r.stderr)")
             #expect(!r.stderr.contains("unknown flag"), "\(name): \(r.stderr)")
             return target
@@ -387,6 +396,16 @@ import TestSupport
 
         let folder = try await restore(source.appendingPathComponent("sub").path, into: "one-folder")
         #expect(try contents(folder) == ["sub", "sub/x"])
+
+        // Several: each below the folder they share, so two of one name can't collide; names a pattern file would
+        // mangle (`$HOME`, a trailing space) arrive exactly; one the backup doesn't hold is left out without a word.
+        let shared = source.deletingLastPathComponent()
+        let several = try await restoreSeveral(
+            [source.path + "/sub/x", source.path + "/i", shared.path + "/e/$HOME.txt", shared.path + "/e/trail ", shared.path + "/e/i",
+             source.path + "/nope"],
+            into: "several")
+        #expect(try contents(several) == ["d", "d/i", "d/sub", "d/sub/x", "e", "e/$HOME.txt", "e/i", "e/trail "].sorted())
+        #expect(try String(contentsOf: several.appendingPathComponent("e/i"), encoding: .utf8) == "other i")
 
         let everything = try await restore(nil, into: "everything")
         let full = everything.appendingPathComponent(String(source.path.dropFirst()))

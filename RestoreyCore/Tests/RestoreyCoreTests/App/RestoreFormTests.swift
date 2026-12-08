@@ -78,7 +78,7 @@ struct RestoreFormTests {
 
     private func state(waiting: Bool = false, _ progress: RestoreStatus? = nil) -> RestoreState {
         RestoreState(
-            selection: RestoreSelection(snapshotID: Self.id, path: nil)!, startedAt: Date(timeIntervalSince1970: 0),
+            items: RestoreSelection(snapshotID: Self.id, path: nil)!.items, startedAt: Date(timeIntervalSince1970: 0),
             waiting: waiting, progress: progress)
     }
 

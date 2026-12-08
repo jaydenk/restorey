@@ -487,12 +487,14 @@ struct HistoryPresentationTests {
 
     @Test func aRestoreReadsAsWhatItBroughtBack() throws {
         let id = String(repeating: "ab", count: 32)
-        let item = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: "/Users/me/Documents/FabFilter")))
+        let item = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: "/Users/me/Documents/FabFilter")).items)
         let row = Self.row(Self.record(.success(snapshotID: nil), item))
         #expect(row.operation == "Restore")
         #expect(row.outcome == "Restored “FabFilter”")
         #expect(row.kind == .success)
-        let everything = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: nil)))
+        let everything = ResticOperation.restore(try #require(RestoreSelection(snapshotID: id, path: nil)).items)
+        let several = ResticOperation.restore(RestoreItems(snapshotID: id, sharedFolder: "/Users/me", count: 3, names: ["a", "b", "c"]))
+        #expect(Self.row(Self.record(.success(snapshotID: nil), several)).outcome == "Restored 3 items")
         #expect(Self.row(Self.record(.success(snapshotID: nil), everything)).outcome == "Restored everything")
 
         let failed = Self.row(Self.record(.failed(exitCode: 1, reason: "3 items couldn’t be restored"), item))

@@ -236,9 +236,9 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         respond(reply, "restore") { [state, log] in
             let decoded = try Self.decode(RestoreRequest.self, from: request)
             let status = try await state.startRestore(decoded)
-            // Whether a path was given, never the path: it names the user's files.
+            // How many items, never their paths: they name the user's files.
             log.info(
-                "Started a restore for plan \(decoded.planID.uuidString): \(decoded.selection.path == nil ? "everything" : "one item") from snapshot \(decoded.selection.snapshotID.prefix(8))")
+                "Started a restore for plan \(decoded.planID.uuidString): \(decoded.selection.paths.isEmpty ? "everything" : "\(decoded.selection.paths.count) item(s)") from snapshot \(decoded.selection.snapshotID.prefix(8))")
             return status
         }
     }

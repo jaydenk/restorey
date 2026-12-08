@@ -7,10 +7,12 @@ public enum RestoreDestination {
     /// date and time. A Finder name can't hold `:` and a path part can't hold `/`, so the time is written with a
     /// full stop and either character in the name becomes a hyphen. Short enough to take a suffix.
     public static func name(
-        for selection: RestoreSelection, planName: String, snapshotTime: Date, calendar: Calendar, locale: Locale
+        for items: RestoreItems, planName: String, snapshotTime: Date, calendar: Calendar, locale: Locale
     ) -> String {
         let when = DisplayFormat.dateAndTime(snapshotTime, calendar: calendar, locale: locale)
-        var what = (selection.itemName ?? planName).map { "/:".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
+        // One item by its name, everything by the plan's, several by how many.
+        let label = items.count > 1 ? "\(items.count) items" : (items.itemName ?? planName)
+        var what = label.map { "/:".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
         let suffix = " " + when.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "/", with: "-")
         // 255 bytes is the most a name can be; the rest is left for " (incomplete) 99".
         while ("Restored " + what + suffix).utf8.count > 220, !what.isEmpty { what.removeLast() }

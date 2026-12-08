@@ -376,7 +376,7 @@ struct RunStateTests {
 
         let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
         history.lastRestore = RestoreReport(
-            selection: selection, snapshotTime: date(1_800_000_000), destination: nil, startedAt: date(1_800_000_001),
+            items: selection.items, snapshotTime: date(1_800_000_000), destination: nil, startedAt: date(1_800_000_001),
             endedAt: date(1_800_000_002), ending: .nothingThere)
         history.runningRestore = RunningRestore(destination: "/Users/me/Downloads/Restored Home", snapshotTime: date(1_800_000_000))
         let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONEncoder().encode(history))
