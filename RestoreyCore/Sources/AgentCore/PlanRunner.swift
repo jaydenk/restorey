@@ -136,7 +136,7 @@ public actor PlanRunner {
     public func runBackup(planID: UUID, trigger: RunTrigger) async throws -> RunRecord {
         let handle = try await begin(planID, isBackup: true)
         let record = await backup(planID: planID, trigger: trigger, handle: handle)
-        await end(planID, handle)
+        await end(planID, handle, after: record)
         return record
     }
 
@@ -209,7 +209,7 @@ public actor PlanRunner {
         }
         background[planID] = Task {
             let record = await backup(planID: planID, trigger: .manual, handle: handle)
-            await end(planID, handle)
+            await end(planID, handle, after: record)
             return record
         }
         return confirmed.status

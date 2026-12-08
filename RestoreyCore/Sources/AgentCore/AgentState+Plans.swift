@@ -330,6 +330,18 @@ extension AgentState {
         }
     }
 
+    /// Saves the restore settings beside the plans in `config.json` and pushes the status. Turning "Keep new backups
+    /// ready to browse" on reads nothing already backed up: the runner looks at it only as each later backup ends.
+    public func saveRestoreSettings(_ settings: RestoreSettings) async throws -> AgentStatus {
+        try requireMutable()
+        return try await serialisedWrite {
+            var updated = config
+            updated.restore = settings
+            try await saveConfig(updated)
+            return pushStatus()
+        }
+    }
+
     /// Pauses for `length`, after which the plan is due at once, and asks the runner to stop a
     /// run in progress (SIGINT, then SIGKILL; the run ends `.paused`). Allowed while draining.
     public func pause(_ id: UUID, for length: PauseLength) async throws -> AgentStatus {

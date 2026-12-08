@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Settings → General (UI design §6.1, mockup `v0.1-settings.html`): open at login and Full Disk Access with their
 /// fixes, the background agent and its version, the logs folder with Create Diagnostic Report…, restic's cache with
-/// Clear…, and the note shown while the menu bar icon is hidden. The words are `SettingsGeneral`'s. The notifications
-/// permission is in Settings → Notifications.
+/// Clear… and, beside it, "Keep new backups ready to browse", and the note shown while the menu bar icon is hidden. The
+/// words are `SettingsGeneral`'s. The notifications permission is in Settings → Notifications.
 ///
 /// What the user can change elsewhere (Login Items, Full Disk Access in System Settings) is read again whenever
 /// Restorey comes back to the front.
@@ -18,6 +18,11 @@ struct GeneralPane: View {
     @State private var clearingCache = false
     /// The agent's sentence when it refused or failed the last clear, shown under the row.
     @State private var cacheClearError: String?
+    /// What "Keep new backups ready to browse" was set to and not yet saved; nil when it shows what the agent has.
+    @State private var keepReadyWanted: Bool?
+    @State private var savingKeepReady = false
+    /// The agent's sentence when it refused or failed the last save of the switch.
+    @State private var keepReadyError: String?
 
     private var supervisor: AgentSupervisor { context.supervisor }
 
@@ -53,6 +58,8 @@ struct GeneralPane: View {
                     }
                 }
                 LabeledContent(SettingsGeneral.cacheRowLabel) { resticCache }
+                // Beside the cache row, since Clear… removes the listings this keeps.
+                keepNewBackupsReady
             }
         }
         .formStyle(.grouped)
@@ -105,6 +112,47 @@ struct GeneralPane: View {
                 cacheClearError = error.description
             }
             clearingCache = false
+        }
+    }
+
+    /// The status the switch follows: nil until the agent has sent one carrying the restore settings.
+    private var savedRestore: RestoreSettings? { (supervisor.status ?? supervisor.lastKnownStatus)?.restore }
+
+    private var keepNewBackupsReady: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(SettingsGeneral.keepNewBackupsReadyTitle, isOn: Binding(
+                get: { keepReadyWanted ?? savedRestore?.keepNewBackupsReady ?? false },
+                set: { on in Task { await setKeepNewBackupsReady(on) } }))
+                // Named for VoiceOver, as the open-at-login switch is (live finding 4).
+                .accessibilityLabel(SettingsGeneral.keepNewBackupsReadyTitle)
+                .disabled(savedRestore == nil || supervisor.health != .healthy)
+            Text(SettingsGeneral.keepNewBackupsReadyNote).explanatoryNote()
+            if let keepReadyError {
+                SeverityText(keepReadyError, severity: .warning, font: .callout)
+            }
+        }
+    }
+
+    /// Saves at once, as Settings → Notifications does: a change made while a save is in flight is kept on screen and
+    /// sent when that returns, so the agent ends with the last. A failure puts the switch back to what the agent has,
+    /// with its sentence.
+    private func setKeepNewBackupsReady(_ on: Bool) async {
+        guard on != (keepReadyWanted ?? savedRestore?.keepNewBackupsReady ?? false) else { return }
+        keepReadyError = nil
+        keepReadyWanted = on
+        guard !savingKeepReady else { return }
+        savingKeepReady = true
+        defer { savingKeepReady = false }
+        while let wanted = keepReadyWanted {
+            var settings = savedRestore ?? .defaults
+            settings.keepNewBackupsReady = wanted
+            switch await supervisor.connection.saveRestoreSettings(settings) {
+            case .success:
+                if keepReadyWanted == wanted { keepReadyWanted = nil }
+            case .failure(let failure):
+                keepReadyWanted = nil
+                keepReadyError = FormValidation.sentence(failure.description)
+            }
         }
     }
 

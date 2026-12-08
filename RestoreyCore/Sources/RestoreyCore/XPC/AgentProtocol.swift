@@ -30,6 +30,9 @@ import Foundation
     func saveNetworkSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// `NotificationSettings` → `AgentStatus`. Which notifications are posted, saved as sent.
     func saveNotificationSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// `RestoreSettings` → `AgentStatus`. "Keep new backups ready to browse", saved as sent; it applies from the next
+    /// backup's end and reads nothing already backed up.
+    func saveRestoreSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// → `AgentStatus`. Runs an upload speed test on the current network now, or joins one in flight, and replies once it
     /// has ended. A test that fails isn't an error: the status then carries the failure (`uploadSpeed.record`). What
     /// refuses it, with a sentence (`SpeedTestRefusal.message`), is no network, a constrained or expensive network, a

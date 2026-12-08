@@ -25,13 +25,14 @@ extension AgentState {
             return AgentStatus(
                 plans: plans, configError: loadError, fdaMissing: nil, generatedAt: now,
                 agentRun: statusRun, sequence: statusSequence, network: onlyStateUnreadable ? config.network : nil,
-                notifications: onlyStateUnreadable ? config.notifications : nil)
+                notifications: onlyStateUnreadable ? config.notifications : nil,
+                restore: onlyStateUnreadable ? config.restore : nil)
         }
         return AgentStatus(
             plans: config.plans.map { planStatus($0, now: now) }, configError: nil, fdaMissing: fdaMissing,
             generatedAt: now, agentRun: statusRun, sequence: statusSequence, network: config.network,
             notifications: config.notifications, uploadSpeed: uploadSpeedStatus,
-            resticCacheBytes: resticCacheBytes, indexing: indexing)
+            resticCacheBytes: resticCacheBytes, indexing: indexing, restore: config.restore)
     }
 
     /// The upload speed where the Mac is, and whether any test is running.
@@ -84,6 +85,9 @@ extension AgentState {
 
     /// The Mac-wide network rules the preflight applies (Ruling P2-6).
     var networkSettings: NetworkSettings { config.network }
+
+    /// The restore settings, for the runner's end of a backup.
+    var restoreSettings: RestoreSettings { config.restore }
 
     /// The sentence for a tidy that was held back, while it is the plan's newest `forget` (the next one that runs, or
     /// is held back again, replaces it).

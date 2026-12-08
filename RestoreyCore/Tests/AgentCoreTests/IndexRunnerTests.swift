@@ -324,6 +324,105 @@ struct IndexRunnerTests {
         #expect(withListing - cleared >= size)
     }
 
+    // MARK: "Keep new backups ready to browse"
+
+    private func keepReady(_ f: RunnerFixture, _ on: Bool) async throws {
+        _ = try await f.state.saveRestoreSettings(RestoreSettings(keepNewBackupsReady: on))
+    }
+
+    /// Makes the helper hold only `restic ls` (the read) at the password until `go` exists; backups pass straight
+    /// through. The helper's parent is the restic asking for the password, so its arguments say which command it is.
+    private func holdListing(_ f: RunnerFixture) throws -> URL {
+        let go = f.root.appendingPathComponent("go")
+        let password = f.root.appendingPathComponent("password").path
+        try """
+            #!/bin/sh
+            case " $(ps -o args= -p $PPID) " in
+              *" ls "*) while [ ! -f '\(go.path)' ]; do sleep 0.05; done ;;
+            esac
+            cat '\(password)'
+
+            """.write(to: f.helper, atomically: true, encoding: .utf8)
+        return go
+    }
+
+    @Test func withTheSettingOnABackupIsFollowedByItsIndex() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try await keepReady(f, true)
+
+        let id = try await backUp(f)
+        await f.runner.settingIndexesFinished()
+
+        #expect(listings(f) == ["\(id).listing"])
+        #expect(try SnapshotIndex.read(file(f, id), expecting: id) == (try await resticLists(f, id)))
+        // The read is never a record of its own: History holds the backup's records only.
+        #expect(!(await f.history().recent.contains { if case .listContents = $0.operation { true } else { false } }))
+    }
+
+    @Test func withTheSettingOffOrNoSnapshotMadeNothingIsRead() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        _ = try await backUp(f)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f).isEmpty, "off by default")
+
+        // On, a backup that made no snapshot (here it failed at the password) leaves nothing new to read.
+        try await keepReady(f, true)
+        let passwordFile = f.root.appendingPathComponent("password")
+        let password = try String(contentsOf: passwordFile, encoding: .utf8)
+        try "not-the-password".write(to: passwordFile, atomically: true, encoding: .utf8)
+        try f.write("changed.txt", "changed")
+        let failed = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
+        #expect(!PlanRunner.madeSnapshot(failed.outcome))
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f).isEmpty)
+        try password.write(to: passwordFile, atomically: true, encoding: .utf8)
+
+        // Turned off again, a backup that did make one isn't read either.
+        try await keepReady(f, false)
+        try f.write("more.txt", "more")
+        _ = try await backUp(f)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f).isEmpty)
+    }
+
+    /// Only backups made while it is on: the ones from before stay unread until browsed.
+    @Test func turningTheSettingOnReadsNothingOlder() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let old = try await backUp(f)
+
+        try await keepReady(f, true)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f).isEmpty)
+
+        try f.write("more.txt", "more")
+        let new = try await backUp(f)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f) == ["\(new).listing"])
+        #expect(!listings(f).contains("\(old).listing"))
+    }
+
+    /// The read never holds a backup up: the backup's run ends while it is under way, and the next backup runs beside it.
+    @Test func theNextBackupStartsWithoutWaitingForTheRead() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try await keepReady(f, true)
+        let go = try holdListing(f)
+        defer { release(go) }
+
+        let first = try await backUp(f)
+        #expect(await eventually { await reading(f, first) })
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        #expect(await reading(f, first), "the first backup's read is still held")
+
+        release(go)
+        await f.runner.settingIndexesFinished()
+        #expect(listings(f) == [first, second].map { "\($0).listing" }.sorted())
+    }
+
     @Test func listingAPlansBackupsRemovesListingsOfBackupsThatHaveGone() async throws {
         let f = try await fixture()
         defer { f.remove() }

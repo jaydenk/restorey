@@ -150,6 +150,8 @@ public struct AgentStatus: Codable, Sendable, Equatable {
     /// Which notifications are posted. Nil when `config.json` couldn't be read, and from an agent older than
     /// notification settings.
     public var notifications: NotificationSettings?
+    /// The restore settings. Nil when `config.json` couldn't be read, and from an agent older than them.
+    public var restore: RestoreSettings?
     /// The upload speed on the network the Mac is on, and whether a test is running. Nil from an agent older than
     /// the upload speed tests, until the agent has looked at the network, and while `config.json` can't be read.
     public var uploadSpeed: UploadSpeedStatus?
@@ -164,7 +166,7 @@ public struct AgentStatus: Codable, Sendable, Equatable {
         plans: [PlanStatus], configError: String?, fdaMissing: Bool?, generatedAt: Date,
         agentRun: UUID? = nil, sequence: UInt64? = nil, network: NetworkSettings? = nil,
         notifications: NotificationSettings? = nil, uploadSpeed: UploadSpeedStatus? = nil,
-        resticCacheBytes: Int64? = nil, indexing: IndexProgress? = nil
+        resticCacheBytes: Int64? = nil, indexing: IndexProgress? = nil, restore: RestoreSettings? = nil
     ) {
         self.plans = plans
         self.configError = configError
@@ -174,6 +176,7 @@ public struct AgentStatus: Codable, Sendable, Equatable {
         self.sequence = sequence
         self.network = network
         self.notifications = notifications
+        self.restore = restore
         self.uploadSpeed = uploadSpeed
         self.resticCacheBytes = resticCacheBytes
         self.indexing = indexing

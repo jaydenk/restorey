@@ -92,6 +92,15 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func saveRestoreSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "saveRestoreSettings") { [state, log] in
+            let settings = try Self.decode(RestoreSettings.self, from: request)
+            let status = try await state.saveRestoreSettings(settings)
+            log.info("Saved the restore settings: keep new backups ready to browse \(settings.keepNewBackupsReady ? "on" : "off")")
+            return status
+        }
+    }
+
     func runUploadSpeedTest(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         // The test logs itself (`SpeedTester`), so only a refusal is logged here. Not by `respond`: its message names a
         // skipped Wi-Fi network, which a Release log never does.
