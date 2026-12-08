@@ -99,14 +99,11 @@ struct RestoreEndingTests {
         #expect(read(.failed(exitCode: 1, reason: "x"), errors: [error(nil, "Load failed", during: nil)]) == .failed("It failed."))
     }
 
-    @Test func whatIsKeptAndMarked() {
+    @Test func onlyRestoredIsComplete() {
         let failures = RestoreEnding.withFailures(items: 1, failed: [], more: 0)
-        let kept: [RestoreEnding] = [.restored(items: 1, bytes: 1), failures, .cancelled, .interrupted]
-        #expect(kept.allSatisfy { $0.keepsFolder })
-        #expect(!RestoreEnding.nothingThere.keepsFolder && !RestoreEnding.failed("x").keepsFolder)
-        let marked: [RestoreEnding] = [failures, .cancelled, .interrupted]
-        #expect(marked.allSatisfy { $0.marksIncomplete })
-        #expect(!RestoreEnding.restored(items: 1, bytes: 1).marksIncomplete)
+        let incomplete: [RestoreEnding] = [failures, .cancelled, .interrupted, .nothingThere, .failed("x")]
+        #expect(incomplete.allSatisfy { !$0.isComplete })
+        #expect(RestoreEnding.restored(items: 1, bytes: 1).isComplete)
     }
 
     @Test func aReportRoundTrips() throws {

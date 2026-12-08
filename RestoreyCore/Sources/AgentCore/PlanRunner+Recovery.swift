@@ -21,6 +21,9 @@ extension PlanRunner {
             record.outcome = .interrupted
             await commit(record, plan: plan)
             interrupted.insert(plan.id)
+            if case .restore(let selection) = record.operation {
+                await recoverRestore(selection, record: record, running: history.runningRestore, plan: plan)
+            }
             // A "Backing up" the agent posted before it died goes (nothing, if none was posted or no notifier is attached).
             if record.operation == .backup { await deps.state.noteBackupEnded(plan, record: record) }
             if record.operation == .backup,
@@ -28,6 +31,13 @@ extension PlanRunner {
             {
                 queuePing(ping, planID: plan.id)
             }
+        }
+
+        // A restore's folder made just before the agent died, with restic never started: nothing is in it, so it goes.
+        for (plan, history) in entries where history.runningRecordID == nil && history.runningRecord == nil {
+            guard let running = history.runningRestore else { continue }
+            _ = Self.settle(URL(fileURLWithPath: running.destination), complete: false)
+            await write(plan.id) { $0.runningRestore = nil }
         }
 
         // Only where a run was interrupted: this agent's last restic there may have died with its lock in place. A
@@ -72,6 +82,22 @@ extension PlanRunner {
         // The cache's size for Diagnostics, once per launch: after recovery's restic, in a task of its own that no run
         // waits for (`measureCacheSize`).
         measureCacheSize()
+    }
+
+    /// A restore the agent didn't survive (design of 8 Dec 2026): what had arrived stays, in a folder now marked
+    /// incomplete, and the window is told how it ended. The folder is the one this agent's restore made
+    /// (`PlanRunHistory.runningRestore`); with no marker (the agent died before making one) there is none.
+    private func recoverRestore(
+        _ selection: RestoreSelection, record: RunRecord, running: RunningRestore?, plan: Plan
+    ) async {
+        let destination = running.flatMap { Self.settle(URL(fileURLWithPath: $0.destination), complete: false) }
+        let report = RestoreReport(
+            selection: selection, snapshotTime: running?.snapshotTime ?? record.startedAt,
+            destination: destination?.path, startedAt: record.startedAt, endedAt: record.endedAt, ending: .interrupted)
+        await write(plan.id) { history in
+            history.lastRestore = report
+            history.runningRestore = nil
+        }
     }
 
     private func skippedUnlock(_ plan: Plan, reason: String) {

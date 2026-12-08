@@ -66,6 +66,56 @@ extension AgentState {
         wakeDrainersIfIdle()
     }
 
+    // MARK: Restores (design of 8 Dec 2026)
+
+    /// Registers a restore from the app, waiting its turn. Refused while draining, in the config-error state, for an
+    /// unknown plan, one being deleted, and one already restoring. Every successful call is paired with `endRestore`.
+    func beginRestore(planID: UUID, selection: RestoreSelection) throws {
+        try requireRunnable(planID)
+        let plan = try requirePlan(planID)
+        guard !deleting.contains(planID) else { throw AgentError.planDeleting(name: plan.name) }
+        guard restoring[planID] == nil else { throw AgentError.operationFailed(Self.alreadyRestoring(plan)) }
+        restoring[planID] = RestoreState(selection: selection, startedAt: now(), waiting: true)
+        pushStatus(deliveringAlerts: false)
+    }
+
+    static func alreadyRestoring(_ plan: Plan) -> String { "“\(plan.name)” is already restoring files." }
+
+    /// The restore reached its turn in the repository's queue: restic is about to start.
+    func restoreStarted(planID: UUID) {
+        guard restoring[planID] != nil else { return }
+        restoring[planID]?.waiting = false
+        pushStatus(deliveringAlerts: false)
+    }
+
+    /// restic's latest progress for the plan's restore. Pushed at most every `progressPushInterval`, as a backup's is.
+    func updateRestore(planID: UUID, progress: RestoreStatus) {
+        guard restoring[planID] != nil else { return }
+        restoring[planID]?.progress = progress
+        let now = now()
+        if let last = lastRestoreProgressPush, now.timeIntervalSince(last) < Self.progressPushInterval, now >= last {
+            return
+        }
+        lastRestoreProgressPush = now
+        pushStatus(deliveringAlerts: false)
+    }
+
+    /// The restore has ended: its report is kept with the plan's history for the window to show, and the in-progress
+    /// folder marker goes. A plan deleted meanwhile has no history to keep it in.
+    func endRestore(planID: UUID, report: RestoreReport) async {
+        _ = try? await updateHistory(planID, keepingInMemory: true) { history in
+            history.lastRestore = report
+            history.runningRestore = nil
+        }
+        guard restoring.removeValue(forKey: planID) != nil else { return }
+        pushStatus(deliveringAlerts: false)
+        if let plan = config.plans.first(where: { $0.id == planID }) { noteRestoreEnded(plan, report: report) }
+        let waiters = measuringWaiters
+        measuringWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+        wakeDrainersIfIdle()
+    }
+
     public func endRun(planID: UUID) {
         guard running.removeValue(forKey: planID) != nil else { return }
         pushStatus()

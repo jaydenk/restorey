@@ -127,6 +127,11 @@ public enum ResticOperation: Codable, Sendable, Equatable {
     /// always a new, empty folder, so nothing is overwritten and nothing deleted.
     case restore(RestoreSelection)
 
+    /// A restore from the app. Its records are in History, but aren't the plan's backup work.
+    public var isRestore: Bool {
+        if case .restore = self { true } else { false }
+    }
+
     /// A short, stable, file-name-safe name for this operation, used in run log file names.
     /// Never change an existing value: it would orphan the names of logs already on disk.
     public var logSlug: String {

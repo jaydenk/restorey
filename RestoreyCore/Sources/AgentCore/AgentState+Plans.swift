@@ -122,16 +122,20 @@ extension AgentState {
         // Without a runner the agent is still in start-up recovery (`main.swift` attaches it afterwards), and a
         // registration then is recovery's unlock, which nothing can stop yet: refused at once, as Back Up Now is,
         // rather than waiting for restic.
-        if measuring[id] != nil, runner == nil { throw AgentError.runnerUnavailable }
+        if measuring[id] != nil || restoring[id] != nil, runner == nil { throw AgentError.runnerUnavailable }
         // Marked before the first await, so beginRun can't slip in while this waits on the stores.
         deleting.insert(id)
         defer { deleting.remove(id) }
         // A measurement after an adopt is stopped rather than refusing the delete (setup's Cancel deletes the
         // plan it just adopted). restic has `interruptGracePeriod` to stop; its record is written before the
         // plan goes. One still waiting in the queue finds the plan gone and doesn't start.
-        if measuring[id] != nil {
+        // A restore from the app is stopped the same way, waiting or running.
+        if measuring[id] != nil || restoring[id] != nil {
             await runner?.stopMeasurement(planID: id)
-            while measuring[id] != nil { await withCheckedContinuation { measuringWaiters.append($0) } }
+            await runner?.stopRestore(planID: id)
+            while measuring[id] != nil || restoring[id] != nil {
+                await withCheckedContinuation { measuringWaiters.append($0) }
+            }
         }
 
         return try await serialisedWrite {

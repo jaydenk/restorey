@@ -75,6 +75,24 @@ extension AgentState {
         return try await requireRunner().listSnapshots(planID: id)
     }
 
+    /// Starts a restore from the app (design of 8 Dec 2026) and returns the status, which shows it waiting its turn.
+    /// The files go into a new folder in Downloads that the agent names. Refused while draining, in the config-error
+    /// state, for an unknown or invalid plan, and for one already restoring. A stopped plan can restore.
+    public func startRestore(_ request: RestoreRequest) async throws -> AgentStatus {
+        try requireRunnable(request.planID)
+        try await requireRunner().startRestore(request)
+        return status()
+    }
+
+    /// Stops the plan's restore, waiting or running; its backups are left alone. Allowed while draining, like
+    /// Cancel Backup, since it only stops work. With no restore the status comes back unchanged.
+    public func cancelRestore(_ id: UUID) async throws -> AgentStatus {
+        try requireLoaded()
+        _ = try requirePlan(id)
+        await runner?.stopRestore(planID: id)
+        return status()
+    }
+
     /// Removes the confirmed earlier snapshots that a fresh preview still puts in the confirmation's action, and
     /// records it (Task 14b). A confirmation the plan can't have (`EarlierSnapshotsConfirmation.problem`) is refused
     /// before restic runs.

@@ -75,6 +75,16 @@ public struct AlertContent: Sendable, Equatable {
             body: ListingsGrowthText.alertBody(growth, locale: locale))
     }
 
+    /// "Restored 4,646 items to Downloads — Home": a restore from the app has ended (design of 8 Dec 2026), in the
+    /// words the Restore Files window uses. Quiet when it went as asked; one that didn't plays the sound. Its own
+    /// identifier, so it neither replaces nor is replaced by the plan's backup notifications.
+    public static func restoreEnded(plan: Plan, report: RestoreReport, locale: Locale) -> AlertContent {
+        let text = RestoreText.ending(report, locale: locale)
+        return AlertContent(
+            identifier: "restore.\(plan.id.uuidString)", threadIdentifier: "plan.\(plan.id.uuidString)",
+            title: "\(text.title) — \(plan.name)", body: text.detail ?? "", playsSound: text.severity != nil)
+    }
+
     /// The identifier a plan's started and finished notifications share.
     public static func eventIdentifier(for planID: UUID) -> String { "event.\(planID.uuidString)" }
 

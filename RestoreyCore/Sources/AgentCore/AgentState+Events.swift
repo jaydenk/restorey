@@ -35,6 +35,14 @@ extension AgentState {
         enqueueEvent(plan.id) { await self.postEvent(alert, kind: "finished", planID: plan.id) }
     }
 
+    /// A restore from the app has ended: says how, in the window's words. Posted whatever the backup notification
+    /// settings are (they are about hourly backups; a restore is something the person asked for and may have walked
+    /// away from), and only when the agent may post.
+    func noteRestoreEnded(_ plan: Plan, report: RestoreReport) {
+        let alert = AlertContent.restoreEnded(plan: plan, report: report, locale: eventLocale)
+        enqueueEvent(plan.id) { await self.postEvent(alert, kind: "restore ended", planID: plan.id) }
+    }
+
     /// Waits until every queued started and finished notification has been posted or given up on.
     func eventNotesDelivered() async {
         while let next = eventNotes.values.first { await next.task.value }

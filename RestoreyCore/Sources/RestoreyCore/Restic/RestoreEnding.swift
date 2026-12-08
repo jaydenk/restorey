@@ -44,20 +44,10 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
     /// The most failed items an ending keeps. It is stored in the plan's history and sent with every status.
     public static let failedItemLimit = 200
 
-    /// The new folder stays. Not when nothing was there to restore, nor when restic failed before restoring.
-    public var keepsFolder: Bool {
-        switch self {
-        case .restored, .withFailures, .cancelled, .interrupted: true
-        case .nothingThere, .failed: false
-        }
-    }
-
-    /// The folder holds less than was asked for, or a file that isn't right: its name says so.
-    public var marksIncomplete: Bool {
-        switch self {
-        case .withFailures, .cancelled, .interrupted: true
-        case .restored, .nothingThere, .failed: false
-        }
+    /// Everything asked for came back. Any other ending that leaves something in the restore's folder leaves less than
+    /// was asked for, or a file that isn't right, and the folder's name says so (`PlanRunner.settle`).
+    public var isComplete: Bool {
+        if case .restored = self { true } else { false }
     }
 
     /// Reads the ending from the step's outcome and what restic printed.

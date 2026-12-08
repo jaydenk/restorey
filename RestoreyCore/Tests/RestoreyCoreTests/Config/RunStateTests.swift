@@ -371,14 +371,14 @@ struct RunStateTests {
         var history = PlanRunHistory()
         let plain = try JSONEncoder().encode(history)
         let object = try #require(try JSONSerialization.jsonObject(with: plain) as? [String: Any])
-        #expect(object["lastRestore"] == nil && object["runningRestoreDestination"] == nil)
+        #expect(object["lastRestore"] == nil && object["runningRestore"] == nil)
         #expect(try JSONDecoder().decode(PlanRunHistory.self, from: plain).lastRestore == nil)
 
         let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
         history.lastRestore = RestoreReport(
             selection: selection, snapshotTime: date(1_800_000_000), destination: nil, startedAt: date(1_800_000_001),
             endedAt: date(1_800_000_002), ending: .nothingThere)
-        history.runningRestoreDestination = "/Users/me/Downloads/Restored Home"
+        history.runningRestore = RunningRestore(destination: "/Users/me/Downloads/Restored Home", snapshotTime: date(1_800_000_000))
         let decoded = try JSONDecoder().decode(PlanRunHistory.self, from: JSONEncoder().encode(history))
         #expect(decoded == history)
     }

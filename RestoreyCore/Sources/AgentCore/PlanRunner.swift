@@ -94,6 +94,11 @@ public actor PlanRunner {
     /// The measurements queued after an adopt (PlanRunner+Actions.swift), credential checks and recovery's
     /// unlocks, waiting or running, by plan, so a pause, a delete and a system stop reach them as they reach runs.
     var measurementHandles: [UUID: [RunHandle]] = [:]
+    /// Restores from the app, waiting or running (PlanRunner+Restore.swift): one a plan. Apart from `handles`, so a
+    /// plan can back up while it restores, and Cancel Backup and Pause Backups don't reach a restore.
+    var restoreHandles: [UUID: RunHandle] = [:]
+    /// The latest restore started for each plan, for `waitForRestore`.
+    var restores: [UUID: Task<RestoreReport, Never>] = [:]
     /// The latest measurement queued after an adopt, by plan, for `waitForMeasurement`.
     var measurements: [UUID: Task<Void, Never>] = [:]
 

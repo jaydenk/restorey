@@ -26,6 +26,9 @@ extension PlanRunner {
         var tail: [String]
         /// The short ID of a snapshot restic stopped at because it couldn't load it (`unreadableSnapshot(in:)`).
         var unreadableSnapshot: String? = nil
+        /// How restic ended, for a caller that reads more than the record keeps (a restore's summary and item errors).
+        /// Nil when restic never started.
+        var termination: ResticTermination? = nil
     }
 
     /// Runs one restic command with its own log and record. While it runs, history marks it in progress
@@ -109,6 +112,7 @@ extension PlanRunner {
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
         let timeline = op == .backup ? BackupTimeline() : nil
         let filesRead = op == .backup ? FilesReadCollector(gate: deps.filesReadGate) : nil
+        let restoreFeed = op.isRestore ? RestoreFeed(state: deps.state, planID: plan.id) : nil
 
         var outcome: RunOutcome
         var termination: ResticTermination?
@@ -119,6 +123,7 @@ extension PlanRunner {
                 for text in StepLog.lines(for: message, operation: op) { log.line(text) }
                 for text in timeline?.lines(for: message) ?? [] { log.line(text) }
                 feed?.send(message)
+                restoreFeed?.send(message)
                 collector?.collect(message)
                 additions?.collect(message)
                 filesRead?.collect(message)
@@ -152,6 +157,7 @@ extension PlanRunner {
         networkedUploads.remove(id)
         networkedCommands.remove(id)
         await feed?.finish()
+        await restoreFeed?.finish()
         if op == .unlock, outcome == .success(snapshotID: nil) { needsUnlock.remove(session.key) }
 
         // The helper's own reason for a keychain failure: restic only says "no credentials found", or
@@ -198,7 +204,7 @@ extension PlanRunner {
         if let helperFailure { tail.append(helperFailure) }
         return StepResult(
             record: record, stoppedReason: stoppedReason, tail: tail,
-            unreadableSnapshot: unreadableSnapshot(in: termination?.exitErrorMessage))
+            unreadableSnapshot: unreadableSnapshot(in: termination?.exitErrorMessage), termination: termination)
     }
 
     /// The files a backup couldn't read, for its record (Task 16b): only a backup that ended as a warning has any.
