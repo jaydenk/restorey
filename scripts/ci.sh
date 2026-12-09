@@ -53,16 +53,17 @@ if [[ $(grep -cE "Test [A-Za-z]+WhileGlobalQueuesAreStarved\(\) passed" "$starva
   exit 1
 fi
 
-# The backup tree's speed limits, on their own: they are wall-clock, so beside the rest of the suite they measured the
-# runner's load (PR 14). The test's other expectations run in the suite above; only the limits wait for this step.
+# The backup tree at a home folder's size, on its own: it works a core hard (half a minute on CI) and its limits are
+# wall-clock, so beside the rest of the suite it measured the runner's load and held up other tests' deadlines (PR 14).
+# Skipped in the run above.
 step "Test the backup tree's speed limits (alone)"
 timing_log=build/timing-tests.log
 RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
   --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly 2>&1 | tee "$timing_log"
-# A filter that matches nothing, or a run without the flag, would also exit 0: require the limits to have been judged.
+# A skipped test or a filter that matches nothing would also exit 0: require it to have run and passed.
 if ! grep -q "BACKUP-TREE-TIMINGS judged" "$timing_log" ||
   ! grep -qE "Test aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly\(\) passed" "$timing_log"; then
-  echo "error: the backup tree's speed limits weren't judged and passed (log: $timing_log)" >&2
+  echo "error: the backup tree's speed test didn't run and pass (log: $timing_log)" >&2
   exit 1
 fi
 

@@ -317,7 +317,12 @@ struct BackupTreeTests {
         return out
     }
 
-    @Test(.timeLimit(.minutes(2))) func aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly() throws {
+    /// On its own only (`scripts/ci.sh` runs it by itself with RESTOREY_TIMING_TESTS=1; a plain `swift test` skips
+    /// it). It works a core hard (half a minute on CI) and its limits are wall-clock: beside 1,700 other tests on CI's 3
+    /// to 4 cores it measured open 6.5 s and search 5.2 s, and held a thread other tests' deadlines were waiting for
+    /// (`NetworkQualityTests.aRunPastTheBoundTimesOutAndIsKilled` took 12.5 s against 8 s in two of PR 14's runs).
+    @Test(.timeLimit(.minutes(2)), .enabled(if: ProcessInfo.processInfo.environment["RESTOREY_TIMING_TESTS"] == "1"))
+    func aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-tree-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let id = String(repeating: "ab", count: 32)
@@ -354,10 +359,6 @@ struct BackupTreeTests {
         let fold = clock.measure { accented = loaded.search("RESUME", limit: 500) }
         #expect(accented.count == 500)
         print("BACKUP-TREE-TIMINGS entries \(entries.count): open \(open), list 10,000 \(list), tick root + 100 states \(tick), search (no match) \(search), search (accents, 500 found) \(fold)")
-        // The limits are wall-clock, so they are only judged when this test runs alone (`scripts/ci.sh` runs it by
-        // itself with RESTOREY_TIMING_TESTS=1). Beside 1,700 other tests on CI's 3 to 4 cores it measured open 6.5 s
-        // and search 5.2 s (10 Dec 2026, PR 14), which says how busy the runner was, not how fast the tree is.
-        guard ProcessInfo.processInfo.environment["RESTOREY_TIMING_TESTS"] == "1" else { return }
         #expect(list < .milliseconds(50))
         #expect(tick < .milliseconds(50))
         // Measured 8 Dec 2026 on the owner's Mac: optimised (as released) open 0.05 s and this search 0.06 s;

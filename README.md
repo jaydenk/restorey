@@ -307,9 +307,10 @@ against its published SHA-256).
    RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter GlobalQueueStarvationTests
    ```
 
-   The backup tree's speed limits (opening, listing, ticking and searching a home folder's listing) are wall-clock
-   times, so beside the rest of the suite they would measure how busy the Mac is. A plain `swift test` runs that
-   test without judging the limits, and `scripts/ci.sh` judges them on their own afterwards:
+   The backup tree's test at a home folder's size (opening, listing, ticking and searching 1.3 million entries)
+   works a core hard (half a minute on CI) and its limits are wall-clock times, so beside the rest of the suite it
+   would measure how busy the Mac is and hold up other tests. A plain `swift test` skips it and `scripts/ci.sh`
+   runs it on its own afterwards:
 
    ```sh
    RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly
