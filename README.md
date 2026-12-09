@@ -307,6 +307,14 @@ against its published SHA-256).
    RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter GlobalQueueStarvationTests
    ```
 
+   The backup tree's speed limits (opening, listing, ticking and searching a home folder's listing) are wall-clock
+   times, so beside the rest of the suite they would measure how busy the Mac is. A plain `swift test` runs that
+   test without judging the limits, and `scripts/ci.sh` judges them on their own afterwards:
+
+   ```sh
+   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly
+   ```
+
 3. For a signed local install, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (gitignored) and
    set `DEVELOPMENT_TEAM`. Then build, sign and install `RestoreyDev.app` into `/Applications`:
 

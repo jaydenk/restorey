@@ -354,16 +354,24 @@ struct BackupTreeTests {
         let fold = clock.measure { accented = loaded.search("RESUME", limit: 500) }
         #expect(accented.count == 500)
         print("BACKUP-TREE-TIMINGS entries \(entries.count): open \(open), list 10,000 \(list), tick root + 100 states \(tick), search (no match) \(search), search (accents, 500 found) \(fold)")
-        #expect(open < .seconds(4))
+        // The limits are wall-clock, so they are only judged when this test runs alone (`scripts/ci.sh` runs it by
+        // itself with RESTOREY_TIMING_TESTS=1). Beside 1,700 other tests on CI's 3 to 4 cores it measured open 6.5 s
+        // and search 5.2 s (10 Dec 2026, PR 14), which says how busy the runner was, not how fast the tree is.
+        guard ProcessInfo.processInfo.environment["RESTOREY_TIMING_TESTS"] == "1" else { return }
         #expect(list < .milliseconds(50))
         #expect(tick < .milliseconds(50))
         // Measured 8 Dec 2026 on the owner's Mac: optimised (as released) open 0.05 s and this search 0.06 s;
-        // unoptimised (as tests and the development build run) open 1.2 s and this search 2.3 s. Every name here has
-        // an accent, the slow case: real names are mostly plain ASCII. The design's limit is the optimised build's.
+        // unoptimised (as tests and the development build run) this search 2.3 s, and open 2.8 s alone on 10 Dec
+        // (with the listing's decryption). Every name here has an accent, the slow case: real names are mostly plain
+        // ASCII. The design's limits are the optimised build's; the unoptimised ones only catch a change that makes
+        // the work several times slower, with room for CI's slower runner.
         #if DEBUG
+        #expect(open < .seconds(8))
         #expect(search < .seconds(6))
         #else
+        #expect(open < .seconds(4))
         #expect(search < .milliseconds(1500))
         #endif
+        print("BACKUP-TREE-TIMINGS judged")
     }
 }
