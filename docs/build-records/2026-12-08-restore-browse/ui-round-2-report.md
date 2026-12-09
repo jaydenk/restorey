@@ -118,6 +118,20 @@ rows have no size or date.
   gets the Option key, and the secrets go back to dots when the sheet closes (`SecretReveal.resignedKey`). After Touch
   ID or the login password, `OwnerAuthentication.confirm` makes the window key and then its attached sheet, so a reveal
   waiting for the key window (`KeyWaiter`) carries on.
+- Follow-up (security): closing the sheet resets the reveal in the model. `commandsShown` going false (Done, Return,
+  Esc, or anything else that closes it) calls `SecretReveal.closed()` (new; the same as `resignedKey`: `kept`,
+  `peeking` and `isKey` all false) and `KeyWaiter.resignedKey()`. `closed` rather than `reset` because `reset` leaves
+  `isKey` true, so a reveal whose secrets arrived after the close (fetched while it closed) would still have kept
+  them for the next opening. Test first: `SecretRevealTests.closingTheSheetHidesThemAndALateApprovalKeepsNothing`
+  (seen failing to compile, then passing). The model itself isn't in the package (it needs the agent supervisor), so
+  the `didSet` is verified by build and reading only.
+  Did the earlier sheet code leak a kept reveal across a close? Not in what was observed. `resignedKey()` already
+  clears `kept`, `peeking` and `isKey`. A harness sheet with `OptionKeyMonitor` on it, closed with Done while key,
+  logged `Done` → binding false → `onResignKey` → `onDisappear`, so the resign notification arrived before teardown
+  and the reveal would have been cleared. A kept reveal also needs the sheet to be key, and any loss of key clears it.
+  What it relied on was that order: if the content were torn down before the notification (`stop()` removes the
+  observers and calls no `onResignKey`), a kept reveal would have survived to the next opening. Now it can't.
+  (The disclosure before it did keep a shown reveal across collapsing and expanding while the window stayed key.)
 - Opening it: `model.commandsShown` (now "the sheet is open"). "Show restic Commands…" on a backup's context menu
   (`List.contextMenu(forSelectionType: String.self)`) calls `RestoreFilesModel.showCommands(for:)`, which chooses that
   backup and opens the sheet, since the commands restore the backup chosen. A harness check with real right-clicks
@@ -149,7 +163,7 @@ rows have no size or date.
 2. Right-click a backup that isn't chosen: Show restic Commands… chooses it and opens the sheet with its ID in the
    restore commands.
 3. The sheet: Copy and "Copied", Show Passwords and Keys (Touch ID once per window opening), holding Option while the
-   sheet is open, the secrets back to dots after closing and reopening, Done, Return and Esc; after the Touch ID prompt
+   sheet is open, the secrets back to dots after closing (Done, Return and Esc each) and reopening, Done, Return and Esc; after the Touch ID prompt
    the sheet is key again and the reveal completes.
 4. A backup whose contents can't be read (for example with the repository unreachable): the new line and its button.
 5. VoiceOver on a backup row: the Actions rotor lists "Show restic Commands". Keyboard only, without VoiceOver: no way

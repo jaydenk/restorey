@@ -304,8 +304,9 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
   "Show restic Commands" disclosure under Restore to Downloads (the sketch above) is gone. The same commands open in a
   sheet titled "Restore from Terminal" (`App/RestoreCommandsSheet.swift`): the copy buttons and "Copied", the
   paste-problem sentences, Show Passwords and Keys and the Option peek (its `OptionKeyMonitor` now on the sheet's
-  window, which is key while the sheet is open, so the secrets go back to dots when it closes), and Done, with Return
-  and Esc closing it. It opens two ways: "Show restic Commands…" on a backup's context menu
+  window, which is key while the sheet is open), and Done, with Return and Esc closing it. Closing the sheet puts the
+  secrets back to dots and stops a reveal's wait in the model itself (`commandsShown` going false calls
+  `SecretReveal.closed` and `KeyWaiter.resignedKey`), not only through the sheet window's resign-key notification. It opens two ways: "Show restic Commands…" on a backup's context menu
   (`contextMenu(forSelectionType:)`, which hands over the row right-clicked, chosen or not; the backup is chosen
   first, since the commands restore the backup chosen), with the same command as the row's VoiceOver action (the
   accessibility tree showed the rows offer VoiceOver no menu of their own); and a "Show restic Commands…" button beside

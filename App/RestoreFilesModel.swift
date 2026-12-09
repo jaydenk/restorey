@@ -36,8 +36,17 @@ final class RestoreFilesModel {
     private(set) var restoreProblem: String?
     /// A press of Restore or Cancel is on its way to the agent.
     private(set) var askingAgent = false
-    /// The restic commands' sheet is open (`RestoreCommandsSheet`).
-    var commandsShown = false
+    /// The restic commands' sheet is open (`RestoreCommandsSheet`). Closing it (Done, Return, Esc, or anything else
+    /// that sets this false) puts the passwords and keys back to dots and stops a reveal's wait for the sheet to be key,
+    /// here, rather than relying on the sheet window's resign-key notification reaching `OptionKeyMonitor`, so a
+    /// reopened sheet always starts with dots.
+    var commandsShown = false {
+        didSet {
+            guard oldValue, !commandsShown else { return }
+            reveal.closed()
+            keyWaiter.resignedKey()
+        }
+    }
     /// The plan's backups to choose from (`loadSnapshots`); the commands restore the one chosen.
     private(set) var snapshots: RestoreSnapshotList
     /// What shows: the button's kept reveal and Option's peek.

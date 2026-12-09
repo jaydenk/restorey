@@ -43,6 +43,14 @@ public struct SecretReveal: Sendable, Equatable {
         peeking = false
     }
 
+    /// The surface showing them closed while its window stays open (Restore Files' commands sheet): back to dots, and
+    /// nothing approved counts until it is key again. Said by the model when the sheet closes, not left to the sheet
+    /// window's resign-key notification, so a missed or reordered notification can't leave them shown for the next
+    /// opening.
+    public mutating func closed() {
+        resignedKey()
+    }
+
     /// The window closed, or shows another plan.
     public mutating func reset() {
         kept = false

@@ -11,8 +11,8 @@ import SwiftUI
 /// Each command has a copy button that copies the real command. Passwords and keys show as dots: "Show Passwords and
 /// Keys" keeps them shown and holding Option shows them while held (`OptionKeyMonitor`, on this sheet's window, which
 /// is the key window while the sheet is open), after Touch ID or the login password once per opening of the window.
-/// They go back to dots when the sheet closes, as when a window stops being key (`SecretReveal`). Done, Return or Esc
-/// closes it.
+/// They go back to dots when the sheet closes: the model says so itself when `commandsShown` goes false
+/// (`SecretReveal.closed`), not only through the sheet window resigning key. Done, Return or Esc closes it.
 struct RestoreCommandsSheet: View {
     let model: RestoreFilesModel
     @Environment(\.dismiss) private var dismiss
