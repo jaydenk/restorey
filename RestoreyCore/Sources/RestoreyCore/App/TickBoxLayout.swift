@@ -1,7 +1,7 @@
+// CoreGraphics by name, not only through Foundation: with Foundation alone the optimised (Release) build of the app
+// crashed the compiler reading this file's functions across the module boundary (CGRect seen from two modules).
+import CoreGraphics
 import Foundation
-
-// CGRect as Foundation has it (origin and size), without CoreGraphics' geometry helpers: the agent links this package
-// too, and has no use for CoreGraphics.
 
 /// Where a row of the Restore Files columns draws its tick box, and where a click ticks it: both measured from the
 /// frame the row's cell is drawn in, so a click on the box always lands in the area (owner's hand check of build 860).

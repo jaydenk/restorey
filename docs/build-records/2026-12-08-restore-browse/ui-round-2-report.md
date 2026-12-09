@@ -170,3 +170,11 @@ rows have no size or date.
    to open the context menu was found; the sheet is reachable by keyboard only through the button when contents can't
    be read. Say whether that is enough.
 6. Folder rows: one arrow, the system's (above).
+
+## After the report: the Release build (9 Dec 2026)
+
+`scripts/ci.sh` failed at "Build Release (unsigned)" on 43db970: swift-frontend crashed in whole-module optimisation
+"While deserializing SIL function" `TickBoxLayout.clickArea(inCellFrame:)`, inside the compiler's modularisation-error
+path. `TickBoxLayout.swift` imported only Foundation and used `CGRect`; the app sees `CGRect` through CoreGraphics.
+Importing CoreGraphics in that file by name made the Release build succeed. Debug builds and `swift test` never showed
+it, which is why the subagent's checks passed.
