@@ -604,10 +604,19 @@ public struct RestoreBrowser: Sendable {
     public var restoreNote: String? {
         switch contents {
         case .reading: "You can restore once this backup’s contents have been read."
-        case .unavailable: "Until they can be read, the commands under “Show restic Commands” restore this backup from Terminal."
+        case .unavailable: "Until they can be read, restic can restore this backup from Terminal."
         case .notAsked, .ready: nil
         }
     }
+
+    /// Whether the line by Restore has "Show restic Commands…" beside it: when the contents can't be read, the way to
+    /// the commands (a sheet since the owner's hand check of build 860; they were under a disclosure in the window).
+    public var restoreNoteOffersCommands: Bool {
+        if case .unavailable = contents { true } else { false }
+    }
+
+    /// The button beside that line and the backups list's context menu item, both opening the commands sheet.
+    public static let showCommandsTitle = "Show restic Commands…"
 
     /// The agent said the index was in place but the app couldn't open it (removed or damaged since).
     public static func sentence(for error: SnapshotIndexError) -> String {

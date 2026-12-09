@@ -1757,7 +1757,7 @@ to restore" (described below), then tick what you want under "What to restore", 
   off, and a line by it says "You can restore once this backup’s contents have been read." When the contents can't be
   read (the repository can't be reached, the background process is winding down for an update), the sentence for why
   takes the columns' place with Try Again, Restore to Downloads stays off, and the line by it says "Until they can be
-  read, the commands under “Show restic Commands” restore this backup from Terminal." Once read, a backup opens quickly every time after: the background process sends its
+  read, restic can restore this backup from Terminal.", with Show restic Commands… beside it. Once read, a backup opens quickly every time after: the background process sends its
   listing in a fraction of a second, and the app decompresses it and builds what the browser shows (a few seconds for
   a home folder in a development build, much less in a release). The most recent backup opened is also kept in the
   app's memory while the app runs (one backup at most, about 100 MB for a home folder; given back when macOS runs short
@@ -1838,8 +1838,10 @@ backup's contents are read the first time you choose it in Restore Files.
 
 Choosing another destination, restoring in place and restoring another Mac's backups aren't there yet.
 
-Under "Show restic Commands" the same window has the plan's restic commands, as before (a plan picker switches between
-plans). The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
+The plan's restic commands, as before, are in a sheet on the same window: right-click a backup in the list and choose
+Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, or use the
+button by the line under the columns when a backup's contents can't be read. Done, Return or Esc closes it. A plan
+picker switches between plans. The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
 has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The
 newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID

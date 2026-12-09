@@ -501,8 +501,10 @@ struct RestoreBrowserTests {
         browser.backupChanged(to: Self.a)
         #expect(browser.selection(snapshotID: Self.a) == .failure(.noBackup))
         #expect(browser.restoreNote == "You can restore once this backup’s contents have been read.")
+        #expect(!browser.restoreNoteOffersCommands)
         browser.arrived(Self.treeA, for: Self.a)
         #expect(browser.restoreNote == nil)
+        #expect(!browser.restoreNoteOffersCommands)
     }
 
     @Test func whenTheContentsCantBeReadItSaysWhyAndPointsAtTheCommands() {
@@ -512,8 +514,10 @@ struct RestoreBrowserTests {
         #expect(browser.contents.unavailableSentence == "The repository can’t be reached.")
         // Restore can't be pressed; the restic commands, which restore the backup chosen, can still be had.
         #expect(browser.selection(snapshotID: Self.a) == .failure(.noBackup))
-        #expect(browser.restoreNote
-            == "Until they can be read, the commands under “Show restic Commands” restore this backup from Terminal.")
+        // The commands are in a sheet now (owner's hand check of build 860), opened by the button beside this line.
+        #expect(browser.restoreNote == "Until they can be read, restic can restore this backup from Terminal.")
+        #expect(browser.restoreNoteOffersCommands)
+        #expect(RestoreBrowser.showCommandsTitle == "Show restic Commands…")
         #expect(browser.tree == nil)
         // Read again afterwards (Try Again), they arrive as usual.
         browser.retry()

@@ -36,7 +36,7 @@ final class RestoreFilesModel {
     private(set) var restoreProblem: String?
     /// A press of Restore or Cancel is on its way to the agent.
     private(set) var askingAgent = false
-    /// The restic commands are shown (the disclosure is open).
+    /// The restic commands' sheet is open (`RestoreCommandsSheet`).
     var commandsShown = false
     /// The plan's backups to choose from (`loadSnapshots`); the commands restore the one chosen.
     private(set) var snapshots: RestoreSnapshotList
@@ -221,6 +221,12 @@ final class RestoreFilesModel {
 
     func select(snapshot id: String) {
         snapshots.select(id)
+    }
+
+    /// "Show restic Commands…" on a backup: the commands restore the backup chosen, so it is chosen first.
+    func showCommands(for id: String) {
+        select(snapshot: id)
+        commandsShown = true
     }
 
     // MARK: Browsing the backup chosen

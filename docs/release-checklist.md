@@ -65,9 +65,9 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
   diff -r ~/Downloads/"Restored <name> <date>"/<name>/<file> /<path of the folder>/<file>
   ```
 
-  Each `diff` must print nothing. If no three files qualify, say so in the record rather than passing it. Then open
-  "Show restic Commands" and check the third command names the same backup's ID. Delete the restored folder
-  afterwards.
+  Each `diff` must print nothing. If no three files qualify, say so in the record rather than passing it. Then
+  right-click that backup in the list, choose Show restic Commands…, and check the third command names the same
+  backup's ID. Delete the restored folder afterwards.
 
 - [ ] **5. An update keeps working (from the second release on; not applicable to 0.1.0).** With the previous release
   installed and running, drag the new DMG's `Restorey.app` over it in Finder (Replace), then open it. Check:

@@ -23,7 +23,7 @@ All notable changes to Restorey are listed here. The format follows
   (mixed when only some of a folder is ticked) and a search of the backup by name. A backup's contents are read from
   restic once, about a minute for a home folder, then kept, so it opens at once after that. You can restore once they
   have been read: until then Restore to Downloads is off, with a line saying why, and when they can't be read the line
-  points to "Show restic Commands".
+  says restic can restore the backup from Terminal, with Show restic Commands… beside it.
 - One restore brings back everything ticked, up to 1,000 separate items, into one new folder in Downloads, laid out
   from the folder they share. Each ticked item is checked for afterwards, and one that didn't arrive is listed and
   marks the folder "(incomplete)".
@@ -40,7 +40,9 @@ All notable changes to Restorey are listed here. The format follows
 
 - The list of backups in Restore Files no longer waits for a running backup: it arrives in a few seconds whatever
   else is running, and a list the window has already had shows at once while it is checked for newer backups.
-- The restic commands in Restore Files are under "Show restic Commands". They, and the recovery kit, are unchanged.
+- The restic commands in Restore Files are in a sheet, opened by Show restic Commands… on a backup's context menu (it
+  chooses that backup; VoiceOver has it in the row's Actions), or by the button beside the line under the columns
+  when a backup's contents can't be read. They, and the recovery kit, are unchanged.
 - Restore Files' columns are macOS's own column browser, so they look, scroll and resize as Finder's, and the keys are
   Finder's: arrows within and between columns, type-to-select, Space to tick, Return into a folder. Each row shows the
   system's icon for its kind or file type, and a click on its tick box ticks without opening the folder. Before, the

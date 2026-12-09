@@ -300,6 +300,20 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
   both worked out from the frame the cell is drawn in (`TickBoxLayout`; the browser asks the column's table for it,
   `frameOfCell(atColumn:row:)`). The reproduction and the evidence are in
   `docs/build-records/2026-12-08-restore-browse/ui-round-2-report.md`.
+- **The restic commands are a sheet, not part of the window** (owner: they needn't be on the same page). The
+  "Show restic Commands" disclosure under Restore to Downloads (the sketch above) is gone. The same commands open in a
+  sheet titled "Restore from Terminal" (`App/RestoreCommandsSheet.swift`): the copy buttons and "Copied", the
+  paste-problem sentences, Show Passwords and Keys and the Option peek (its `OptionKeyMonitor` now on the sheet's
+  window, which is key while the sheet is open, so the secrets go back to dots when it closes), and Done, with Return
+  and Esc closing it. It opens two ways: "Show restic Commands…" on a backup's context menu
+  (`contextMenu(forSelectionType:)`, which hands over the row right-clicked, chosen or not; the backup is chosen
+  first, since the commands restore the backup chosen), with the same command as the row's VoiceOver action (the
+  accessibility tree showed the rows offer VoiceOver no menu of their own); and a "Show restic Commands…" button beside
+  the line by Restore when a backup's contents can't be read, which line now reads "Until they can be read, restic can
+  restore this backup from Terminal." (`RestoreBrowser.restoreNote`, `restoreNoteOffersCommands`). After Touch ID or
+  the password, the sheet, not only its window, is made key again (`OwnerAuthentication.confirm`), so a reveal waiting
+  for the key window carries on. The app's main menu has no item for it: it holds only the standard app, Edit, Window
+  and Help menus.
 
 ### Restoring what is ticked
 

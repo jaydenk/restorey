@@ -4,14 +4,12 @@ import SwiftUI
 /// "Restore Files…" (UI design §5; design of 8 Dec 2026): the plan's backups by date (`RestoreSnapshotList`), the
 /// chosen one's contents in columns to tick (`RestoreBrowserView`), and a restore of what is ticked into a new folder
 /// in Downloads. The browser is the only way to say what to restore (owner, 9 Dec 2026): while the contents are being
-/// read Restore waits, with a line saying why, and when they can't be read the line points to the restic commands,
-/// which restore the backup chosen. The agent runs the restore; this window shows its progress, Cancel and how it
-/// ended (`RestoreFilesModel`), and it carries on with the window closed.
+/// read Restore waits, with a line saying why, and when they can't be read the line says restic can restore the backup
+/// from Terminal, with "Show restic Commands…" beside it. The agent runs the restore; this window shows its progress,
+/// Cancel and how it ended (`RestoreFilesModel`), and it carries on with the window closed.
 ///
-/// Under a disclosure, the plan's restic commands, as the recovery kit's "Restore without Restorey" has them, with a
-/// copy button each. Passwords and keys show as dots; "Show Passwords and Keys" keeps them shown and holding Option
-/// shows them while held (`OptionKeyMonitor`), after Touch ID or the login password once per opening. Until the list
-/// of backups is here, and when it can't be had, the commands restore the latest backup, as the kit's do.
+/// The plan's restic commands are a sheet (`RestoreCommandsSheet`; owner's hand check of build 860), opened from a
+/// backup's context menu or VoiceOver action, which chooses that backup, or from the button by the line above.
 struct RestoreFilesView: View {
     let model: RestoreFilesModel
 
@@ -30,11 +28,6 @@ struct RestoreFilesView: View {
                 if model.plan != nil {
                     backups
                     restore
-                    DisclosureGroup("Show restic Commands", isExpanded: Binding(
-                        get: { model.commandsShown }, set: { model.commandsShown = $0 })
-                    ) {
-                        VStack(alignment: .leading, spacing: 12) { commands }.padding(.top, 8)
-                    }
                 } else {
                     Text("Pick a plan.").foregroundStyle(.secondary)
                 }
@@ -51,47 +44,8 @@ struct RestoreFilesView: View {
         .task(id: ContentsRequest(planID: model.planID, snapshotID: model.snapshots.selectedID)) {
             await model.loadContents()
         }
-        .background(OptionKeyMonitor(
-            onChange: { model.optionChanged($0) }, onResignKey: { model.resignedKey() }, onBecomeKey: { model.becameKey() }))
-    }
-
-    @ViewBuilder private var commands: some View {
-        Text("restic restores this plan’s files from Terminal, with or without Restorey: install restic (restic.net), then paste these in order. The recovery kit has the same commands.")
-            .fixedSize(horizontal: false, vertical: true)
-        ForEach(model.commands) { command in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(command.title).font(.callout).foregroundStyle(.secondary)
-                HStack(alignment: .top, spacing: 8) {
-                    Text(model.revealed ? command.revealedDisplayText : command.text)
-                        .font(.system(.callout, design: .monospaced))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-                    Button(model.copied == command.title ? "Copied" : "Copy") { let title = command.title; Task { await model.copy(title) } }
-                        .disabled(model.working || command.pasteProblem != nil)
-                        .accessibilityLabel("Copy \(command.title)")
-                }
-                // A command a terminal would read part of as keystrokes: said here, and not copied.
-                if let problem = command.pasteProblem { SeverityText(problem, severity: .warning) }
-                if command.text.contains(RestoreCommands.folderPlaceholder) {
-                    Text("Replace \(RestoreCommands.folderPlaceholder) with the folder’s full path. It arrives inside Restored at that same path.")
-                        .explanatoryNote()
-                }
-            }
-        }
-        HStack(spacing: 8) {
-            if model.working { ProgressView().controlSize(.small) }
-            Text("Hold Option for a quick look at the passwords and keys. Copy puts the real command on the clipboard.")
-                .explanatoryNote()
-            Spacer()
-            Button(model.reveal.buttonTitle(authenticated: model.authenticated)) {
-                Task { await model.revealButtonPressed() }
-            }
-            .disabled(model.working)
-        }
-        if let problem = model.problem {
-            SeverityText(problem)
+        .sheet(isPresented: Binding(get: { model.commandsShown }, set: { model.commandsShown = $0 })) {
+            RestoreCommandsSheet(model: model)
         }
     }
 
@@ -133,9 +87,16 @@ struct RestoreFilesView: View {
         }
         if let problem = model.restoreProblem { SeverityText(problem) }
 
-        // Why Restore can't be pressed yet, by it: the contents are being read, or can't be.
+        // Why Restore can't be pressed yet, by it: the contents are being read, or can't be (then the way to the
+        // restic commands, which restore the backup chosen).
         if let note = model.restoreNote {
-            Text(note).explanatoryNote().fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(note).explanatoryNote().fixedSize(horizontal: false, vertical: true)
+                if model.browser.restoreNoteOffersCommands {
+                    Spacer(minLength: 0)
+                    Button(RestoreBrowser.showCommandsTitle) { model.commandsShown = true }
+                }
+            }
         }
         HStack(spacing: 8) {
             Text("Goes into a new folder in Downloads. Nothing on this Mac is replaced, and it carries on if you close this window.")
@@ -241,6 +202,15 @@ struct RestoreFilesView: View {
                         .tag(row.id)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(row.when), \(row.folders), \(row.madeBy)")
+                        // The context menu's command for VoiceOver's Actions: a row offers no menu of its own to
+                        // VoiceOver (only the list does), checked in the accessibility tree.
+                        .accessibilityAction(named: "Show restic Commands") { model.showCommands(for: row.id) }
+                    }
+                }
+                // The backup right-clicked, whether chosen or not (`forSelectionType` hands over the row clicked).
+                .contextMenu(forSelectionType: String.self) { ids in
+                    if let id = ids.first, ids.count == 1 {
+                        Button(RestoreBrowser.showCommandsTitle) { model.showCommands(for: id) }
                     }
                 }
                 .listStyle(.bordered)
