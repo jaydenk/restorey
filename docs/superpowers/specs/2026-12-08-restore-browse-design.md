@@ -291,6 +291,16 @@ Goes into a new folder in Downloads. Nothing on this Mac is replaced.
 - Clear… in Settings ▸ General, once it has worked, also drops the tree kept in memory, so the next opening of that
   backup reads afresh; a Restore Files window already open keeps showing what it has.
 
+*As built (9 Dec 2026, after the owner's hand check of build 860):*
+
+- **A click on a tick box ticks it.** In build 860 it didn't: the browser looked for the box measured from the row's
+  edge (`NSBrowser.frame(ofRow:inColumn:)`), but on macOS 27 each column is an inset-style table (a private
+  `NSTableView` subclass) that draws the cell 16 pt in from that edge, so the box drawn was to the right of where the
+  click was looked for, and a click on it chose the row instead. The box's place and the place a click ticks are now
+  both worked out from the frame the cell is drawn in (`TickBoxLayout`; the browser asks the column's table for it,
+  `frameOfCell(atColumn:row:)`). The reproduction and the evidence are in
+  `docs/build-records/2026-12-08-restore-browse/ui-round-2-report.md`.
+
 ### Restoring what is ticked
 
 Stage 1's restore, asked for several items instead of one.

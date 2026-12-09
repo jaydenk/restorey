@@ -352,14 +352,36 @@ final class TickingBrowser: NSBrowser {
         didSet { resetToolTip() }
     }
 
-    /// The row and column whose box is at `point` (in the browser's coordinates), when it has one.
+    /// The row and column whose box is at `point` (in the browser's coordinates), when it has one. The box is where the
+    /// cell drew it (`TickBoxLayout`, from the frame the cell is drawn in), not measured from the row's edge.
     private func tickBox(at point: NSPoint) -> (row: Int, column: Int)? {
         var row = -1
         var column = -1
-        guard getRow(&row, column: &column, for: point), row >= 0, column >= 0 else { return nil }
-        let frame = frame(ofRow: row, inColumn: column)
-        guard RestoreBrowserCell.tickBoxArea(inRow: frame).contains(point), tickBoxAt?(row, column) == true else { return nil }
+        guard getRow(&row, column: &column, for: point), row >= 0, column >= 0,
+            let cell = cellFrame(at: point, row: row),
+            TickBoxLayout.clickArea(inCellFrame: cell).contains(point),
+            tickBoxAt?(row, column) == true
+        else { return nil }
         return (row, column)
+    }
+
+    /// The frame the cell of `row` under `point` is drawn in, in the browser's coordinates: the frame the column's
+    /// table gives it (`NSTableView.frameOfCell(atColumn:row:)`). Not `frame(ofRow:inColumn:)`, which is the whole row:
+    /// on macOS 27 each column is an inset-style table (a private `NSTableView` subclass) that draws the cell 16 pt in
+    /// from the row's leading edge and the system's arrow beside it, so a box measured from the row's edge was 16 pt to
+    /// the left of the box drawn, and a click on the drawn box chose the row (owner's hand check of build 860). The
+    /// table is the one AppKit's own hit test finds under the point, the view the click would otherwise go to.
+    private func cellFrame(at point: NSPoint, row: Int) -> NSRect? {
+        guard let superview else { return nil }
+        var view = super.hitTest(convert(point, to: superview))
+        while let found = view, !(found is NSTableView) {
+            view = found === self ? nil : found.superview
+        }
+        guard let table = view as? NSTableView else { return nil }
+        let inTable = table.convert(point, from: self)
+        let column = table.column(at: inTable)
+        guard column >= 0, table.row(at: inTable) == row else { return nil }
+        return convert(table.frameOfCell(atColumn: column, row: row), from: table)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -402,13 +424,8 @@ final class RestoreBrowserCell: NSBrowserCell {
         }
     }
 
-    private static let inset: CGFloat = 4
-    private static let box: CGFloat = 16
-
-    /// Where a click ticks: the row's leading inset and box, a little wider than the box so it is easy to hit.
-    static func tickBoxArea(inRow frame: NSRect) -> NSRect {
-        NSRect(x: frame.minX, y: frame.minY, width: inset + box + 3, height: frame.height)
-    }
+    private static let inset = TickBoxLayout.inset
+    private static let box = TickBoxLayout.size
 
     /// The system's checkbox, drawn into each row: three states (`NSControl.StateValue.mixed` for a folder partly
     /// ticked), in the row's selected or plain style.
@@ -438,9 +455,10 @@ final class RestoreBrowserCell: NSBrowserCell {
             case .mixed: .mixed
             }
             checkbox.backgroundStyle = backgroundStyle
-            checkbox.draw(withFrame: NSRect(x: x, y: midY - Self.box / 2, width: Self.box, height: Self.box), in: controlView)
+            // Where `TickingBrowser` looks for it: both from this frame (`TickBoxLayout`).
+            checkbox.draw(withFrame: TickBoxLayout.box(inCellFrame: cellFrame), in: controlView)
         }
-        x += Self.box + 4
+        x += Self.box + TickBoxLayout.gap
         let dim: CGFloat = row.isHidden ? 0.5 : 1
         content.icon.draw(
             in: NSRect(x: x, y: midY - Self.box / 2, width: Self.box, height: Self.box), from: .zero,
