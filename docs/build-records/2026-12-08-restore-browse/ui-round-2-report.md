@@ -96,10 +96,16 @@ Every visible tickable row: old 0 of 7 ticked, new 7 of 7. Real clicks on screen
   `NSBrowser` in a window, and the package can't link AppKit (the agent links it) and the app has no hosted test
   target. It was verified in the harness only, as above.
 
-### Seen in passing, not changed
+### Follow-up: two arrows on folder rows (fixed)
 
-Folder rows show two arrows: the cell's own (`NSBrowserCell.branchImage`, drawn by `drawInterior`) and the system's
-`>` drawn by the inset table beside the cell (visible in the harness screenshots). Left for the owner to decide.
+Folder rows showed two arrows: a black triangle, which was our cell's (`NSBrowserCell.branchImage`, drawn at the
+trailing edge of the cell's frame by `drawInterior`), and the system's chevron, drawn by the column's inset table in
+the space beside the cell's frame (the 21.5 pt between the cell's 191.5 pt and the row's 229 pt). The cell no longer
+draws one. With fake data in the harness the system's chevron showed exactly once on every folder row: in light and
+dark appearance, unselected (Music, Projects), selected in a column without focus (grey, Documents) and selected with
+focus (emphasised, white on blue, Projects). It also showed on a folder's row before its column was ever opened. A
+file's size and date end at the cell's trailing edge, so they stop before the arrow's space and don't meet it; folder
+rows have no size or date.
 
 ## Job 2: "Show restic Commands" leaves the window body
 
@@ -149,4 +155,4 @@ Folder rows show two arrows: the cell's own (`NSBrowserCell.branchImage`, drawn 
 5. VoiceOver on a backup row: the Actions rotor lists "Show restic Commands". Keyboard only, without VoiceOver: no way
    to open the context menu was found; the sheet is reachable by keyboard only through the button when contents can't
    be read. Say whether that is enough.
-6. The two arrows on folder rows (above).
+6. Folder rows: one arrow, the system's (above).

@@ -410,9 +410,10 @@ final class TickingBrowser: NSBrowser {
 }
 
 /// One row of the columns: a three-state tick box (none for a name that can't be ticked by itself), the system's icon
-/// for its kind, its name (dimmed when hidden, as Finder dims hidden items), a file's size and date, and the system's
-/// arrow for a folder. What it draws is its `representedObject` (`Content`), which NSCell's own copying keeps: a Swift
-/// stored property on an NSCell subclass isn't safely copied when the browser copies its cells.
+/// for its kind, its name (dimmed when hidden, as Finder dims hidden items), and a file's size and date. A folder's
+/// arrow is the system's, drawn by the column beside the cell. What it draws is its `representedObject` (`Content`),
+/// which NSCell's own copying keeps: a Swift stored property on an NSCell subclass isn't safely copied when the browser
+/// copies its cells.
 final class RestoreBrowserCell: NSBrowserCell {
     final class Content: NSObject {
         let row: RestoreBrowser.Row
@@ -465,14 +466,9 @@ final class RestoreBrowserCell: NSBrowserCell {
             operation: .sourceOver, fraction: dim, respectFlipped: true, hints: nil)
         x += Self.box + 5
 
+        // No arrow here: on macOS 27 the column's table draws the system's arrow for a folder itself, beside this
+        // cell's frame rather than inside it, so the size and date can run to the cell's trailing edge.
         var right = cellFrame.maxX - Self.inset
-        if !isLeaf, let arrow = emphasized ? NSBrowserCell.highlightedBranchImage : NSBrowserCell.branchImage {
-            right -= arrow.size.width
-            arrow.draw(
-                in: NSRect(x: right, y: midY - arrow.size.height / 2, width: arrow.size.width, height: arrow.size.height),
-                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            right -= 4
-        }
         if let size = row.size {
             let detail = [size, row.modified].compactMap { $0 }.joined(separator: "  ")
             let color: NSColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
