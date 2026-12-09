@@ -178,3 +178,13 @@ rows have no size or date.
 path. `TickBoxLayout.swift` imported only Foundation and used `CGRect`; the app sees `CGRect` through CoreGraphics.
 Importing CoreGraphics in that file by name made the Release build succeed. Debug builds and `swift test` never showed
 it, which is why the subagent's checks passed.
+
+## After the report: a crash on unticking "Show hidden items" (9 Dec 2026)
+
+Owner's hand check of build 861: unticking "Show hidden items" crashed the app. The crash log shows `EXC_BAD_ACCESS`
+in `objc_retain`, called from `-[NSButtonCell drawWithFrame:inView:]`, called from
+`RestoreBrowserCell.drawInterior` (the shared checkbox cell's draw). Cause: `NSCell.controlView` is declared `assign`
+in NSCell.h, so the one checkbox cell shared by every row kept an unretained pointer to the last column it drew in;
+`loadColumnZero()` (run when hidden items are shown or not) frees the columns, and the next draw touched the dead
+view. Fix: the cell's `controlView` is cleared after each draw. Not reproduced before the fix and not covered by an
+automated test (it needs a real browser in a window); the diagnosis rests on the crash log and the header.

@@ -458,6 +458,11 @@ final class RestoreBrowserCell: NSBrowserCell {
             checkbox.backgroundStyle = backgroundStyle
             // Where `TickingBrowser` looks for it: both from this frame (`TickBoxLayout`).
             checkbox.draw(withFrame: TickBoxLayout.box(inCellFrame: cellFrame), in: controlView)
+            // Drawing leaves the cell pointing at the view it drew in, and NSCell doesn't keep that view alive
+            // (`controlView` is `assign`). This one cell outlives every column, so it must not remember one: the
+            // columns are thrown away when hidden items are shown or not, and the next draw crashed on the dead view
+            // (owner's hand check of build 861).
+            checkbox.controlView = nil
         }
         x += Self.box + TickBoxLayout.gap
         let dim: CGFloat = row.isHidden ? 0.5 : 1
