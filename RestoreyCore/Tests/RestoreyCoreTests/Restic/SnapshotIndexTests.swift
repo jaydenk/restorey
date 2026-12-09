@@ -5,6 +5,11 @@ import Testing
 
 /// The compact, compressed and encrypted listing of one backup (design of 8 Dec 2026): whole or absent, never another
 /// backup's or another plan's, and unreadable without the plan's key.
+///
+/// One at a time: five of these compress and seal megabytes, and Swift Testing starts a suite's tests together. On
+/// CI's 3 to 4 cores they held every thread the tests share for about ten seconds (PR 14's log, 10 Dec 2026), so a
+/// test with a deadline started beside them (`NetworkQualityTests.aRunPastTheBoundTimesOutAndIsKilled`, 8 s) ran out.
+@Suite(.serialized)
 struct SnapshotIndexTests {
     private static let id = String(repeating: "ab", count: 32)
     private static let other = String(repeating: "cd", count: 32)
