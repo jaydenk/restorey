@@ -55,6 +55,17 @@ enum RestoreFolder {
         }
     }
 
+    /// The items of `selection` that aren't at their place under `target` once restic has ended: each arrives at its
+    /// path below the folder the items share. A look at each one's own entry, following no link.
+    static func missing(_ selection: RestoreSelection, in target: URL) -> [String] {
+        guard let shared = selection.sharedFolder else { return [] }
+        let prefix = shared == "/" ? "" : shared
+        return selection.paths.filter { path in
+            var info = stat()
+            return lstat(target.path + path.dropFirst(prefix.count), &info) != 0
+        }
+    }
+
     /// Removes the folder at `path` if it is empty, and does nothing otherwise.
     static func removeIfEmpty(_ path: String) {
         rmdir(path)

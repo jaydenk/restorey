@@ -17,17 +17,23 @@ enum OwnerAuthentication {
     }
 
     /// `reason` completes macOS's "Restorey is trying to …", so it starts with a verb in lower case. When the
-    /// prompt has gone, whichever way it ended, the window of `returningTo` is made key again. Nothing asks for
-    /// activation here (O1 diagnosis): macOS itself gives the front back to Restorey, an ordinary app while the
-    /// window is open (`WindowActivation`), and a request with no user input behind it is always refused anyway.
+    /// prompt has gone, whichever way it ended, the window of `returningTo` (or the sheet on it) is made key again.
+    /// Nothing asks for activation here (O1 diagnosis): macOS itself gives the front back to Restorey, an ordinary app
+    /// while the window is open (`WindowActivation`), and a request with no user input behind it is always refused
+    /// anyway.
     static func confirm(reason: String, returningTo window: AppWindowKind) async -> Outcome {
         let outcome = await ask(reason: reason)
         // Only a window still on screen: one closed during the prompt stays closed (review M1). A closed window can
         // outlive its closing (it isn't released when closed), and ordering it front again would show an empty
         // window that Restorey's activation policy no longer counts.
-        NSApplication.shared.windows
-            .first { $0.identifier?.rawValue == window.rawValue && $0.isVisible }?
-            .makeKeyAndOrderFront(nil)
+        // A sheet on it (Restore Files' restic commands) is what asked, so it is the one made key: the window it is
+        // attached to orders front with it.
+        if let shown = NSApplication.shared.windows.first(where: {
+            $0.identifier?.rawValue == window.rawValue && $0.isVisible
+        }) {
+            shown.makeKeyAndOrderFront(nil)
+            shown.attachedSheet?.makeKey()
+        }
         return outcome
     }
 

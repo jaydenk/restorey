@@ -30,6 +30,9 @@ import Foundation
     func saveNetworkSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// `NotificationSettings` → `AgentStatus`. Which notifications are posted, saved as sent.
     func saveNotificationSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// `RestoreSettings` → `AgentStatus`. "Keep new backups ready to browse", saved as sent; it applies from the next
+    /// backup's end and reads nothing already backed up.
+    func saveRestoreSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// → `AgentStatus`. Runs an upload speed test on the current network now, or joins one in flight, and replies once it
     /// has ended. A test that fails isn't an error: the status then carries the failure (`uploadSpeed.record`). What
     /// refuses it, with a sentence (`SpeedTestRefusal.message`), is no network, a constrained or expensive network, a
@@ -71,6 +74,18 @@ import Foundation
     /// ID is restic's full one and nothing else (`SnapshotEntry.isValidID`). `restic snapshots` in the repository's
     /// queue, so it waits behind a backup; nothing is changed or recorded, and no secret is in the reply.
     func listSnapshots(_ planID: String, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// `IndexRequest` → the backup's listing, compressed (design of 8 Dec 2026, browsing): reads the backup's whole
+    /// contents into its listing first when there isn't one (about a minute for a home folder; progress is in
+    /// `AgentStatus.indexing`), then opens it and replies with its lzfse stream, which the app parses with
+    /// `SnapshotIndex.parse(compressed:expecting:)`. The listing is encrypted with a key only the agent holds, so only
+    /// the agent opens it (owner, 8 Dec 2026).
+    ///
+    /// The one reply that isn't JSON: the reply's `Data` is the stream itself, about 21 MB for a home folder, which
+    /// JSON would grow by a third as base64. XPC carries data that size out of line (Mach out-of-line memory), not in
+    /// the message. Reads only, takes no lock, records nothing.
+    func loadIndex(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// → `AgentStatus`: stops the read the Restore Files window asked for, if one is under way.
+    func cancelIndexing(withReply reply: @escaping @Sendable (Data?, String?) -> Void)
     /// `RestoreRequest` → `AgentStatus` (design of 8 Dec 2026): starts a restore of one snapshot, whole or one folder or
     /// file, into a new folder in Downloads that the agent names and makes; nothing on the Mac is replaced. The reply
     /// comes once the restore is waiting its turn in the repository's queue: its progress (`PlanStatus.restore`) and

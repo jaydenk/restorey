@@ -37,6 +37,11 @@ extension AgentState {
         guard request.secrets.allSatisfy({ $0.key.planID == request.plan.id }) else {
             throw AgentError.foreignSecret
         }
+        // The listing key is the agent's own (`SecretKey.listingKey`): a save never writes or restores it. It can't
+        // come over XPC (it doesn't decode); this keeps any other caller from replacing it too.
+        if request.secrets.contains(where: { if case .listingKey = $0.key { true } else { false } }) {
+            throw AgentError.invalidRequest("the key for the backup listings can’t be saved with a plan")
+        }
         let checkInKey = SecretKey.checkInURL(request.plan.id)
         if !request.plan.hasCheckInURL, request.secrets.contains(where: { $0.key == checkInKey }) {
             throw AgentError.invalidRequest("a check-in URL was sent for a plan saved without one")
@@ -129,9 +134,11 @@ extension AgentState {
         // A measurement after an adopt is stopped rather than refusing the delete (setup's Cancel deletes the
         // plan it just adopted). restic has `interruptGracePeriod` to stop; its record is written before the
         // plan goes. One still waiting in the queue finds the plan gone and doesn't start.
-        // A restore from the app is stopped the same way, waiting or running.
+        // A restore from the app is stopped the same way, waiting or running, and so is a read of a backup's contents
+        // (registered as a measurement, but not among the measurements' handles: Pause and Cancel Backup don't reach it).
         if measuring[id] != nil || restoring[id] != nil {
             await runner?.stopMeasurement(planID: id)
+            await runner?.stopIndexing(planID: id)
             await runner?.stopRestore(planID: id)
             while measuring[id] != nil || restoring[id] != nil {
                 await withCheckedContinuation { measuringWaiters.append($0) }
@@ -160,6 +167,8 @@ extension AgentState {
             if let runLogs {
                 do { try await runLogs.removePlan(id) } catch { failures.append("its run logs (\(error.localizedDescription))") }
             }
+            // The backup listings kept for browsing: the names of everything the plan backed up.
+            await runner?.removeListings(planID: id)
             let status = pushStatus()
             if !failures.isEmpty {
                 throw AgentError.storage(
@@ -324,6 +333,18 @@ extension AgentState {
             try await saveConfig(updated)
             // Problems with backups gates the alert rounds: bring the alerts up to date with it now, not at the next tick.
             scheduleAlertDelivery()
+            return pushStatus()
+        }
+    }
+
+    /// Saves the restore settings beside the plans in `config.json` and pushes the status. Turning "Keep new backups
+    /// ready to browse" on reads nothing already backed up: the runner looks at it only as each later backup ends.
+    public func saveRestoreSettings(_ settings: RestoreSettings) async throws -> AgentStatus {
+        try requireMutable()
+        return try await serialisedWrite {
+            var updated = config
+            updated.restore = settings
+            try await saveConfig(updated)
             return pushStatus()
         }
     }

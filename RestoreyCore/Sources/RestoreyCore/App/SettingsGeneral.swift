@@ -111,6 +111,14 @@ public enum SettingsGeneral {
         body: "Backups aren’t affected. The next backup of each plan downloads its repository’s index and folder listings "
             + "again, which takes longer and, on storage that charges for downloads, costs a little.")
 
+    // MARK: Keeping new backups ready to browse (design of 8 Dec 2026, browsing)
+
+    /// The switch beside the cache row, since Clear… removes the listings it keeps (`RestoreSettings.keepNewBackupsReady`).
+    public static let keepNewBackupsReadyTitle = "Keep new backups ready to browse"
+    public static let keepNewBackupsReadyNote =
+        "Reads each backup’s contents when it finishes, about a minute for a home folder, so Restore Files opens it at once. "
+        + "Off, a backup’s contents are read the first time you browse it."
+
     /// Open at login is on only while `SMAppService.mainApp` is enabled (`loginItemIsEnabled`).
     public static func openAtLogin(_ status: AgentServiceStatus) -> LoginSwitch {
         LoginSwitch(

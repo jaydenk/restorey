@@ -34,7 +34,8 @@ extension PlanRunner {
         return pausing ? .alreadyPausing : .nothingToCancel
     }
 
-    /// Asks every run in flight (recovery's unlocks, backups, maintenance, create, adopt) to stop with
+    /// Asks every run in flight (recovery's unlocks, backups, maintenance, create, adopt, restores and a backup's
+    /// contents being read) to stop with
     /// `intent`, giving restic `killAfter` to honour SIGINT. A run whose step hasn't started yet stops
     /// before restic does. A run already being stopped (a pause) keeps that request, since a second
     /// SIGINT would make restic skip removing its lock and its outcome carries no verdict either, but its
@@ -42,7 +43,9 @@ extension PlanRunner {
     /// SIGINT would outlive launchd's exit timeout and the next start would record a false failure.
     /// `AgentState.stopForSystem` is the way in.
     func interruptAll(_ intent: InterruptIntent, killAfter: Duration) async {
-        for handle in Array(handles.values) + measurementHandles.values.flatMap({ $0 }) + Array(restoreHandles.values) {
+        let all = Array(handles.values) + measurementHandles.values.flatMap { $0 } + Array(restoreHandles.values)
+            + [indexRead?.handle].compactMap { $0 }
+        for handle in all {
             if handle.intent == nil {
                 guard let process = handle.request(intent) else { continue }
                 await process.interrupt(intent, killAfter: killAfter)
@@ -61,7 +64,7 @@ extension PlanRunner {
         let handle = try await begin(planID, isBackup: true)
         background[planID] = Task {
             let record = await backup(planID: planID, trigger: .manual, handle: handle)
-            await end(planID, handle)
+            await end(planID, handle, after: record)
             return record
         }
     }
@@ -87,9 +90,12 @@ extension PlanRunner {
         return handle
     }
 
-    func end(_ planID: UUID, _ handle: RunHandle) async {
+    /// Ends the plan's run. `backup` is the record a backup run returned: one that made a snapshot is queued to be read
+    /// ahead when "Keep new backups ready to browse" is on.
+    func end(_ planID: UUID, _ handle: RunHandle, after backup: RunRecord? = nil) async {
         if handles[planID] === handle { handles[planID] = nil }
         await deps.state.endRun(planID: planID)
+        if let backup { await readAheadIfWanted(planID: planID, after: backup) }
         guard startWhenPausedRunEnds.remove(planID) != nil else { return }
         // Paused again meanwhile: the new pause wins, and its end is the scheduler's catch-up.
         if let until = try? await deps.state.runInputs(planID).history.pausedUntil, until > deps.now() { return }
@@ -99,5 +105,25 @@ extension PlanRunner {
             let message = (error as? AgentError)?.message ?? "\(error)"
             deps.agentLog("Couldn't start the backup Resume asked for, for plan \(planID.uuidString): \(message)")
         }
+    }
+
+    /// Queues the backup's snapshot to be read into its index (`queueIndex`, which returns at once) when the setting is
+    /// on. By now the backup and its tidy-up have ended and restic's lock is released, so the read, which takes no lock
+    /// and runs outside the repository's queue, holds up neither this run's end nor the next backup. Only the backup
+    /// that just ended is queued: turning the setting on reads nothing older, and a read missed earlier (stopped, or the
+    /// Mac slept) is left to be done when browsed.
+    private func readAheadIfWanted(planID: UUID, after backup: RunRecord) async {
+        guard Self.madeSnapshot(backup.outcome), let snapshotID = Self.snapshotID(of: backup),
+            await deps.state.restoreSettings.keepNewBackupsReady
+        else { return }
+        // restic's backup summary counts files only, not folders, so it can't stand in for the snapshot's own count of
+        // both: the progress line shows the count read alone.
+        queueIndex(IndexRequest(planID: planID, snapshotID: snapshotID, itemCount: nil))
+    }
+
+    /// The snapshot a backup made: the outcome's ID, or the summary's for a backup that ended with a warning.
+    private static func snapshotID(of record: RunRecord) -> String? {
+        if case .success(let id?) = record.outcome { return id }
+        return record.summary?.snapshotID
     }
 }

@@ -104,6 +104,8 @@ public struct HelperResponder: Sendable {
         case .s3SecretAccessKey: "S3 secret access key"
         case .environment: "environment value"
         case .checkInURL: "check-in URL"
+        // Never asked for: the helper's two kinds name only the password and the S3 keys.
+        case .listingKey: "listing key"
         }
     }
 

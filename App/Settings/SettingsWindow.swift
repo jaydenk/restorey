@@ -21,6 +21,9 @@ struct SettingsContext {
     let showRestoreFiles: (UUID) -> Void
     /// A plan was deleted: setup progress that names it is forgotten (live finding 2).
     let planDeleted: (UUID) -> Void
+    /// General's Clear… worked: the backup tree the Restore Files window keeps in memory (`SnapshotListCache.contents`)
+    /// goes with the listings on disk, so the next opening of that backup reads it afresh.
+    let resticCacheCleared: () -> Void
 }
 
 /// The Settings window's content (visual polish §1): the pane the toolbar picks, General, Notifications or Network,

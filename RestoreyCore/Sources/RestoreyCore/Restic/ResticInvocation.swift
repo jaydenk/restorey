@@ -59,6 +59,9 @@ public struct ResticContext: Sendable {
     /// The Restore Files list (`PlanRunner.listSnapshots`): `snapshots` with `--no-lock`, so it reads beside a backup
     /// or any other client without waiting for, or failing on, a lock. Only `snapshots` reads it.
     public var snapshotsWithoutLock = false
+    /// What a restore brings back, in full (`RestoreRequest.selection`): the operation keeps only a summary, since it
+    /// is stored with every History record. Only `restore` reads it.
+    public var restoreSelection: RestoreSelection?
     /// The new, empty folder a restore writes into (`--target`), made by the runner. Only `restore` reads it.
     public var restoreTarget: URL?
 
@@ -128,7 +131,10 @@ public enum ResticOperation: Codable, Sendable, Equatable {
     /// `restore <id> --target <new folder>`, or for one item `restore <id>:<its folder> --include /<its name>`, so the
     /// item arrives directly under the target (design of 8 Dec 2026). The target is `ResticContext.restoreTarget`:
     /// always a new, empty folder, so nothing is overwritten and nothing deleted.
-    case restore(RestoreSelection)
+    case restore(RestoreItems)
+    /// `ls --no-lock <id>`: everything one snapshot holds, for its index (design of 8 Dec 2026, browsing). Reads only
+    /// and takes no lock, so it runs beside a backup. Never recorded.
+    case listContents(snapshotID: String)
 
     /// A restore from the app. Its records are in History, but aren't the plan's backup work.
     public var isRestore: Bool {
@@ -151,6 +157,7 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .forgetPreview(let kind): "forget-preview-\(kind.rawValue)"
         case .forgetSnapshots: "forget-snapshots"
         case .restore: "restore"
+        case .listContents: "ls"
         }
     }
 
@@ -176,7 +183,8 @@ public enum ResticOperation: Codable, Sendable, Equatable {
             self = .forgetPreview(kind)
         case "forgetSnapshots": self = .forgetSnapshots(ids: try c.decode([String].self, forKey: .ids))
         // The selection's own keys sit beside `type`, and its decoding checks them again.
-        case "restore": self = .restore(try RestoreSelection(from: decoder))
+        case "restore": self = .restore(try RestoreItems(from: decoder))
+        case "listContents": self = .listContents(snapshotID: try c.decode(String.self, forKey: .snapshotID))
         case let other: throw UnknownCase.error(kind: "restic operation", name: other, in: c, forKey: .type)
         }
     }
@@ -203,10 +211,13 @@ public enum ResticOperation: Codable, Sendable, Equatable {
         case .forgetSnapshots(let ids):
             try c.encode("forgetSnapshots", forKey: .type)
             try c.encode(ids, forKey: .ids)
-        case .restore(let selection):
+        case .listContents(let snapshotID):
+            try c.encode("listContents", forKey: .type)
+            try c.encode(snapshotID, forKey: .snapshotID)
+        case .restore(let items):
             try c.encode("restore", forKey: .type)
-            try c.encode(selection.snapshotID, forKey: .snapshotID)
-            try c.encodeIfPresent(selection.path, forKey: .path)
+            // The summary's own keys sit beside `type`.
+            try items.encode(to: encoder)
         }
     }
 }
@@ -312,18 +323,28 @@ public func makeInvocation(_ op: ResticOperation, plan: Plan, context: ResticCon
         args = ["unlock"] + common(context)
     case .catConfig:
         args = ["cat", "config"] + common(context)
-    case .restore(let selection):
+    case .restore(let items):
         // Values joined with `=`, and the snapshot after `--`, like every value that isn't the builder's own. The
         // ID is given in full, so no `--host`, `--tag` or `--path` chooses it. No `--delete`, `--overwrite` or
-        // `--verify`: the target is new and empty, and restic checks each blob as it downloads it.
-        // Without a target (the runner always sets one) restic refuses the command, restoring nothing.
+        // `--verify`: the target is new and empty, and restic checks each blob as it downloads it. Every item is an
+        // `--include` on the command line, never in a pattern file (`RestoreSelection.itemLimit`).
+        // The runner always sets the selection and the target. Without them the command names the summary's snapshot
+        // and no target, which restic refuses, restoring nothing.
         args = ["restore"] + common(context)
         if let target = context.restoreTarget { args.append("--target=\(target.path)") }
-        if let subfolder = selection.subfolder, let pattern = selection.includePattern {
-            args += ["--include=\(pattern)", "--", "\(selection.snapshotID):\(subfolder)"]
-        } else {
-            args += ["--", selection.snapshotID]
+        if let selection = context.restoreSelection, selection.snapshotID == items.snapshotID,
+            let folder = selection.sharedFolder
+        {
+            args += selection.includePatterns.map { "--include=\($0)" } + ["--", "\(selection.snapshotID):\(folder)"]
+        } else if items.count == 0, context.restoreSelection?.paths.isEmpty != false {
+            args += ["--", items.snapshotID]
         }
+        // Items asked for with no list of them to hand: no snapshot is named, so restic refuses the command instead
+        // of restoring the whole backup.
+    case .listContents(let snapshotID):
+        // The whole snapshot in one call: one folder at a time costs restic's start-up, about four seconds against B2,
+        // for every folder (measured 8 Dec 2026). An ID that isn't a full one names nothing, and restic refuses it.
+        args = ["ls"] + common(context) + ["--no-lock"] + (SnapshotEntry.isValidID(snapshotID) ? ["--", snapshotID] : [])
     case .stats:
         // No `--host`: the size is the repository's, whichever Macs back up to it. A shared lock, so it waits
         // like the maintenance commands rather than failing at once while another client prunes.

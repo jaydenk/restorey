@@ -747,31 +747,45 @@ struct ResticInvocationTests {
     // MARK: Restore (design of 8 Dec 2026)
 
     private static let snapshot = String(repeating: "ab", count: 32)
-    private var restoreContext: ResticContext {
+
+    private func restore(_ paths: [String], selectionGiven: Bool = true) throws -> [String] {
+        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, paths: paths))
         var context = Self.context
         context.restoreTarget = URL(fileURLWithPath: "/Users/x/Downloads/Restored A")
-        return context
+        if selectionGiven { context.restoreSelection = selection }
+        return inv(.restore(selection.items), nil, context).arguments
     }
 
     @Test func restoringEverythingNamesTheSnapshotAndTheTarget() throws {
-        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: nil))
-        let args = inv(.restore(selection), nil, restoreContext).arguments
-        #expect(args == ["restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A", "--", Self.snapshot])
+        #expect(try restore([]) == ["restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A", "--", Self.snapshot])
     }
 
     @Test func restoringOneItemNamesItsParentAndIncludesItsName() throws {
-        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: "/Users/x/Documents/Fab*Filter"))
-        let args = inv(.restore(selection), nil, restoreContext).arguments
-        #expect(args == [
+        #expect(try restore(["/Users/x/Documents/Fab*Filter"]) == [
             "restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A",
             #"--include=/Fab\*Filter"#, "--", "\(Self.snapshot):/Users/x/Documents",
         ])
     }
 
+    @Test func restoringSeveralItemsIncludesEachBelowTheFolderTheyShare() throws {
+        #expect(try restore(["/Users/x/Documents/a", "/Users/x/Music/b c", "/Users/x/Documents/$HOME.txt"]) == [
+            "restore", "--json", "--cache-dir", Self.cache, "--target=/Users/x/Downloads/Restored A",
+            "--include=/Documents/a", "--include=/Music/b c", "--include=/Documents/$HOME.txt", "--", "\(Self.snapshot):/Users/x",
+        ])
+    }
+
+    /// Items asked for with the list of them missing must never become a restore of the whole backup.
+    @Test func itemsWithoutTheirListNameNoSnapshot() throws {
+        let args = try restore(["/Users/x/Documents/a"], selectionGiven: false)
+        #expect(!args.contains("--"))
+        #expect(!args.contains { $0.hasPrefix(Self.snapshot) })
+        // Everything needs no list.
+        #expect(try restore([], selectionGiven: false).suffix(2) == ["--", Self.snapshot])
+    }
+
     @Test func aRestoreNeverDeletesOverwritesByChoiceOrPicksByHost() throws {
-        let selection = try #require(RestoreSelection(snapshotID: Self.snapshot, path: "/a/b"))
-        let args = inv(.restore(selection), nil, restoreContext).arguments
-        for flag in ["--delete", "--overwrite", "--verify", "--host", "--tag", "--path", "--exclude"] {
+        let args = try restore(["/a/b", "/a/c"])
+        for flag in ["--delete", "--overwrite", "--verify", "--host", "--tag", "--path", "--exclude", "--include-file"] {
             #expect(!args.contains { $0 == flag || $0.hasPrefix(flag + "=") }, "\(flag)")
         }
     }

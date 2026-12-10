@@ -748,6 +748,36 @@ struct AgentStateTests {
         #expect(await reloaded.status().network == .defaults, "the network rules are untouched")
     }
 
+    // MARK: Restore settings
+
+    /// A config from before "Keep new backups ready to browse" existed has the setting off, with no migration.
+    @Test func aConfigWithoutRestoreSettingsDecodesWithTheSettingOff() throws {
+        let json = #"{"plans":[],"network":{"skipOnConstrainedNetwork":true,"skippedWiFiNames":[]}}"#
+        let config = try JSONDecoder().decode(ConfigFile.self, from: Data(json.utf8))
+        #expect(config.restore == RestoreSettings(keepNewBackupsReady: false))
+        #expect(try JSONDecoder().decode(RestoreSettings.self, from: Data("{}".utf8)) == .defaults)
+        let on = RestoreSettings(keepNewBackupsReady: true)
+        #expect(try JSONDecoder().decode(RestoreSettings.self, from: JSONEncoder().encode(on)) == on)
+    }
+
+    @Test func savedRestoreSettingsAreInTheStatus() async throws {
+        let dir = try TempDirectory()
+        let state = await Self.makeState(dir)
+        let pushes = Mutex<[AgentStatus]>([])
+        await state.setStatusObserver { status in pushes.withLock { $0.append(status) } }
+        #expect(await state.status().restore == .defaults)
+        let settings = RestoreSettings(keepNewBackupsReady: true)
+
+        let status = try await state.saveRestoreSettings(settings)
+
+        #expect(status.restore == settings)
+        #expect(pushes.withLock { $0 }.map(\.restore) == [settings])
+        #expect(await state.restoreSettings == settings)
+        let reloaded = await Self.makeState(dir)
+        #expect(await reloaded.status().restore == settings, "kept in config.json")
+        #expect(await reloaded.status().notifications == .defaults, "the notification settings are untouched")
+    }
+
     /// The cache size the meter measured goes out in the status, pushed once when it changes and not again for the
     /// same figure (final review M4).
     @Test func theResticCacheSizeIsInTheStatusAndPushedOnlyWhenItChanges() async throws {

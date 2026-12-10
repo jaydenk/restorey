@@ -78,13 +78,17 @@ extension PlanRunner {
     /// with its name (`CacheClear.Incomplete`), having removed the rest and measured again; the agent log then says what
     /// was freed and how many items stayed.
     public func clearResticCache() async throws {
+        // A backup's contents being read into its index is stopped, not a reason to refuse: the listings go too.
+        await stopAllIndexing()
         let directory = deps.cacheDirectory
+        let caches = cachesRoot
         let supervisor = deps.supervisor
         // Nil: a repository has a turn queued or running; `.some(nil)`: a supervised restic is alive.
         let outcome = await deps.queues.runExclusively { () async -> Result<Int64, any Error>? in
             guard await supervisor.all().isEmpty else { return nil }
             return await OwnThread.run(named: "restorey.cache-clear", qualityOfService: .utility) {
-                Result { try CacheClear.clear(directory) }
+                IndexStore.clear(caches: caches)
+                return Result { try CacheClear.clear(directory) }
             }
         }
         guard case .some(.some(let cleared)) = outcome else { throw AgentError.cacheBusy }

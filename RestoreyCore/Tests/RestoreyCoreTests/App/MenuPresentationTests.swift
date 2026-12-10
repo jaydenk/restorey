@@ -1002,7 +1002,7 @@ struct MenuPresentationTests {
     private static func restoring(_ status: PlanStatus, waiting: Bool = false, percent: Double? = nil) -> PlanStatus {
         var status = status
         status.restore = RestoreState(
-            selection: RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil)!, startedAt: now,
+            items: RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil)!.items, startedAt: now,
             waiting: waiting,
             progress: percent.map { RestoreStatus(percentDone: $0, totalFiles: 10, filesRestored: 4, totalBytes: 10, bytesRestored: 4) })
         return status

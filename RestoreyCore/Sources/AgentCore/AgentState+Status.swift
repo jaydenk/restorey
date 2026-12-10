@@ -25,18 +25,36 @@ extension AgentState {
             return AgentStatus(
                 plans: plans, configError: loadError, fdaMissing: nil, generatedAt: now,
                 agentRun: statusRun, sequence: statusSequence, network: onlyStateUnreadable ? config.network : nil,
-                notifications: onlyStateUnreadable ? config.notifications : nil)
+                notifications: onlyStateUnreadable ? config.notifications : nil,
+                restore: onlyStateUnreadable ? config.restore : nil)
         }
         return AgentStatus(
             plans: config.plans.map { planStatus($0, now: now) }, configError: nil, fdaMissing: fdaMissing,
             generatedAt: now, agentRun: statusRun, sequence: statusSequence, network: config.network,
             notifications: config.notifications, uploadSpeed: uploadSpeedStatus,
-            resticCacheBytes: resticCacheBytes)
+            resticCacheBytes: resticCacheBytes, indexing: indexing, restore: config.restore)
     }
 
     /// The upload speed where the Mac is, and whether any test is running.
     private var uploadSpeedStatus: UploadSpeedStatus? {
         uploadSpeedView.map { UploadSpeedStatus(network: $0.network, record: $0.record, testing: speedTestsRunning > 0) }
+    }
+
+    /// The reading of a backup's contents has begun, or (nil) ended. Pushed without the alerts.
+    func setIndexing(_ progress: IndexProgress?) {
+        guard indexing != progress else { return }
+        indexing = progress
+        pushStatus(deliveringAlerts: false)
+    }
+
+    /// The read has got further. Reports arrive on their own tasks, so one can come after the read has ended or given
+    /// way to another backup's: only a later count for the backup being read now is taken.
+    func updateIndexing(_ progress: IndexProgress) {
+        guard let indexing, indexing.planID == progress.planID, indexing.snapshotID == progress.snapshotID,
+            progress.read > indexing.read
+        else { return }
+        self.indexing = progress
+        pushStatus(deliveringAlerts: false)
     }
 
     /// The cache size the meter last measured (`CacheSizeMeter`): kept, and pushed when it changed. The status only reads it.
@@ -67,6 +85,9 @@ extension AgentState {
 
     /// The Mac-wide network rules the preflight applies (Ruling P2-6).
     var networkSettings: NetworkSettings { config.network }
+
+    /// The restore settings, for the runner's end of a backup.
+    var restoreSettings: RestoreSettings { config.restore }
 
     /// The sentence for a tidy that was held back, while it is the plan's newest `forget` (the next one that runs, or
     /// is held back again, replaces it).

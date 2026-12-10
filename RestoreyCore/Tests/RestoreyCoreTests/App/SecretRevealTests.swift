@@ -64,4 +64,25 @@ struct SecretRevealTests {
         reveal.approvedByButton()
         #expect(reveal.visible)
     }
+
+    /// Restore Files' commands sheet closing (coordinator, 9 Dec 2026): back to dots, kept or peeked, said by the model
+    /// itself rather than left to the sheet window's resign-key notification; and an approval that lands after the
+    /// close (secrets fetched while it closed) keeps nothing, until the sheet is key again.
+    @Test func closingTheSheetHidesThemAndALateApprovalKeepsNothing() {
+        var reveal = SecretReveal()
+        reveal.becameKey()
+        reveal.approvedByButton()
+        reveal.optionChanged(true)
+        #expect(reveal.visible)
+        reveal.closed()
+        #expect(!reveal.visible)
+        #expect(!reveal.kept)
+        reveal.approvedByButton()
+        #expect(!reveal.visible)
+        // Reopened, it starts with dots, and the button works as before.
+        reveal.becameKey()
+        #expect(!reveal.visible)
+        reveal.approvedByButton()
+        #expect(reveal.visible)
+    }
 }

@@ -10,6 +10,7 @@ import Testing
         #expect(SecretKey.s3SecretAccessKey(id).account == "plan.\(id.uuidString).s3-secret-access-key")
         #expect(SecretKey.environment(id, name: "FOO").account == "plan.\(id.uuidString).environment.FOO")
         #expect(SecretKey.checkInURL(id).account == "plan.\(id.uuidString).check-in-url")
+        #expect(SecretKey.listingKey(id).account == "plan.\(id.uuidString).listing-key")
     }
 
     @Test func roundTripAndMissing() throws {
@@ -30,11 +31,13 @@ import Testing
         try store.write("1", for: .repositoryPassword(a))
         try store.write("2", for: .environment(a, name: "X"))
         try store.write("3", for: .checkInURL(a))
+        try store.write("5", for: .listingKey(a))
         try store.write("4", for: .repositoryPassword(b))
         try store.deleteAll(planID: a)
         #expect(try store.read(.repositoryPassword(a)) == nil)
         #expect(try store.read(.environment(a, name: "X")) == nil)
         #expect(try store.read(.checkInURL(a)) == nil)
+        #expect(try store.read(.listingKey(a)) == nil)
         #expect(try store.read(.repositoryPassword(b)) == "4")
     }
 }

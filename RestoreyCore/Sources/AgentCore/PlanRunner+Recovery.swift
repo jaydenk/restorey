@@ -21,8 +21,8 @@ extension PlanRunner {
             record.outcome = .interrupted
             await commit(record, plan: plan)
             interrupted.insert(plan.id)
-            if case .restore(let selection) = record.operation {
-                await recoverRestore(selection, record: record, running: history.runningRestore, plan: plan)
+            if case .restore(let items) = record.operation {
+                await recoverRestore(items, record: record, running: history.runningRestore, plan: plan)
             }
             // A "Backing up" the agent posted before it died goes (nothing, if none was posted or no notifier is attached).
             if record.operation == .backup { await deps.state.noteBackupEnded(plan, record: record) }
@@ -92,14 +92,14 @@ extension PlanRunner {
     /// incomplete, and the window is told how it ended. The folder is the one this agent's restore made
     /// (`PlanRunHistory.runningRestore`); with no marker (the agent died before making one) there is none.
     private func recoverRestore(
-        _ selection: RestoreSelection, record: RunRecord, running: RunningRestore?, plan: Plan
+        _ items: RestoreItems, record: RunRecord, running: RunningRestore?, plan: Plan
     ) async {
         var destination: URL?
         if let folder = running.flatMap({ RestoreFolder.url(ofMarked: $0.destination, home: deps.homeDirectory) }) {
             destination = await RestoreFolder.offActor { RestoreFolder.settle(folder, complete: false) }
         }
         let report = RestoreReport(
-            selection: selection, snapshotTime: running?.snapshotTime ?? record.startedAt,
+            items: items, snapshotTime: running?.snapshotTime ?? record.startedAt,
             destination: destination?.path, startedAt: record.startedAt, endedAt: record.endedAt, ending: .interrupted)
         await write(plan.id) { history in
             history.lastRestore = report

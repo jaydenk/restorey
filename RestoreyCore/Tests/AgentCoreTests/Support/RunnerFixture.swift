@@ -34,12 +34,24 @@ enum ResticBinary {
 final class CountingSecretStore: SecretStore {
     let inner: InMemorySecretStore
     let reads = Locked(0)
+    /// Accounts whose reads and writes fail as a locked Keychain's would.
+    private let failing = Locked<Set<String>>([])
     init(_ inner: InMemorySecretStore) { self.inner = inner }
+    func failReads(of account: String) { failing.mutate { $0.insert(account) } }
+    private func check(_ key: SecretKey) throws {
+        if failing.value.contains(key.account) {
+            throw SecretStoreError.keychain(status: -25308, message: "User interaction is not allowed.")
+        }
+    }
     func read(_ key: SecretKey) throws -> String? {
         reads.mutate { $0 += 1 }
+        try check(key)
         return try inner.read(key)
     }
-    func write(_ value: String, for key: SecretKey) throws { try inner.write(value, for: key) }
+    func write(_ value: String, for key: SecretKey) throws {
+        try check(key)
+        try inner.write(value, for: key)
+    }
     func delete(_ key: SecretKey) throws { try inner.delete(key) }
     func deleteAll(planID: UUID) throws { try inner.deleteAll(planID: planID) }
 }
@@ -106,7 +118,7 @@ final class RunnerFixture: Sendable {
     let secrets: InMemorySecretStore
     /// How many times the state and the runner have read `secrets`.
     var secretReads: Int { countingSecrets.reads.value }
-    private let countingSecrets: CountingSecretStore
+    let countingSecrets: CountingSecretStore
     let checkIn: RecordingCheckIn
     let fda: Locked<FDAProbeResult>
     let power: Locked<PowerState>
@@ -453,13 +465,21 @@ final class RunnerFixture: Sendable {
     func restic(
         _ op: ResticOperation, plan: Plan? = nil, transform: (inout ResticInvocation) -> Void = { _ in }
     ) async throws -> ResticTermination {
+        try await restic(op, plan: plan, rawLines: nil, transform: transform)
+    }
+
+    /// `restic`, with every line of standard output handed over undecoded instead of parsed.
+    func restic(
+        _ op: ResticOperation, plan: Plan? = nil, rawLines raw: (@Sendable (ArraySlice<UInt8>) -> Void)?,
+        transform: (inout ResticInvocation) -> Void
+    ) async throws -> ResticTermination {
         let target: Plan
         if let plan { target = plan } else { target = await self.plan() }
         var invocation = makeInvocation(op, plan: target, context: context())
         transform(&invocation)
         return try await ResticProcess(
             executable: restic, invocation: invocation, planID: target.id, supervisor: SupervisedProcesses(),
-            homeDirectory: home
+            homeDirectory: home, rawStandardOutput: raw
         ).run { _ in }
     }
 

@@ -10,7 +10,7 @@ struct RestoreTextTests {
     private func text(_ ending: RestoreEnding, destination: String? = "/Users/k/Downloads/Restored b") -> RestoreText.Ending {
         RestoreText.ending(
             RestoreReport(
-                selection: Self.selection, snapshotTime: Date(timeIntervalSince1970: 0), destination: destination,
+                items: Self.selection.items, snapshotTime: Date(timeIntervalSince1970: 0), destination: destination,
                 startedAt: Date(timeIntervalSince1970: 0), endedAt: Date(timeIntervalSince1970: 1), ending: ending),
             locale: Self.locale)
     }

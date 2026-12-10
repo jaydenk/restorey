@@ -40,6 +40,14 @@ extension PlanRunner {
                 deps.agentLog(
                     "Left \(listing.dropped) snapshots out of the list for plan \(planID.uuidString): restic gave an ID or a time that couldn't be read")
             }
+            // Listings kept for backups that have since been tidied away go now that the list says which remain. A read
+            // may be writing at this moment, so its unfinished file stays: the end of a read clears those.
+            let caches = cachesRoot
+            let keeping = Set(listing.entries.map(\.id))
+            Task.detached(priority: .utility) {
+                IndexStore.prune(
+                    caches: caches, planID: planID, keeping: keeping, limitBytes: IndexStore.limitBytes, unfinished: false)
+            }
             return SnapshotListReply(entries: listing.entries)
         } catch {
             throw AgentError.operationFailed("Restorey couldn’t read restic’s list of snapshots")

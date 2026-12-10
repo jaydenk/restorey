@@ -92,6 +92,15 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func saveRestoreSettings(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "saveRestoreSettings") { [state, log] in
+            let settings = try Self.decode(RestoreSettings.self, from: request)
+            let status = try await state.saveRestoreSettings(settings)
+            log.info("Saved the restore settings: keep new backups ready to browse \(settings.keepNewBackupsReady ? "on" : "off")")
+            return status
+        }
+    }
+
     func runUploadSpeedTest(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         // The test logs itself (`SpeedTester`), so only a refusal is logged here. Not by `respond`: its message names a
         // skipped Wi-Fi network, which a Release log never does.
@@ -232,13 +241,30 @@ final class AgentService: NSObject, AgentXPC, Sendable {
         }
     }
 
+    func loadIndex(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respondWithBytes(reply, "loadIndex") { [state, log] in
+            let decoded = try Self.decode(IndexRequest.self, from: request)
+            let asked = ContinuousClock.now
+            let contents = try await state.loadIndex(decoded)
+            let seconds = (ContinuousClock.now - asked) / .seconds(1)
+            // Which backup, how many bytes and how long: never what it holds.
+            log.info(
+                "Sent the contents of backup \(decoded.snapshotID.prefix(8)) of plan \(decoded.planID.uuidString) to the app’s Restore Files window: \(contents.count) bytes (\(String(format: "%.1f", seconds)) s)")
+            return contents
+        }
+    }
+
+    func cancelIndexing(withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
+        respond(reply, "cancelIndexing") { [state] in try await state.cancelIndexing() }
+    }
+
     func restore(_ request: Data, withReply reply: @escaping @Sendable (Data?, String?) -> Void) {
         respond(reply, "restore") { [state, log] in
             let decoded = try Self.decode(RestoreRequest.self, from: request)
             let status = try await state.startRestore(decoded)
-            // Whether a path was given, never the path: it names the user's files.
+            // How many items, never their paths: they name the user's files.
             log.info(
-                "Started a restore for plan \(decoded.planID.uuidString): \(decoded.selection.path == nil ? "everything" : "one item") from snapshot \(decoded.selection.snapshotID.prefix(8))")
+                "Started a restore for plan \(decoded.planID.uuidString): \(decoded.selection.paths.isEmpty ? "everything" : "\(decoded.selection.paths.count) item(s)") from snapshot \(decoded.selection.snapshotID.prefix(8))")
             return status
         }
     }
@@ -429,6 +455,26 @@ final class AgentService: NSObject, AgentXPC, Sendable {
                 // A refusal is an answer, not a fault, but it must leave a trace (final review M5). The
                 // message never names a secret.
                 if logsRefusal { log.info("Refused \(call): \(error.message)") }
+                reply(nil, error.message)
+            } catch {
+                log.error("Unexpected error handling an XPC request: \(error)")
+                reply(nil, "Restorey's agent hit an unexpected error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// `respond` for the one call whose reply is bytes rather than JSON (`loadIndex`): the reply's `Data` is `work`'s
+    /// result as it is. Refusals and errors as `respond`.
+    private func respondWithBytes(
+        _ reply: @escaping @Sendable (Data?, String?) -> Void,
+        _ call: String,
+        _ work: @escaping @Sendable () async throws -> Data
+    ) {
+        Task { [log] in
+            do {
+                reply(try await work(), nil)
+            } catch let error as AgentError {
+                log.info("Refused \(call): \(error.message)")
                 reply(nil, error.message)
             } catch {
                 log.error("Unexpected error handling an XPC request: \(error)")

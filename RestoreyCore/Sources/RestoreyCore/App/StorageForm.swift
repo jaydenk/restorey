@@ -250,6 +250,8 @@ public struct StorageForm: Sendable, Equatable {
         case .environment(_, let name): "value of \(name.isEmpty ? "each variable" : name)"
         case .repositoryPassword: "repository password"
         case .checkInURL: "check-in URL"
+        // The agent's alone: no form ever shows a field for it.
+        case .listingKey: "key for the backup listings"
         }
     }
 

@@ -77,6 +77,11 @@ struct StatusPathPurityTests {
         // A restore from the app makes, renames or removes its own new folder in Downloads: every function there runs
         // off the agent's actors (`RestoreFolder.offActor`), on the restore's own path, never while a status is built.
         "AgentCore/RestoreFolder.swift": ["fm.fileExists(atPath: $0.path)"],
+        // The backup listings kept for browsing: looked for, measured and removed only off the agent's actors
+        // (`RestoreFolder.offActor`, a detached task, the cache meter's own thread), never while a status is built.
+        "AgentCore/IndexStore.swift": [
+            "FileManager.default.fileExists(atPath: url.path)", "fm.attributesOfItem(atPath: url.path)",
+        ],
         // `fileExists` here is the injected check (a closure, so the decision stays pure and tests never touch the disk),
         // not a call to the file system.
         "RestoreyCore/Schedule/Preflight.swift": ["fileExists"],

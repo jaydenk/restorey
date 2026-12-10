@@ -189,7 +189,8 @@ final class WindowRouter: NSObject, NSWindowDelegate {
             addPlan: { [weak self] in self?.addPlan() },
             showRecoveryKit: { [weak self] in self?.showRecoveryKit(planID: $0) },
             showRestoreFiles: { [weak self] in self?.showRestoreFiles(planID: $0) },
-            planDeleted: { [weak self] in self?.planDeleted($0) })
+            planDeleted: { [weak self] in self?.planDeleted($0) },
+            resticCacheCleared: { [weak self] in self?.snapshotListCache.contents.drop() })
     }
 
     /// "Add Plan…" (`SetupFlow.addingPlan`): opens setup itself unless there is an unfinished plan's setup to
@@ -229,7 +230,9 @@ final class WindowRouter: NSObject, NSWindowDelegate {
         guard let supervisor else { return }
         show(.restoreFiles, planID: planID) { [weak self] in
             self?.restoreFilesModel?.close()
-            let model = RestoreFilesModel(planID: planID, supervisor: supervisor, listCache: self?.snapshotListCache ?? SnapshotListCache())
+            let model = RestoreFilesModel(
+                planID: planID, supervisor: supervisor, listCache: self?.snapshotListCache ?? SnapshotListCache(),
+                openGeneralSettings: { [weak self] in self?.showSettings(pane: .general) })
             self?.restoreFilesModel = model
             return Self.sizedToContent(RestoreFilesView(model: model))
         }

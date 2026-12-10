@@ -53,6 +53,20 @@ if [[ $(grep -cE "Test [A-Za-z]+WhileGlobalQueuesAreStarved\(\) passed" "$starva
   exit 1
 fi
 
+# The backup tree at a home folder's size, on its own: it works a core hard (half a minute on CI) and its limits are
+# wall-clock, so beside the rest of the suite it measured the runner's load and held up other tests' deadlines (PR 14).
+# Skipped in the run above.
+step "Test the backup tree's speed limits (alone)"
+timing_log=build/timing-tests.log
+RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
+  --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly 2>&1 | tee "$timing_log"
+# A skipped test or a filter that matches nothing would also exit 0: require it to have run and passed.
+if ! grep -q "BACKUP-TREE-TIMINGS judged" "$timing_log" ||
+  ! grep -qE "Test aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly\(\) passed" "$timing_log"; then
+  echo "error: the backup tree's speed test didn't run and pass (log: $timing_log)" >&2
+  exit 1
+fi
+
 step "Generate the Xcode project"
 xcodegen generate --quiet
 

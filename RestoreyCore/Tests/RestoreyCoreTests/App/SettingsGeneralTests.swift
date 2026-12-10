@@ -76,6 +76,14 @@ struct SettingsGeneralTests {
         #expect(SettingsGeneral.clearCacheButtonTitle == "Clear…")
     }
 
+    /// The advanced setting beside the cache row (design of 8 Dec 2026, browsing): Clear removes the listings it keeps.
+    @Test func theKeepReadySwitchSaysWhatItCosts() {
+        #expect(SettingsGeneral.keepNewBackupsReadyTitle == "Keep new backups ready to browse")
+        #expect(SettingsGeneral.keepNewBackupsReadyNote
+            == "Reads each backup’s contents when it finishes, about a minute for a home folder, so Restore Files opens it "
+                + "at once. Off, a backup’s contents are read the first time you browse it.")
+    }
+
     /// A standard question, not the destructive style: no backup is lost.
     @Test func theClearQuestionSaysWhatItCosts() {
         #expect(SettingsGeneral.clearCacheQuestion.title == "Clear restic’s cache?")

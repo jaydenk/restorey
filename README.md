@@ -142,8 +142,9 @@ The main window:
 Settings:
 
 - **General**: Open at login, Full Disk Access and Backups in the background, each with its fix, the logs
-  folder, with Show in Finder and Create Diagnostic Report… (below), and restic's cache, with its size and Clear…
-  (below). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
+  folder, with Show in Finder and Create Diagnostic Report… (below), and restic's cache, with its size (the backup listings
+  Restore Files keeps included) and Clear… (below), then the switch "Keep new backups ready to browse" (see "Restore
+  Files…" under "The recovery kit"). While Full Disk Access is missing it is a section of its own at the top: why it is needed, a tile with
   Restorey's icon and name and "Drag this into the list, then switch it on.", and Open System Settings; once it is on,
   it is one row with a green tick and "Full Disk Access is on".
 - **Notifications**: switches for Backup started, Backup finished and Problems with backups (each applies as it is
@@ -216,7 +217,11 @@ The next backup of each plan downloads its repository’s index and folder listi
 storage that charges for downloads, costs a little." Only what is inside the folder is removed, one entry at a time: a
 link in it is removed as a link and what it points to is left alone. While a backup or any other restic command is
 running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
-no backup starts while the folder is being emptied. The row then shows the size measured again. The next backup after
+no backup starts while the folder is being emptied. Clear also removes the backup listings Restore Files keeps
+(`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing; each backup's
+contents are read again the next time it is browsed. Once the clear has worked, the backup Restore Files keeps in the
+app's memory (below) goes too, so the next opening of it reads afresh; a Restore Files window already open keeps showing
+what it has. The row then shows the size measured again. The next backup after
 a clear gives no folder-listings figure, so it never raises that alert.
 
 The recovery kit and Restore Files ask for Touch ID or your login password before showing a plan's secrets.
@@ -300,6 +305,15 @@ against its published SHA-256).
 
    ```sh
    RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter GlobalQueueStarvationTests
+   ```
+
+   The backup tree's test at a home folder's size (opening, listing, ticking and searching 1.3 million entries)
+   works a core hard (half a minute on CI) and its limits are wall-clock times, so beside the rest of the suite it
+   would measure how busy the Mac is and hold up other tests. A plain `swift test` skips it and `scripts/ci.sh`
+   runs it on its own afterwards:
+
+   ```sh
+   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly
    ```
 
 3. For a signed local install, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (gitignored) and
@@ -1038,7 +1052,7 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   restore the one you choose (see "The recovery kit").
 - **Diagnostics**, only when the icon is Option-clicked (as Apple's Wi-Fi and Bluetooth extras do): "Restorey 0.1.0
   (11)", the background process's version or state, "restic cache: 38 GB" (the size of restic's whole cache
-  folder, which grows with the repository's size; "not measured yet" until the background process has measured it,
+  folder, which grows with the repository's size, and of the backup listings Restore Files keeps; "not measured yet" until the background process has measured it,
   which it does when it starts and after each backup and its maintenance, at most once an hour except after a
   prune), "Show Last Run Log" (the newest run's log), "Show Logs in Finder" and "Copy Diagnostics" (the versions,
   macOS and everything the menu shows, in full, on the clipboard). Nothing in it changes a backup or a setting. The
@@ -1718,12 +1732,69 @@ only a new address or key can cure one. Adding, changing or removing the check-i
 isn't needed to restore, so answering the menu's "Add Check-In URL…" never stops backups.
 
 **Restore Files…** in the menu restores from a backup without Terminal. Choose a backup from the list headed "Backup
-to restore" (described below), then say what to restore: "One folder or file", by its full path (Choose… picks it on
-this Mac; type the path it had when it was backed up if it has since gone), or "Everything in this backup". Restore to
-Downloads puts it in a new folder there, named for what was restored and when it was backed up ("Restored FabFilter
-7 Dec 2026 at 09.51"; a name already taken gets " 2"). One folder or file arrives directly inside that folder;
-everything arrives at its full path under it.
+to restore" (described below), then tick what you want under "What to restore", which shows that backup's contents:
 
+- **Columns, as in Finder.** They are macOS's own column browser, so they look, scroll and resize as Finder's do
+  (drag a column's edge to widen it). It opens at your home folder when the backup holds it (otherwise at the top),
+  with the columns above it there to go up; choosing a folder shows what is in it in the next column. Each row has a
+  tick box, the system's icon for its kind (a folder, or the file type its name's extension says), the name and, for a
+  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). Clicking a tick box ticks without
+  choosing the row or opening the folder. The keys are Finder's: up and down arrows within a column, right arrow (or
+  Return) into the folder chosen, left arrow back to the folder above, and typing a name's first letters jumps to it;
+  Space ticks or unticks the row chosen.
+- **Hidden items** (a name beginning with a dot, such as `.zshrc` or `.config`, which Finder hides) are shown, since a
+  restore shouldn't conceal what a backup holds, but dimmed as Finder dims them, with the tooltip "Hidden item" (and
+  "hidden" for VoiceOver). Untick "Show hidden items" beside the search field to leave them out of the columns and the
+  search while the window is open; a line under the browser then says that ticking a folder still restores the hidden
+  items inside it, and the count of what is ticked still includes them.
+- **Ticks.** Ticking a folder ticks everything in it. A folder's box is ticked, clear, or mixed (a dash) when only some
+  of what is inside is ticked, and a folder whose every item is ticked reads as the folder ticked. Ticking the
+  backup's top is everything. Beside the search field a line counts what the ticks cover, folders and what is in them,
+  and its size ("3 items ticked, 1.2 GB", or "Nothing ticked").
+- **Search this backup** lists the entries of the chosen backup whose name contains the text, ignoring capitals and
+  accents, each with the folder it is in ("~/Documents"); a small spinner by the field shows while it searches, and a
+  search overtaken by more typing stops at once. Rows can be ticked there; Return, a double-click or Show in
+  Folder shows the item in the columns. Past 500 matches it says "Showing the first 500 matches. Type more of the name
+  to narrow them."
+- **While a backup's contents are being read**, the first time it is chosen (about a minute for a home folder), a
+  progress bar and a line take the columns' place: "Reading this backup’s contents… 46%" (never 100% until it is done,
+  since the backup's own count is approximate), with the count ("644,000 of about 1.4 million items") as the bar's
+  tooltip and VoiceOver value. An older backup, which carries no count of its own, or one that passes its count, shows
+  the count read so far with a moving bar. While "Keep new backups ready to browse" (below) is off, a line under it
+  says where to turn it on, with Open Settings…, which opens Settings at General. What to restore is ticked in the
+  columns and nowhere else, so you can restore once the contents have been read: until then Restore to Downloads is
+  off, and a line by it says "You can restore once this backup’s contents have been read." When the contents can't be
+  read (the repository can't be reached, the background process is winding down for an update), the sentence for why
+  takes the columns' place with Try Again, Restore to Downloads stays off, and the line by it says "Until they can be
+  read, restic can restore this backup from Terminal.", with Show restic Commands… beside it. Once read, a backup opens quickly every time after: the background process sends its
+  listing in a fraction of a second, and the app decompresses it and builds what the browser shows (a few seconds for
+  a home folder in a development build, much less in a release). The most recent backup opened is also kept in the
+  app's memory while the app runs (one backup at most, about 100 MB for a home folder; given back when macOS runs short
+  of memory), so reopening it is instant and asks the background process nothing. How long each stage took, and how
+  long each search took and how many entries it looked at (never what was searched for), go to the app's log
+  (`app.log`).
+- **Choosing another backup** keeps the place in the columns and the ticks where the new backup has the same paths,
+  and drops those it hasn't, saying so ("2 ticked items aren’t in this backup, so they were left out.").
+- **A name restic's command line can't carry safely** (one holding a control character, such as a line break) has no
+  tick box of its own; its row says "This name holds a character restic’s command line can’t carry safely. Tick the
+  folder it’s in to restore it." It is restored with its folder.
+
+Restore to Downloads restores everything ticked in one go, into a new folder there named for what was restored and
+when it was backed up ("Restored FabFilter 7 Dec 2026 at 09.51", "Restored 3 items 7 Dec 2026 at 09.51" for several;
+a name already taken gets " 2"). One item arrives directly inside that folder; several arrive laid out from the
+deepest folder they share, each at its place below it, so two files both called `notes.txt` from different folders
+can't collide; everything arrives at its full path under it. A ticked folder stands for everything in it, so nothing
+inside it is asked for separately. All the items go on restic's command line, never in a pattern file (restic reads a
+pattern file differently: it expands `$NAME` and trims spaces at the end of a line), so one restore names at most
+1,000 separate items; past that the window says "That’s too many separate items for one restore. Tick the folder
+they’re in instead, and remove what you don’t want afterwards." Unticking one file in a folder of thousands is how
+that is reached. Return never presses Restore to Downloads: it can be pressed only while the columns show, and Return
+opens a folder there.
+
+- **Each ticked item is checked afterwards.** restic says nothing when it is asked for an item it doesn't find, so
+  once it ends the background process looks for every ticked item at its place in the new folder. One that isn't
+  there is listed "Not in this backup" with the items restic couldn't restore, and the folder is marked "(incomplete)".
+  Only when every one is there does the restore end "Restored".
 - **Nothing on the Mac is replaced or deleted.** The folder is always new, and Restorey's background process makes
   it; the window can't choose another place.
 - **It carries on with the window, or the app, closed.** The window shows progress and Cancel Restore; the menu notes
@@ -1744,11 +1815,42 @@ everything arrives at its full path under it.
   still restore. Each restore is in History with its log.
 - No password is asked for and no secret reaches the app: the background process already holds what restic needs.
 
-Browsing a backup's files, choosing another destination, restoring in place and restoring another Mac's backups aren't
-there yet.
+**The backup listings.** What the browser shows of a backup comes from restic once (`restic ls`, read without taking
+the repository's lock, so it can run beside a backup, at utility priority and never in History) and is kept as a
+listing: the name, kind, size and modified time of every entry, compressed, about 21 MB for a home folder, at
+`~/Library/Caches/<id root>/listings/<plan ID>/<snapshot ID>.listing` (mode 0600 in a 0700 folder), beside
+restic's cache rather than in it. A listing is never logged or put in a diagnostic report (a restore's log names only the items it was asked for). A listing is written under a temporary name and put in place only when restic has
+listed the whole backup, so a half-read one is never shown; one that is damaged or from another version is deleted
+and read again. Listings of backups that have since been tidied away go the next time Restore Files fetches the
+plan's list of backups (not when the backup is forgotten: with the window never opened they stay until the 2 GB limit
+below reaches them); a plan's listings go when the plan is deleted; and, least recently opened first, listings go while
+all of them together pass 2 GB. One backup's contents are read at a time; the window's request comes
+first, and closing the window stops a read it asked for. Deleting a listing costs only reading the backup again.
 
-Under "Show restic Commands" the same window has the plan's restic commands, as before (a plan picker switches between
-plans). The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
+The listings are encrypted, since they name everything you backed up, things since deleted included, where restic's
+own cache and the repository are already encrypted: AES-256-GCM (CryptoKit), in 1 MiB chunks, under a key made for
+each file (HKDF-SHA256) from a 256-bit key per plan kept in the Keychain with the plan's other secrets. A file that is
+cut short, reordered, altered or copied from another backup or plan fails to open, and is read again. Only the
+background process opens a listing: the app asks it for a backup's contents and gets them back, and never reads the
+key itself (though it could: the app and the background process share a Keychain access group). The key isn't in the recovery kit (a lost key costs only reading the backups again) and goes with
+the plan. Encryption doesn't protect the listings from a program that can read Restorey's Keychain items (Restorey
+itself, or code running inside it), nor the names in the app's memory: while the window shows them, and, for the most
+recent backup opened, for as long as the app runs (kept so reopening it is instant).
+
+**Keep new backups ready to browse**, an advanced switch in Settings ▸ General (off by default, for every plan),
+reads each backup's contents as soon as the backup and its tidy-up have ended, after restic's lock is released, so the
+next backup is never held up, and Restore Files opens it at once. It costs about a minute of restic listing (and the
+download that needs, on storage that charges for it) after each backup of a home folder, and a listing in Caches for
+each. Only backups made while it is on are read: turning it on reads nothing older, and a read that was missed
+isn't caught up later (the next backup's is). A read it started shows the count read so far, without a total. Off, a
+backup's contents are read the first time you choose it in Restore Files.
+
+Choosing another destination, restoring in place and restoring another Mac's backups aren't there yet.
+
+The plan's restic commands, as before, are in a sheet on the same window: right-click a backup in the list and choose
+Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, or use the
+button by the line under the columns when a backup's contents can't be read. Done, Return or Esc closes it. A plan
+picker switches between plans. The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
 has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The
 newest one this plan made is chosen to begin with. The restore command restores the one chosen, by its ID

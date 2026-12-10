@@ -108,7 +108,7 @@ struct RestoreEndingTests {
 
     @Test func aReportRoundTrips() throws {
         let report = RestoreReport(
-            selection: Self.item, snapshotTime: Date(timeIntervalSince1970: 1_794_000_000),
+            items: Self.item.items, snapshotTime: Date(timeIntervalSince1970: 1_794_000_000),
             destination: "/Users/k/Downloads/Restored name", startedAt: Date(timeIntervalSince1970: 1_794_000_100),
             endedAt: Date(timeIntervalSince1970: 1_794_000_200),
             ending: .withFailures(items: 3, failed: [RestoreFailedItem(path: "/a", message: "m")], more: 2))
@@ -133,5 +133,36 @@ struct RestoreEndingTests {
             == .failed(exitCode: 0, reason: "1 item couldn’t be restored"))
         #expect(RestoreEnding.cancelled.recordOutcome(from: .cancelled) == .cancelled)
         #expect(RestoreEnding.failed("x").recordOutcome(from: .wrongPassword) == .wrongPassword)
+    }
+
+    // MARK: Several items (browsing, 8 Dec 2026)
+
+    private static let several = RestoreSelection(snapshotID: id, paths: ["/a/b/x", "/a/c/y"])!
+
+    /// restic exits 0 and says nothing when an item it was asked for isn't in the backup.
+    @Test func anItemThatDidNotArriveIsAFailureThoughResticSucceeded() {
+        let ending = RestoreEnding.read(
+            outcome: .success(snapshotID: nil), summary: summary(3), errors: [], droppedErrors: 0, exitErrorMessage: nil,
+            selection: Self.several, missing: ["/a/c/y"], failureSentence: "It failed.")
+        #expect(ending == .withFailures(
+            items: 3, failed: [RestoreFailedItem(path: "/a/c/y", message: "Not in this backup")], more: 0))
+        #expect(!ending.isComplete)
+    }
+
+    @Test func whenNothingAskedForArrivedItIsNothingThere() {
+        let ending = RestoreEnding.read(
+            outcome: .success(snapshotID: nil), summary: nil, errors: [], droppedErrors: 0, exitErrorMessage: nil,
+            selection: Self.several, missing: ["/a/b/x", "/a/c/y"], failureSentence: "It failed.")
+        #expect(ending == .nothingThere)
+    }
+
+    @Test func aFailedItemsPathIsBelowTheFolderTheItemsShare() {
+        let ending = RestoreEnding.read(
+            outcome: .failed(exitCode: 1, reason: "x"), summary: summary(1),
+            errors: [ResticItemError(message: "boom", during: "restore", item: "/b/x")], droppedErrors: 0,
+            exitErrorMessage: "Fatal: There were 1 errors", selection: Self.several, missing: ["/a/c/y"],
+            failureSentence: "It failed.")
+        // What restic failed is listed; a look for missing items says nothing sure after a failure, so it isn't added.
+        #expect(ending == .withFailures(items: 1, failed: [RestoreFailedItem(path: "/a/b/x", message: "boom")], more: 0))
     }
 }

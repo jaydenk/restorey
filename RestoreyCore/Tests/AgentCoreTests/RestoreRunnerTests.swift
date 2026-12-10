@@ -68,7 +68,7 @@ struct RestoreRunnerTests {
     private func expectedName(_ f: RunnerFixture, item: String?) async -> String {
         let selection = RestoreSelection(snapshotID: String(repeating: "a", count: 64), path: item.map { "/x/\($0)" })!
         return RestoreDestination.name(
-            for: selection, planName: await f.plan().name, snapshotTime: Self.snapshotTime, calendar: .current,
+            for: selection.items, planName: await f.plan().name, snapshotTime: Self.snapshotTime, calendar: .current,
             locale: .current)
     }
 
@@ -136,7 +136,7 @@ struct RestoreRunnerTests {
         #expect(history.runningRecordID == nil)
         #expect(history.recent.count == recordsBefore + 1)
         let record = try #require(history.recent.first)
-        #expect(record.operation == .restore(report.selection))
+        #expect(record.operation == .restore(report.items))
         #expect(record.outcome == .success(snapshotID: nil))
         #expect(!record.logFile.isEmpty)
         #expect(history.stoppedReason == nil)
@@ -483,7 +483,7 @@ struct RestoreRunnerTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try "half".write(to: folder.appendingPathComponent("one"), atomically: true, encoding: .utf8)
         let record = RunRecord(
-            id: UUID(), planID: f.planID, operation: .restore(selection), trigger: .manual, startedAt: f.clock.now,
+            id: UUID(), planID: f.planID, operation: .restore(selection.items), trigger: .manual, startedAt: f.clock.now,
             endedAt: f.clock.now, outcome: .interrupted, summary: nil, logFile: "")
         try await f.state.updateHistory(f.planID) {
             $0.runningRecord = record
@@ -498,13 +498,13 @@ struct RestoreRunnerTests {
         let history = try await state.runInputs(f.planID).history
         #expect(history.runningRecordID == nil && history.runningRestore == nil)
         // Recovery's unlock of the repository is recorded after it.
-        let restored = try #require(history.recent.first { $0.operation == .restore(selection) })
+        let restored = try #require(history.recent.first { $0.operation == .restore(selection.items) })
         #expect(restored.id == record.id)
         #expect(restored.outcome == .interrupted)
         #expect(history.lastRestore?.ending == .interrupted)
         #expect(history.lastRestore?.destination == folder.path + " (incomplete)")
         #expect(history.lastRestore?.snapshotTime == Self.snapshotTime)
-        #expect(history.lastRestore?.selection == selection)
+        #expect(history.lastRestore?.items == selection.items)
         #expect(folders(f) == ["Restored d (incomplete)"])
         // An interrupted restore is no failed backup.
         #expect(history.activeAlerts.isEmpty)
@@ -538,7 +538,7 @@ struct RestoreRunnerTests {
         let selection = try #require(RestoreSelection(snapshotID: String(repeating: "ab", count: 32), path: nil))
         for folder in [elsewhere, misnamed] {
             let record = RunRecord(
-                id: UUID(), planID: f.planID, operation: .restore(selection), trigger: .manual, startedAt: f.clock.now,
+                id: UUID(), planID: f.planID, operation: .restore(selection.items), trigger: .manual, startedAt: f.clock.now,
                 endedAt: f.clock.now, outcome: .interrupted, summary: nil, logFile: "")
             try await state.updateHistory(f.planID) {
                 $0.runningRecord = record
@@ -554,5 +554,60 @@ struct RestoreRunnerTests {
         }
         #expect(folders(f) == ["Holiday photos", "Restored done"])
         #expect(FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("file").path))
+    }
+
+    // MARK: Several items (browsing, 8 Dec 2026)
+
+    private func restoreSeveral(_ f: RunnerFixture, _ id: String, _ paths: [String]) async throws -> RestoreReport {
+        let selection = try #require(RestoreSelection(snapshotID: id, paths: paths))
+        _ = try await f.state.startRestore(RestoreRequest(planID: f.planID, selection: selection, snapshotTime: Self.snapshotTime))
+        return try #require(await f.runner.waitForRestore(planID: f.planID))
+    }
+
+    @Test func severalItemsArriveBelowTheFolderTheyShareAndHistoryKeepsASummary() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try f.write("d/sub/top.txt", "another top")
+        let id = try await backUp(f)
+        let paths = [source(f) + "/top.txt", source(f) + "/d/sub/top.txt", source(f) + "/d/we[i]rd *?.txt"]
+
+        let report = try await restoreSeveral(f, id, paths)
+
+        guard case .restored = report.ending else {
+            Issue.record("ended \(report.ending)")
+            return
+        }
+        let folder = URL(fileURLWithPath: try #require(report.destination))
+        #expect(folder.lastPathComponent.hasPrefix("Restored 3 items "))
+        #expect(subpaths(folder) == ["d", "d/sub", "d/sub/top.txt", "d/we[i]rd *?.txt", "top.txt"])
+        #expect(try String(contentsOf: folder.appendingPathComponent("d/sub/top.txt"), encoding: .utf8) == "another top")
+        let summary = RestoreItems(snapshotID: id, sharedFolder: source(f), count: 3, names: ["top.txt", "top.txt", "we[i]rd *?.txt"])
+        #expect(report.items == summary)
+        let history = await f.history()
+        #expect(history.recent.first?.operation == .restore(summary))
+        #expect(history.lastRestore?.items == summary)
+        // The run's log has the command, with every item.
+        let log = try String(contentsOf: f.logs.appendingPathComponent(try #require(history.recent.first?.logFile)), encoding: .utf8)
+        #expect(log.contains("--include=/d/sub/top.txt"))
+    }
+
+    @Test func anItemTheBackupDoesNotHoldIsReportedAndTheFolderMarked() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+
+        let report = try await restoreSeveral(f, id, [source(f) + "/top.txt", source(f) + "/d/gone.txt"])
+
+        guard case .withFailures(_, let failed, 0) = report.ending else {
+            Issue.record("ended \(report.ending)")
+            return
+        }
+        #expect(failed == [RestoreFailedItem(path: source(f) + "/d/gone.txt", message: "Not in this backup")])
+        #expect(folders(f).count == 1 && folders(f)[0].hasSuffix(" (incomplete)"))
+        #expect(subpaths(URL(fileURLWithPath: try #require(report.destination))) == ["top.txt"])
+        guard case .failed(_, "1 item couldn’t be restored")? = await f.history().recent.first?.outcome else {
+            Issue.record("recorded \(String(describing: await f.history().recent.first?.outcome))")
+            return
+        }
     }
 }
