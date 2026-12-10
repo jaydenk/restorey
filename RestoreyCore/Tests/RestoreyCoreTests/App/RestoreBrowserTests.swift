@@ -634,6 +634,19 @@ struct RestoreBrowserTests {
         #expect(!(try row("/Users/k/.config/app", browser)).isHidden)
     }
 
+    /// The columns may leave out a file's size and date, or shorten its name, to keep the name readable
+    /// (`BrowserRowLayout`), so a file's tooltip in the columns has all three, with "Hidden item" or why there is no box
+    /// when they apply. A folder's is only those, so the browser still shows a truncated folder name in full.
+    @Test func aFilesTooltipInTheColumnsHasItsNameSizeAndDate() throws {
+        let browser = ready(Self.dotted)
+        let zshrc = try row("/Users/k/.zshrc", browser)
+        #expect(zshrc.columnsToolTip == ".zshrc\n3 B, modified \(try #require(zshrc.modified))\nHidden item")
+        let notes = try row("/Users/k/Documents/notes.txt", browser)
+        #expect(notes.columnsToolTip == "notes.txt\n4 B, modified \(try #require(notes.modified))")
+        #expect(try row("/Users/k/Documents", browser).columnsToolTip == nil)
+        #expect(try row("/Users/k/.config", browser).columnsToolTip == "Hidden item")
+    }
+
     @Test func hiddenItemsCanBeLeftOutOfTheColumnsWithANote() throws {
         var browser = ready(Self.dotted)
         browser.open(try node("/Users/k/Documents/.DS_Store", browser))

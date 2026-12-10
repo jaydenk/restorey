@@ -61,6 +61,10 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- A long name in Restore Files' columns was cut to a few letters ("A r…df") to make room for the file's size and date.
+  The name now comes first: the date, then the size, are left out of a row when the name wouldn't fit beside them, a
+  name too long for the column is shortened in the middle as in Finder, and a file's tooltip shows its full name, size
+  and date. Widening the column brings them back.
 - At login the menu bar icon could show the error badge and the menu "Backups aren’t running" for about 11 seconds,
   because Restorey had started before macOS started its background process. Until the background process first
   answers, Restorey now says "Connecting to Restorey’s background process…" for up to 30 seconds, and only then that

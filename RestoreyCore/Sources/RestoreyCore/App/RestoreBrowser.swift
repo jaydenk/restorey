@@ -373,6 +373,15 @@ public struct RestoreBrowser: Sendable {
         /// The row's tooltip: "Hidden item" and why there is no tick box, as they apply. Nil when neither does.
         public var help: String?
         public var accessibilityLabel: String
+
+        /// The row's tooltip in the columns, which may shorten a file's name or leave out its size and date
+        /// (`BrowserRowLayout`): for a file its name, size and date, then `help`; otherwise `help`, so the browser can
+        /// still show a truncated folder name in full.
+        public var columnsToolTip: String? {
+            guard kind == .file, let size else { return help }
+            let detail = modified.map { "\(size), modified \($0)" } ?? size
+            return ([name, detail] + [help].compactMap { $0 }).joined(separator: "\n")
+        }
     }
 
     public static let hiddenItemText = "Hidden item"

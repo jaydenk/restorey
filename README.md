@@ -1746,7 +1746,9 @@ to restore" (described below), then tick what you want under "What to restore", 
   (drag a column's edge to widen it). It opens at your home folder when the backup holds it (otherwise at the top),
   with the columns above it there to go up; choosing a folder shows what is in it in the next column. Each row has a
   tick box, the system's icon for its kind (a folder, or the file type its name's extension says), the name and, for a
-  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). Clicking a tick box ticks without
+  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). The name comes first: the date, then
+  the size, are left out of a row whose name wouldn't fit beside them, and a name too long for the column is shortened
+  in the middle, as Finder does. A file's tooltip has its full name, size and date. Clicking a tick box ticks without
   choosing the row or opening the folder. The keys are Finder's: up and down arrows within a column, right arrow (or
   Return) into the folder chosen, left arrow back to the folder above, and typing a name's first letters jumps to it;
   Space ticks or unticks the row chosen.
