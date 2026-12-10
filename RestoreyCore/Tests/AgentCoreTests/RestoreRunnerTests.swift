@@ -550,6 +550,47 @@ struct RestoreRunnerTests {
         #expect(await f.pings().count == pingsBefore)
     }
 
+    /// A restore the agent didn't survive is told as any other restore ending is: once, on the start that finds it, with
+    /// what became of its folder as the window says it. Later starts say nothing more.
+    @Test func anInterruptedRestoreFoundOnStartIsNotifiedOnce() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let selection = try request(f, id, source(f) + "/d").selection
+        let folder = downloads(f).appendingPathComponent("Restored d")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "half".write(to: folder.appendingPathComponent("one"), atomically: true, encoding: .utf8)
+        let record = RunRecord(
+            id: UUID(), planID: f.planID, operation: .restore(selection.items), trigger: .manual, startedAt: f.clock.now,
+            endedAt: f.clock.now, outcome: .interrupted, summary: nil, logFile: "")
+        try await f.state.updateHistory(f.planID) {
+            $0.runningRecord = record
+            $0.runningRecordID = record.id
+            $0.runningRestore = RunningRestore(destination: folder.path, snapshotTime: Self.snapshotTime)
+        }
+        let planName = await f.plan().name
+
+        let notifier = FakeNotifier(authorised: true)
+        let (state, runner) = await f.reloaded()
+        await state.attach(notifier: notifier, log: { _ in }, locale: Locale(identifier: "en_AU"))
+        await runner.recoverAfterStart()
+        await state.eventNotesDelivered()
+
+        let restoreNotes = await notifier.posted.filter { $0.identifier == "restore.\(f.planID.uuidString)" }
+        #expect(restoreNotes.map(\.title) == ["The restore was interrupted — \(planName)"])
+        #expect(restoreNotes.map(\.body) == ["What had arrived is in “Restored d (incomplete)” in Downloads."])
+        let report = try #require(try await state.runInputs(f.planID).history.lastRestore)
+        #expect(restoreNotes.first == AlertContent.restoreEnded(
+            plan: await f.plan(), report: report, locale: Locale(identifier: "en_AU")))
+
+        let later = FakeNotifier(authorised: true)
+        let (againState, againRunner) = await f.reloaded()
+        await againState.attach(notifier: later, log: { _ in }, locale: Locale(identifier: "en_AU"))
+        await againRunner.recoverAfterStart()
+        await againState.eventNotesDelivered()
+        #expect(await later.posted.filter { $0.identifier.hasPrefix("restore.") }.isEmpty)
+    }
+
     /// The marker is read from state.json: recovery acts only on a folder a restore of this agent's could have made,
     /// and never renames or removes one that isn't provably an unfinished restore's.
     @Test func recoveryLeavesAloneAFolderItCannotBeSureOf() async throws {

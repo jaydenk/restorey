@@ -61,6 +61,8 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- A restore that was running when the Mac restarted or the background process stopped was marked interrupted on the
+  next start without a word. A notification now says so once, and where what had arrived is kept.
 - A restore that hit a fatal error after some items had failed said "Restored N items; M couldn't be restored", as if
   the rest had arrived. It now says the restore failed, still lists the items that failed, and keeps what arrived in
   the folder marked "(incomplete)".

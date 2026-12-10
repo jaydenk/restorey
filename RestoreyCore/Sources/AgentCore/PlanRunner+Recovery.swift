@@ -89,7 +89,7 @@ extension PlanRunner {
     }
 
     /// A restore the agent didn't survive (design of 8 Dec 2026): what had arrived stays, in a folder now marked
-    /// incomplete, and the window is told how it ended. The folder is the one this agent's restore made
+    /// incomplete, and the window and a notification are told how it ended. The folder is the one this agent's restore made
     /// (`PlanRunHistory.runningRestore`); with no marker (the agent died before making one) there is none.
     private func recoverRestore(
         _ items: RestoreItems, record: RunRecord, running: RunningRestore?, plan: Plan
@@ -105,6 +105,10 @@ extension PlanRunner {
             history.lastRestore = report
             history.runningRestore = nil
         }
+        // Told as any restore's ending is (`endRestore`), in the window's words, so the folder's fate reads the same.
+        // Once: the in-progress record that brought recovery here was settled by the `commit` before this, so a later
+        // start finds nothing to recover.
+        await deps.state.noteRestoreEnded(plan, report: report)
     }
 
     private func skippedUnlock(_ plan: Plan, reason: String) {

@@ -1798,7 +1798,7 @@ opens a folder there.
 - **Nothing on the Mac is replaced or deleted.** The folder is always new, and Restorey's background process makes
   it; the window can't choose another place.
 - **It carries on with the window, or the app, closed.** The window shows progress and Cancel Restore; the menu notes
-  "Restoring files — 42%" under the plan and offers Cancel Restore; a notification says how it ended. Reopening the window shows the progress, or
+  "Restoring files — 42%" under the plan and offers Cancel Restore; a notification says how it ended (for a restore the Mac's restart interrupted, on the next start). Reopening the window shows the progress, or
   how the plan's last restore ended, with Show in Finder.
 - **It waits its turn.** A restore and a backup of the same repository never run together: a restore asked for
   during a backup starts when the backup ends, and a backup that comes due during a restore runs after it. Cancel

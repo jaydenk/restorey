@@ -85,6 +85,9 @@ Two new requests: `restore(planID, snapshotID, path?)` and `cancelRestore(planID
   in-progress marker, so a restore the process didn't survive is reported as interrupted on the next start. The
   marker and the record hold the destination, and the record the items that failed, so recovery can mark the folder
   and the window can show the ending later.
+  *As built (10 Dec 2026, a review fix):* recovery also posts the restore-ended notification for it, once, in the
+  window's words ("The restore was interrupted", and where what had arrived is, in the folder now marked
+  `(incomplete)`). Its record is settled first, so a later start finds nothing to tell again.
 - **Progress** comes from restic's `status` lines (`percent_done`, `files_restored`, `total_files`,
   `bytes_restored`, `total_bytes`) and reaches the app through the status it already pushes: the plan is "restoring",
   with those numbers. restic prints several `error` lines for one item and names it relative to the subfolder; they
