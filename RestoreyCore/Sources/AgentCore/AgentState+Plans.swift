@@ -135,10 +135,12 @@ extension AgentState {
         // plan it just adopted). restic has `interruptGracePeriod` to stop; its record is written before the
         // plan goes. One still waiting in the queue finds the plan gone and doesn't start.
         // A restore from the app is stopped the same way, waiting or running, and so is a read of a backup's contents
-        // (registered as a measurement, but not among the measurements' handles: Pause and Cancel Backup don't reach it).
+        // (registered as a measurement, but not among the measurements' handles: Pause and Cancel Backup don't reach it),
+        // and a list of backups being fetched (the same).
         if measuring[id] != nil || restoring[id] != nil {
             await runner?.stopMeasurement(planID: id)
             await runner?.stopIndexing(planID: id)
+            await runner?.stopSnapshotLists(planID: id)
             await runner?.stopRestore(planID: id)
             while measuring[id] != nil || restoring[id] != nil {
                 await withCheckedContinuation { measuringWaiters.append($0) }

@@ -97,6 +97,10 @@ public actor PlanRunner {
     /// Restores from the app, waiting or running (PlanRunner+Restore.swift): one a plan. Apart from `handles`, so a
     /// plan can back up while it restores, and Cancel Backup and Pause Backups don't reach a restore.
     var restoreHandles: [UUID: RunHandle] = [:]
+    /// Lists of backups being fetched for Restore Files, by plan (PlanRunner+SnapshotList.swift). Apart from
+    /// `measurementHandles`, so Pause Backups and Cancel Backup don't reach them: a list reads, takes no lock and isn't a
+    /// run of the plan. A delete of the plan and the system stopping the agent do.
+    var snapshotListHandles: [UUID: [RunHandle]] = [:]
     /// The backup whose contents are being read into its index, if one is (PlanRunner+Index.swift): one at a time.
     var indexRead: IndexRead?
     /// Backups waiting to be read ahead for "Keep new backups ready to browse", in order.

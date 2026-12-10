@@ -178,6 +178,9 @@ like the list of backups, streamed straight into the compact file without holdin
   measurements, as a restore's is its own: Pause Backups and Cancel Backup leave it alone (Cancel Backup with only a
   read under way has nothing to cancel), and the system stop (`interruptAll`) and a delete (`stopIndexing`) stop it.
   It is still registered with the state while restic runs, so a drain and a delete wait for it.
+  *As built (10 Dec 2026, a review fix):* the list of backups (`restic snapshots --no-lock`, outside the queue) has
+  its own registration too (`snapshotListHandles`), for the same reasons: Pause Backups and Cancel Backup leave it
+  alone, and the system stop and a delete of the plan (`stopSnapshotLists`) stop it.
 - **The advanced setting**, in Settings ▸ General: "Keep new backups ready to browse". On, the background process
   reads each backup's contents once the backup and its tidy-up have ended, about a minute for a home folder, after
   restic's lock is released, so the next backup is never held up. Only backups made while it is on: turning it on

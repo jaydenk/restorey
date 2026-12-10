@@ -34,8 +34,8 @@ extension PlanRunner {
         return pausing ? .alreadyPausing : .nothingToCancel
     }
 
-    /// Asks every run in flight (recovery's unlocks, backups, maintenance, create, adopt, restores and a backup's
-    /// contents being read) to stop with
+    /// Asks every run in flight (recovery's unlocks, backups, maintenance, create, adopt, restores, a backup's
+    /// contents being read and lists of backups being fetched) to stop with
     /// `intent`, giving restic `killAfter` to honour SIGINT. A run whose step hasn't started yet stops
     /// before restic does. A run already being stopped (a pause) keeps that request, since a second
     /// SIGINT would make restic skip removing its lock and its outcome carries no verdict either, but its
@@ -44,7 +44,7 @@ extension PlanRunner {
     /// `AgentState.stopForSystem` is the way in.
     func interruptAll(_ intent: InterruptIntent, killAfter: Duration) async {
         let all = Array(handles.values) + measurementHandles.values.flatMap { $0 } + Array(restoreHandles.values)
-            + [indexRead?.handle].compactMap { $0 }
+            + [indexRead?.handle].compactMap { $0 } + snapshotListHandles.values.flatMap { $0 }
         for handle in all {
             if handle.intent == nil {
                 guard let process = handle.request(intent) else { continue }

@@ -108,6 +108,58 @@ struct SnapshotListRunnerTests {
         await held.value
     }
 
+    /// Holds every restic the runner starts at its password, until `release`.
+    private func holdRestic(_ f: RunnerFixture) throws -> URL {
+        let go = f.root.appendingPathComponent("go")
+        let password = f.root.appendingPathComponent("password").path
+        try "#!/bin/sh\nwhile [ ! -f '\(go.path)' ]; do sleep 0.05; done\ncat '\(password)'\n"
+            .write(to: f.helper, atomically: true, encoding: .utf8)
+        return go
+    }
+
+    private func release(_ go: URL) { FileManager.default.createFile(atPath: go.path, contents: nil) }
+
+    private func resticRunning(_ f: RunnerFixture) async -> Bool { !(await f.supervisor.all().isEmpty) }
+
+    /// The list isn't a run of the plan and takes no lock: Pause Backups and Cancel Backup are about backups and leave
+    /// it alone, and Cancel Backup with only the list being fetched has nothing to cancel (as for a contents read).
+    @Test func pauseBackupsAndCancelBackupLeaveAListBeingFetched() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try f.write("a.txt", "a")
+        try await snapshot(f, hour: 9)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let listing = Task { try await f.state.listSnapshots(f.planID) }
+        #expect(await eventually { await resticRunning(f) })
+
+        #expect(try await f.state.cancel(f.planID).outcome == .nothingToCancel)
+        _ = try await f.state.pause(f.planID, for: .oneHour)
+        release(go)
+
+        #expect(try await listing.value.entries.count == 1)
+    }
+
+    /// Deleting the plan and the system stopping the agent still stop it.
+    @Test func deletingThePlanAndTheSystemStopStillStopAListBeingFetched() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        try f.write("a.txt", "a")
+        try await snapshot(f, hour: 9)
+        let go = try holdRestic(f)
+        defer { release(go) }
+
+        let stopped = Task { try await f.state.listSnapshots(f.planID) }
+        #expect(await eventually { await resticRunning(f) })
+        await f.runner.interruptAll(.systemStop, killAfter: .seconds(5))
+        await #expect(throws: AgentError.self) { try await stopped.value }
+
+        let deleted = Task { try await f.state.listSnapshots(f.planID) }
+        #expect(await eventually { await resticRunning(f) })
+        #expect(try await f.state.deletePlan(f.planID).plans.isEmpty)
+        await #expect(throws: AgentError.self) { try await deleted.value }
+    }
+
     @Test func listingIsRefusedWhileDrainingAndForAnUnknownPlan() async throws {
         let f = try await fixture()
         defer { f.remove() }

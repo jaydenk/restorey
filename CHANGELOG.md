@@ -61,6 +61,8 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- Pause Backups and Cancel Backup stopped the list of backups Restore Files was fetching, and Cancel Backup then said
+  it had stopped a backup. They now leave the list alone.
 - A restore that was running when the Mac restarted or the background process stopped was marked interrupted on the
   next start without a word. A notification now says so once, and where what had arrived is kept.
 - A restore that hit a fatal error after some items had failed said "Restored N items; M couldn't be restored", as if

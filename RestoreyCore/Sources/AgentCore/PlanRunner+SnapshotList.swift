@@ -11,15 +11,20 @@ import RestoreyCore
 /// snapshot removed a moment later; restoring it fails with restic's sentence, and the next list drops it.
 ///
 /// Not a run of the plan and never recorded (no history record, no in-progress marker, no run log). It is registered
-/// with the state while restic runs, so a drain waits for it and a delete of the plan stops it.
+/// with the state while restic runs, so a drain waits for it. Its handle is its own (`snapshotListHandles`), not among
+/// the plan's runs or measurements: Pause Backups and Cancel Backup leave it alone, while a delete of the plan
+/// (`stopSnapshotLists`) and the system stopping the agent (`interruptAll`) stop it.
 extension PlanRunner {
     /// Every snapshot under the plan's host label, newest first, each classed by who made it. An entry restic lists
     /// with an ID that couldn't safely go into a pasted command, or a time that can't be read, is left out and counted
     /// in the agent's log (the count only).
     public func listSnapshots(planID: UUID) async throws -> SnapshotListReply {
         let handle = RunHandle()
-        measurementHandles[planID, default: []].append(handle)
-        defer { measurementEnded(planID: planID, handle: handle) }
+        snapshotListHandles[planID, default: []].append(handle)
+        defer {
+            snapshotListHandles[planID]?.removeAll { $0 === handle }
+            if snapshotListHandles[planID]?.isEmpty == true { snapshotListHandles[planID] = nil }
+        }
         var session = try await actionSession(planID: planID).get()
         session.context.snapshotsWithoutLock = true
         guard !(await isWindingDown()) else { throw AgentError.draining }
@@ -51,6 +56,14 @@ extension PlanRunner {
             return SnapshotListReply(entries: listing.entries)
         } catch {
             throw AgentError.operationFailed("Restorey couldn’t read restic’s list of snapshots")
+        }
+    }
+
+    /// Stops the plan's lists of backups being fetched. `AgentState.deletePlan` is the way in.
+    func stopSnapshotLists(planID: UUID) async {
+        for handle in snapshotListHandles[planID] ?? [] {
+            guard let process = handle.request(.cancel) else { continue }
+            await process.interrupt(.cancel, killAfter: deps.interruptGracePeriod)
         }
     }
 }
