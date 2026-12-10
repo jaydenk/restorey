@@ -240,6 +240,45 @@ struct RestoreRunnerTests {
         #expect(await f.pings().allSatisfy { if case .fail = $0 { false } else { true } })
     }
 
+    /// restic reported an item it couldn't restore and then stopped with a fatal error: the restore failed, not "some
+    /// items couldn't be restored". What arrived is kept in a folder marked incomplete, and the item is still listed.
+    @Test func aFatalErrorAfterAFailedItemFailsTheRestoreAndStillListsTheItem() async throws {
+        let restic = try ResticBinary.require()
+        let stub = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-fatal-\(UUID().uuidString).sh")
+        try """
+            #!/bin/sh
+            [ "$1" = restore ] || exec '\(restic.path)' "$@"
+            '\(restic.path)' "$@"
+            echo '{"message_type":"error","error":{"message":"ReadFull: unexpected EOF"},"during":"restore","item":"/d/one"}' >&2
+            echo '{"message_type":"exit_error","code":1,"message":"Fatal: load <index/0123abcd>: ciphertext verification failed"}' >&2
+            exit 1
+
+            """.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        defer { try? FileManager.default.removeItem(at: stub) }
+        let f = try await RunnerFixture.make(origin: .created, executable: stub)
+        defer { f.remove() }
+        try FileManager.default.createDirectory(at: f.source.appendingPathComponent("d"), withIntermediateDirectories: true)
+        try f.write("d/one", "one")
+        try f.write("d/two", "two")
+        let id = try await backUp(f)
+
+        let report = try await restore(f, id, source(f) + "/d")
+
+        guard case .failed(let sentence, let items?) = report.ending else {
+            Issue.record("ended \(report.ending)")
+            return
+        }
+        #expect(sentence.contains("ciphertext verification failed"))
+        #expect(items == RestoreFailedItems(
+            items: [RestoreFailedItem(path: source(f) + "/d/one", message: "ReadFull: unexpected EOF")], more: 0))
+        let name = await expectedName(f, item: "d")
+        #expect(folders(f) == [name + " (incomplete)"])
+        #expect(report.destination == downloads(f).appendingPathComponent(name + " (incomplete)").path)
+        #expect(await f.history().lastRestore?.ending == report.ending)
+        #expect(await f.history().stoppedReason == nil)
+    }
+
     @Test func aWrongPasswordFailsTheRestoreAndDoesNotStopThePlan() async throws {
         let f = try await fixture()
         defer { f.remove() }
@@ -248,7 +287,7 @@ struct RestoreRunnerTests {
 
         let report = try await restore(f, id, source(f) + "/d")
 
-        guard case .failed(let sentence) = report.ending else {
+        guard case .failed(let sentence, nil) = report.ending else {
             Issue.record("ended \(report.ending)")
             return
         }

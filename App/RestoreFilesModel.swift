@@ -173,8 +173,8 @@ final class RestoreFilesModel {
 
     /// The items the last restore couldn't bring back, and how many more it didn't keep.
     var failedItems: (items: [RestoreFailedItem], more: Int)? {
-        guard restoreState == nil, case .withFailures(_, let failed, let more)? = lastRestore?.ending else { return nil }
-        return (failed, more)
+        guard restoreState == nil, let failed = lastRestore?.ending.failedItems else { return nil }
+        return (failed.items, failed.more)
     }
 
     /// Asks the agent to restore what is ticked from the backup chosen. The agent names and makes the folder in

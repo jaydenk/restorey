@@ -1807,8 +1807,9 @@ opens a folder there.
   running restore, as it does for a backup.
 - **Anything short of everything is marked.** If the restore was cancelled or interrupted, or some items couldn't be
   restored, what arrived is kept in a folder whose name ends "(incomplete)", and the window lists each item that
-  failed with restic's reason. A file that failed may be there with the wrong contents. A folder nothing arrived in
-  is removed. A path the backup doesn't hold ends "Nothing at that path in this backup": restic matches the path
+  failed with restic's reason. A file that failed may be there with the wrong contents. If restic then stopped with a
+  fatal error, the restore is shown as failed, with the same folder and the items it had already listed. A folder
+  nothing arrived in is removed. A path the backup doesn't hold ends "Nothing at that path in this backup": restic matches the path
   exactly, capitals included.
 - **It isn't a backup.** A restore that fails raises no backup alert, sends no check-in ping and never stops the plan;
   the rules that skip a backup (battery, Low Data Mode, a skipped Wi-Fi network) don't apply; and a stopped plan can

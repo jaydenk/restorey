@@ -61,6 +61,9 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- A restore that hit a fatal error after some items had failed said "Restored N items; M couldn't be restored", as if
+  the rest had arrived. It now says the restore failed, still lists the items that failed, and keeps what arrived in
+  the folder marked "(incomplete)".
 - The upload speed test could, rarely, wait forever after the test tool had already exited, and backups to a
   networked repository then waited behind it. It now learns of the tool's exit as it happens.
 - A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing

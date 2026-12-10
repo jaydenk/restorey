@@ -39,8 +39,15 @@ public enum RestoreText {
             return Ending(
                 title: "The restore was interrupted", detail: arrived.map { "What had arrived is in \($0)." },
                 severity: .error)
-        case .failed(let sentence):
-            return Ending(title: "Restore failed", detail: sentence, severity: .error)
+        case .failed(let sentence, let failedItems):
+            // restic stopped part-way: what had arrived is kept, and the items it had already failed are listed.
+            guard failedItems != nil, let arrived else {
+                return Ending(title: "Restore failed", detail: sentence, severity: .error)
+            }
+            return Ending(
+                title: "Restore failed",
+                detail: "\(sentence) What had arrived is in \(arrived). A file listed below may be there with the wrong contents.",
+                severity: .error)
         }
     }
 

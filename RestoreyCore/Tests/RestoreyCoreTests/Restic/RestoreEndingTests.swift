@@ -76,17 +76,53 @@ struct RestoreEndingTests {
             ], more: 0))
     }
 
+    /// restic 0.20.0's ending when it went on past items it couldn't restore (`cmd_restore.go`: exit 1, "There were %d
+    /// errors"), as the failed fixture has it.
+    private static let itemErrorsExit = "Fatal: There were 1 errors"
+    private static let itemErrors = RunOutcome.failed(exitCode: 1, reason: itemErrorsExit)
+
     @Test func failedItemsOfAWholeRestoreKeepTheirPaths() {
-        let ending = read(.failed(exitCode: 1, reason: "x"), errors: [error("/Users/k/a")], selection: Self.everything)
+        let ending = read(Self.itemErrors, errors: [error("/Users/k/a")], exit: Self.itemErrorsExit, selection: Self.everything)
         #expect(ending == .withFailures(items: 0, failed: [RestoreFailedItem(path: "/Users/k/a", message: "boom")], more: 0))
         let top = RestoreSelection(snapshotID: Self.id, path: "/Volumes")!
-        #expect(read(.failed(exitCode: 1, reason: "x"), errors: [error("/Volumes/a")], selection: top)
+        #expect(read(Self.itemErrors, errors: [error("/Volumes/a")], exit: Self.itemErrorsExit, selection: top)
             == .withFailures(items: 0, failed: [RestoreFailedItem(path: "/Volumes/a", message: "boom")], more: 0))
+    }
+
+    /// restic stopped with a fatal error after it had reported some items: the restore failed, and those items are
+    /// still listed. Not "some items couldn't be restored", which would say the rest arrived.
+    @Test func aFatalExitAfterItemErrorsIsAFailureThatStillListsTheItems() {
+        let errors = [error("/d/one", "first"), error("/d/sub/two"), error("/d/one", "second")]
+        let listed = RestoreFailedItems(
+            items: [
+                RestoreFailedItem(path: "/a/b/d/one", message: "first"),
+                RestoreFailedItem(path: "/a/b/d/sub/two", message: "boom"),
+            ], more: 4)
+        let fatal = "Fatal: load <index/0123abcd>: ciphertext verification failed"
+        #expect(read(.failed(exitCode: 1, reason: fatal), summary: summary(2), errors: errors, dropped: 4, exit: fatal)
+            == .failed("It failed.", failedItems: listed))
+        // Killed by a signal we didn't send: no exit message at all.
+        #expect(read(.failed(exitCode: 137, reason: "restic exited with status 137."), errors: errors, dropped: 4)
+            == .failed("It failed.", failedItems: listed))
+        // Any other ending that isn't restic's own "There were N errors".
+        for outcome in [RunOutcome.locked, .wrongPassword, .credentialsUnavailable] {
+            #expect(read(outcome, errors: errors, dropped: 4) == .failed("It failed.", failedItems: listed))
+        }
+        #expect(!RestoreEnding.failed("It failed.", failedItems: listed).isComplete)
+    }
+
+    /// A failure with items keeps them in History; an earlier build's stored ending, without them, still reads.
+    @Test func aFailureWithItemsRoundTripsAndAnOlderFailureStillReads() throws {
+        let ending = RestoreEnding.failed(
+            "x", failedItems: RestoreFailedItems(items: [RestoreFailedItem(path: "/a", message: "m")], more: 1))
+        #expect(try JSONDecoder().decode(RestoreEnding.self, from: JSONEncoder().encode(ending)) == ending)
+        let older = Data(#"{"failed":{"_0":"x"}}"#.utf8)
+        #expect(try JSONDecoder().decode(RestoreEnding.self, from: older) == .failed("x"))
     }
 
     @Test func onlySoManyFailedItemsAreKept() {
         let errors = (0...RestoreEnding.failedItemLimit).map { error("/f\($0)") }
-        guard case .withFailures(_, let failed, let more) = read(.failed(exitCode: 1, reason: "x"), errors: errors, dropped: 7)
+        guard case .withFailures(_, let failed, let more) = read(Self.itemErrors, errors: errors, dropped: 7, exit: Self.itemErrorsExit)
         else {
             Issue.record("not failures")
             return

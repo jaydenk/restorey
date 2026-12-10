@@ -26,6 +26,18 @@ public struct RestoreFailedItem: Codable, Sendable, Equatable {
     }
 }
 
+/// The items a restore that failed outright had already reported it couldn't bring back (`RestoreEnding.failed`).
+public struct RestoreFailedItems: Codable, Sendable, Equatable {
+    public var items: [RestoreFailedItem]
+    /// Failed items beyond the ones kept.
+    public var more: Int
+
+    public init(items: [RestoreFailedItem], more: Int) {
+        self.items = items
+        self.more = more
+    }
+}
+
 /// How a restore ended. JSON: Swift's synthesised shape (`{"restored":{"items":5,"bytes":10}}`, `{"cancelled":{}}`).
 public enum RestoreEnding: Codable, Sendable, Equatable {
     /// Counts are restic's, of items: folders are among them.
@@ -38,8 +50,10 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
     case cancelled
     /// Stopped by something other than Cancel: the Mac shut down, the plan was deleted, the agent died.
     case interrupted
-    /// The sentence for why.
-    case failed(String)
+    /// The sentence for why. `failedItems`: what restic had reported it couldn't restore before it stopped, when it
+    /// had (a fatal error part-way). Optional, so a stored ending from before it existed still reads, and an earlier
+    /// build reading a newer one ignores it.
+    case failed(String, failedItems: RestoreFailedItems? = nil)
 
     /// The most failed items an ending keeps. It is stored in the plan's history and sent with every status.
     public static let failedItemLimit = 200
@@ -48,6 +62,15 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
     /// was asked for, or a file that isn't right, and the folder's name says so (`PlanRunner.settle`).
     public var isComplete: Bool {
         if case .restored = self { true } else { false }
+    }
+
+    /// The items to list under the ending: those restic couldn't restore, whether it went on past them or then stopped.
+    public var failedItems: RestoreFailedItems? {
+        switch self {
+        case .withFailures(_, let failed, let more): RestoreFailedItems(items: failed, more: more)
+        case .failed(_, let failedItems): failedItems
+        case .restored, .nothingThere, .cancelled, .interrupted: nil
+        }
     }
 
     /// The outcome the restore's History record carries, given the step's: History reads the record, and restic exits
@@ -109,6 +132,12 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
             if case .success = outcome, (summary?.filesRestored ?? 0) == 0, failed.allSatisfy({ $0.message == notInBackup }) {
                 return .nothingThere
             }
+            // restic went on past the failed items to the end only when it exits 0 or with its own count of them. Any
+            // other ending stopped it part-way, with more than the failed items left behind: the restore failed.
+            let wentOn = if case .success = outcome { true } else { isItemErrorsEnding(outcome, exitErrorMessage) }
+            guard wentOn else {
+                return .failed(failureSentence, failedItems: RestoreFailedItems(items: failed, more: more + droppedErrors))
+            }
             return .withFailures(items: summary?.filesRestored ?? 0, failed: failed, more: more + droppedErrors)
         }
         switch outcome {
@@ -130,6 +159,17 @@ public enum RestoreEnding: Codable, Sendable, Equatable {
     private static func fullPath(of item: String, in selection: RestoreSelection) -> String {
         guard let folder = selection.sharedFolder, folder != "/" else { return item }
         return folder + item
+    }
+
+    /// restic 0.20.0's ending of a restore that went on past items it couldn't restore: `cmd_restore.go` counts them
+    /// and returns `errors.Fatalf("There were %d errors\n", totalErrors)` after the restore finished, so exit 1 with
+    /// that message. A fatal error part-way returns restic's own error instead, also exit 1 (`restic restore --help`:
+    /// "Exit status is 1 if there was any error"), so the message is what tells the two apart. The failed fixture
+    /// (`restore-failed.stderr.ndjson`) is the vendored restic's.
+    static func isItemErrorsEnding(_ outcome: RunOutcome, _ exitErrorMessage: String?) -> Bool {
+        guard case .failed(exitCode: 1, _) = outcome, let message = exitErrorMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return false }
+        return message.wholeMatch(of: /Fatal: There were \d+ errors/) != nil
     }
 
     /// restic 0.20.0's two messages for a folder it can't follow to (`path <p>: not found`, `path <p>: not a

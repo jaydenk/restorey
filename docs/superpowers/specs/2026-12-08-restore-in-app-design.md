@@ -99,6 +99,10 @@ Two new requests: `restore(planID, snapshotID, path?)` and `cancelRestore(planID
   - Items failed (error lines were kept): restic leaves a failed file in place, possibly with wrong content. The
     folder is renamed to end `(incomplete)` and the items are listed. They aren't deleted: an error can be about a
     file's attributes with its content good.
+    *As built (10 Dec 2026, a review fix):* only when restic went on to the end: exit 0, or exit 1 with its own count,
+    `Fatal: There were N errors` (restic 0.20.0's `cmd_restore.go`). Any other non-zero ending after item errors (a
+    fatal error part-way, a signal) is a failed restore: "Restore failed" with restic's sentence, what arrived kept in
+    the `(incomplete)` folder, and the items already reported still listed (`RestoreEnding.failed`'s `failedItems`).
   - Cancelled (SIGINT, exit 130) or interrupted (the Mac shut down, the process was killed): `(incomplete)` too.
   - Wrong password, repository missing, locked, credentials unavailable: the sentences those outcomes already have.
 - **It keeps the Mac awake** while it runs, as a backup does.
