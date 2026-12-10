@@ -815,16 +815,63 @@ struct PlanRunnerTests {
         #expect(try await f.snapshots().isEmpty)
     }
 
+    /// A backup held until `go` exists: it writes its pid to `pid` (it is the restic the agent supervises), then fails
+    /// with `failure` on stderr. Every other command is the real restic.
+    private struct HeldFailingBackup {
+        let directory: URL
+        var wrapper: URL { directory.appendingPathComponent("restic.sh") }
+        var pid: URL { directory.appendingPathComponent("pid") }
+        var go: URL { directory.appendingPathComponent("go") }
+
+        init(failure: String) throws {
+            let restic = try ResticBinary.require()
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("restorey-heldfail-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try """
+                #!/bin/sh
+                if [ "$1" = backup ]; then
+                  echo $$ > '\(directory.path)/pid.partial' && mv '\(directory.path)/pid.partial' '\(directory.path)/pid'
+                  while [ ! -f '\(directory.path)/go' ]; do sleep 0.05; done
+                  echo '\(failure)' >&2
+                  exit 1
+                fi
+                exec '\(restic.path)' "$@"
+
+                """.write(to: wrapper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        }
+
+        /// The held backup's restic, as the helper would find it: its pid and start time.
+        func restic() async throws -> SupervisedRestic {
+            #expect(await eventually { FileManager.default.fileExists(atPath: pid.path) })
+            let text = try String(contentsOf: pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = try #require(pid_t(text))
+            return SupervisedRestic(pid: id, startTime: try #require(processInfo(pid: id)).startTime)
+        }
+
+        func release() { FileManager.default.createFile(atPath: go.path, contents: nil) }
+        func remove() { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private static let failedOpening =
+        #"{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository: password is empty"}"#
+
     /// The helper couldn't read the password (Task 13 notes why), so restic failed some other way:
     /// that is the credentials stop with the helper's reason, not a failure retried every hour.
     @Test(.runsRestic) func failedBackupWithAHelperFailureIsTheCredentialsStop() async throws {
-        let f = try await RunnerFixture.make()
+        let held = try HeldFailingBackup(failure: Self.failedOpening)
+        defer { held.remove() }
+        let f = try await RunnerFixture.make(executable: held.wrapper)
         defer { f.remove() }
         try f.write("a.txt", "one")
-        try "".write(to: f.passwordFile, atomically: true, encoding: .utf8) // restic refuses an empty password
-        await f.state.noteHelperFailure(planID: f.planID, reason: "The repository password isn’t in the Keychain")
 
-        let record = try await f.runner.runBackup(planID: f.planID, trigger: .manual)
+        let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .manual) }
+        await f.state.noteHelperFailure(
+            planID: f.planID, restic: try await held.restic(), reason: "The repository password isn’t in the Keychain")
+        held.release()
+        let record = try await run.value
+
         #expect(record.outcome == .credentialsUnavailable)
         let history = await f.history()
         #expect(history.stoppedReason
@@ -835,25 +882,18 @@ struct PlanRunnerTests {
 
     /// restic's own "no credentials found" (S3's credential_process failed) plus the helper's reason.
     @Test(.runsRestic) func credentialsUnavailableCarriesTheHelperReason() async throws {
-        let restic = try ResticBinary.require()
-        let stub = FileManager.default.temporaryDirectory
-            .appendingPathComponent("restorey-nocreds-\(UUID().uuidString).sh")
-        try """
-            #!/bin/sh
-            if [ "$1" = backup ]; then
-              echo '{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository: s3.getCredentials: no credentials found"}' >&2
-              exit 1
-            fi
-            exec '\(restic.path)' "$@"
-
-            """.write(to: stub, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-        defer { try? FileManager.default.removeItem(at: stub) }
-        let f = try await RunnerFixture.make(executable: stub)
+        let held = try HeldFailingBackup(
+            failure: #"{"message_type":"exit_error","code":1,"message":"Fatal: unable to open repository: s3.getCredentials: no credentials found"}"#)
+        defer { held.remove() }
+        let f = try await RunnerFixture.make(executable: held.wrapper)
         defer { f.remove() }
-        await f.state.noteHelperFailure(planID: f.planID, reason: "The S3 secret access key isn’t in the Keychain")
 
-        let record = try await f.runner.runBackup(planID: f.planID, trigger: .scheduled)
+        let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .scheduled) }
+        await f.state.noteHelperFailure(
+            planID: f.planID, restic: try await held.restic(), reason: "The S3 secret access key isn’t in the Keychain")
+        held.release()
+        let record = try await run.value
+
         #expect(record.outcome == .credentialsUnavailable)
         #expect(await f.history().stoppedReason
             == "Couldn’t read the backup keys from the Keychain. The S3 secret access key isn’t in the Keychain")
@@ -865,6 +905,28 @@ struct PlanRunnerTests {
         } else {
             Issue.record("expected a /fail ping, got \(pings)")
         }
+    }
+
+    /// The helper's failure belongs to the restic that asked: a list of backups fetched beside the backup, for the same
+    /// plan, neither takes the backup's nor hands it one of its own.
+    @Test(.runsRestic) func aListFetchedBesideABackupDoesNotTakeTheBackupsHelperFailure() async throws {
+        let held = try HeldFailingBackup(failure: Self.failedOpening)
+        defer { held.remove() }
+        let f = try await RunnerFixture.make(executable: held.wrapper)
+        defer { f.remove() }
+        try f.write("a.txt", "one")
+
+        let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .manual) }
+        await f.state.noteHelperFailure(
+            planID: f.planID, restic: try await held.restic(), reason: "The repository password isn’t in the Keychain")
+        // The list's restic runs and ends while the backup's is held.
+        #expect(try await f.state.listSnapshots(f.planID).entries.isEmpty)
+        held.release()
+        let record = try await run.value
+
+        #expect(record.outcome == .credentialsUnavailable)
+        #expect(await f.history().stoppedReason
+            == "Couldn’t read the backup keys from the Keychain. The repository password isn’t in the Keychain")
     }
 
     /// Task 16b: a backup that ends as a warning keeps the distinct unreadable items, with restic's short reason, on its

@@ -164,7 +164,7 @@ extension PlanRunner {
         // The helper's own reason for a keychain failure: restic only says "no credentials found", or
         // fails some other way (an empty password). Either way the backup keys couldn't be read, which
         // won't fix itself in an hour: it is the credentials stop.
-        let helperFailure = await deps.state.takeHelperFailure(planID: plan.id)
+        let helperFailure = await deps.state.takeHelperFailure(planID: plan.id, restic: termination?.supervised)
         if helperFailure != nil, case .failed = outcome { outcome = .credentialsUnavailable }
         if case .failed(let code, let reason) = outcome {
             outcome = .failed(exitCode: code, reason: session.redactor.redact(reason))

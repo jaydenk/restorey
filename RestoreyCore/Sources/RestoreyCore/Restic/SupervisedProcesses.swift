@@ -1,5 +1,18 @@
 import Foundation
 
+/// One restic process the agent started: its pid and kernel start time, which together tell it apart from a later
+/// process that reuses the pid. What a helper request is from (`supervisedParent`, AgentCore) and what a run's
+/// termination says it was (`ResticTermination.supervised`), so a helper failure reaches the run it happened in.
+public struct SupervisedRestic: Sendable, Hashable {
+    public let pid: pid_t
+    public let startTime: KernelProcessInfo.StartTime
+
+    public init(pid: pid_t, startTime: KernelProcessInfo.StartTime) {
+        self.pid = pid
+        self.startTime = startTime
+    }
+}
+
 /// The restic processes the agent started and is still supervising, with the plan each belongs to.
 ///
 /// The password and S3 credential helper (`authoriseHelper`, AgentCore) is answered only when its

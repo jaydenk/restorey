@@ -35,8 +35,17 @@ import RestoreyCore
 public func authoriseHelper(
     callerPID: pid_t, planID: UUID, lookup: (pid_t) -> KernelProcessInfo?, supervised: SupervisedProcesses
 ) async -> Bool {
+    await supervisedParent(callerPID: callerPID, planID: planID, lookup: lookup, supervised: supervised) != nil
+}
+
+/// `authoriseHelper`'s check, returning the supervised restic that is the caller's parent: the run a keychain failure
+/// for this request belongs to (`AgentState.noteHelperFailure`). Nil when the request isn't authorised.
+public func supervisedParent(
+    callerPID: pid_t, planID: UUID, lookup: (pid_t) -> KernelProcessInfo?, supervised: SupervisedProcesses
+) async -> SupervisedRestic? {
     guard let caller = lookup(callerPID), caller.parentPID > 0,
-          let parent = lookup(caller.parentPID)
-    else { return false }
-    return await supervised.isSupervised(pid: caller.parentPID, planID: planID, startTime: parent.startTime)
+          let parent = lookup(caller.parentPID),
+          await supervised.isSupervised(pid: caller.parentPID, planID: planID, startTime: parent.startTime)
+    else { return nil }
+    return SupervisedRestic(pid: caller.parentPID, startTime: parent.startTime)
 }

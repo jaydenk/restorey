@@ -61,6 +61,9 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- A backup whose Keychain read failed could lose that reason to a list of backups Restore Files fetched at the same
+  time, and then show an ordinary failure retried every hour instead of "Couldn't read the backup keys from the
+  Keychain". The reason now stays with the restic run it happened in.
 - Clear… in Settings ▸ General stopped a backup's contents being read even when it then refused (for example while a
   backup ran). It now stops the read only when it goes ahead. A read Restore Files asks for during a clear waits for
   it instead of making it refuse with "A backup is running", and a list of backups being fetched refuses it with its
