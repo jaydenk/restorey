@@ -142,8 +142,12 @@ will not be built. Why:
   open and the ticks, so "this folder as it was last Tuesday" costs one read of that backup.
 
 What the list does not do is show every version of one file, or find something deleted without knowing which backup
-still held it. A "versions of this item" panel that asks restic across backups (`restic find`), with no listing kept
-per backup, is being measured before it is designed; it is not decided.
+still held it. Asking restic across backups (`restic find`), with no listing kept per backup, was measured on
+10 Dec 2026 against the owner's B2 home-folder plan (97 backups) and is too slow to build on: a name that matches
+nothing took 19.9 s in the newest backup alone, and the same search across all 97 was stopped unfinished after
+21.6 minutes (about what 97 separate walks would take, so `find` shares little between backups). No "versions of this
+item" panel is planned on that basis. What remains possible without new reading is comparing an item across the
+backups whose listings are already kept; that is not designed or decided.
 
 - **Layout:** Finder-style column browser of the snapshot's file tree, with a vertical timeline on the right edge. Moving along the timeline keeps your place in the hierarchy and shows that folder as it was at the chosen snapshot.
 - **Deleted items:** files that exist in an earlier snapshot but not the current one appear greyed out with "deleted <date>".
