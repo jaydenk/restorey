@@ -122,11 +122,6 @@ public actor ResticProcess {
         }
     }
 
-    private struct ExitInfo: Sendable {
-        var signalled: Bool
-        var status: Int32
-    }
-
     private func runToCompletion(onMessage: @escaping @Sendable (ResticMessage) -> Void) async throws -> ResticTermination {
         guard !started else { throw ResticProcessError.alreadyStarted }
         started = true
@@ -150,16 +145,8 @@ public actor ResticProcess {
         process.standardOutput = stdout
         process.standardError = stderr
 
-        // Set before `run()`, so an immediate exit is still seen. The handler reads the status itself:
-        // `terminationReason` must not be read before the process has terminated.
-        let (exitEvents, exitSignal) = AsyncStream<ExitInfo>.makeStream()
-        process.terminationHandler = { finished in
-            exitSignal.yield(ExitInfo(signalled: finished.terminationReason == .uncaughtSignal,
-                                      status: finished.terminationStatus))
-            exitSignal.finish()
-        }
-
-        try process.run()
+        // The termination handler is set before the process starts, so an immediate exit is still seen.
+        let processExit = try ProcessExit.run(process)
         // The parent's copies of the write ends must close or the readers never see end of file.
         try? stdout.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
@@ -190,13 +177,8 @@ public actor ResticProcess {
 
         async let out = Self.drain(stdout.fileHandleForReading, raw: rawStandardOutput, onMessage: forward)
         async let err = Self.drain(stderr.fileHandleForReading, onMessage: forward)
-        // Wait in an unstructured task, which cancellation of this task does not reach, so we always
-        // wait for the real exit.
-        let exit = await Task {
-            var info: ExitInfo?
-            for await value in exitEvents { info = value }
-            return info
-        }.value
+        // Cancellation of this task doesn't end the wait, so we always wait for the real exit.
+        let exit = await processExit.ending
         // restic has been reaped, so its pid is free for reuse: stop trusting it now, not after the
         // drains, which a grandchild holding stdout or stderr open can keep going much longer.
         if let supervisedSince { await supervisor.remove(pid: pid, startTime: supervisedSince) }
@@ -215,8 +197,8 @@ public actor ResticProcess {
 
         exited = true
 
-        let signalled = exit?.signalled ?? false
-        let status = exit?.status ?? -1
+        let signalled = exit.signalled
+        let status = exit.status
         return ResticTermination(
             exitCode: signalled ? 128 + status : status,
             terminatedBySignal: signalled ? status : nil,

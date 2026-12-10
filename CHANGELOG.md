@@ -61,6 +61,8 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- The upload speed test could, rarely, wait forever after the test tool had already exited, and backups to a
+  networked repository then waited behind it. It now learns of the tool's exit as it happens.
 - A plan whose "Back up anyway" list holds a path that doesn't start with `/` (possible only by editing
   `config.json` by hand) is now reported as a problem with the plan, naming the entry. Before, every backup of that
   plan failed with restic's error.

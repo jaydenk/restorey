@@ -79,8 +79,9 @@ public enum NetworkQuality {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        let exit: ProcessExit
         do {
-            try process.run()
+            exit = try ProcessExit.run(process)
         } catch {
             return .failure(.couldNotStart(error.localizedDescription))
         }
@@ -91,14 +92,15 @@ public enum NetworkQuality {
             guard (try? await Task.sleep(for: killAfter)) != nil else { return }
             guardian.kill()
         }
-        let (data, status, reason) = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
+        // Neither wait is ended by cancellation: the output is read to end of file, then the exit (from the
+        // termination handler, which has recorded it whether or not anyone was waiting yet) is awaited.
+        let (data, ending) = await withTaskCancellationHandler {
+            let data = await withCheckedContinuation { continuation in
                 DispatchQueue.global().async {
-                    let data = output.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    continuation.resume(returning: (data, process.terminationStatus, process.terminationReason))
+                    continuation.resume(returning: output.fileHandleForReading.readDataToEndOfFile())
                 }
             }
+            return (data, await exit.ending)
         } onCancel: {
             guardian.terminate(timedOut: false)
             Task {
@@ -109,7 +111,7 @@ public enum NetworkQuality {
         watchdog.cancel()
 
         if guardian.timedOut { return .failure(.timedOut) }
-        if reason == .uncaughtSignal || status != 0 { return .failure(.exited(status)) }
+        if ending.signalled || ending.status != 0 { return .failure(.exited(ending.status)) }
         switch parse(stdout: data) {
         case .success(let draft):
             return .success(UploadSpeedMeasurement(bitsPerSecond: draft.bitsPerSecond, bytesSent: draft.bytesSent, measuredAt: now()))
@@ -119,7 +121,7 @@ public enum NetworkQuality {
     }
 }
 
-/// Signals a running `Process` from the watchdog while another thread waits on it.
+/// Signals a running `Process` from the watchdog while the run awaits its exit.
 private final class ProcessGuardian: @unchecked Sendable {
     private let process: Process
     private let lock = NSLock()

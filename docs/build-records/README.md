@@ -32,3 +32,5 @@ Per-task briefs, reports, review diffs, CI logs and screenshots were working fil
 - `2026-12-01-v0.1-release/`: the v0.1 release pipeline (a tag makes a signed, notarised, stapled DMG on a draft release)
   and the three in-app items. The record of the pipeline's proof (`pipeline.md`) and of the first run of
   `docs/release-checklist.md` on the 0.1.0 DMG (`checklist-0.1.0.md`) are to come, once those runs have happened.
+- `2026-12-10-waituntilexit-hang/`: the upload speed test's wait that never returned (CI run 48446197399).
+  `reproduce.swift.txt`: the reproduction; `report.md`: the cause, the fix (`ProcessExit`) and what was verified.

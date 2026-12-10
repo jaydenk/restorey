@@ -1,0 +1,33 @@
+import Foundation
+// Same shape as NetworkQuality.run: Pipe for stdout, read to EOF then waitUntilExit on the global queue.
+let script = FileManager.default.temporaryDirectory.appendingPathComponent("hang-fail-\(getpid()).sh")
+try! "#!/bin/sh\necho oops >&2; exit 3\n".write(to: script, atomically: true, encoding: .utf8)
+chmod(script.path, 0o755)
+let total = Int(CommandLine.arguments.dropFirst().first ?? "20000")!
+let width = 32
+let lock = NSLock(); var done = 0; var stuck: [String: Int] = [:]
+func once(_ i: Int) async {
+    let process = Process(); process.executableURL = script
+    let output = Pipe(); process.standardOutput = output
+    process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
+    try! process.run()
+    let stage = NSLock(); nonisolated(unsafe) var at = "queued"
+    let watch = Task { try? await Task.sleep(for: .seconds(20)); if !Task.isCancelled { let s = stage.withLock { at }; lock.withLock { stuck[s, default: 0] += 1 }; print("STUCK \(i) at \(s) running=\(process.isRunning)"); fflush(stdout) } }
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        DispatchQueue.global().async {
+            stage.withLock { at = "read" }
+            _ = output.fileHandleForReading.readDataToEndOfFile()
+            stage.withLock { at = "wait" }
+            process.waitUntilExit()
+            c.resume()
+        }
+    }
+    watch.cancel(); lock.withLock { done += 1 }
+}
+let start = Date()
+await withTaskGroup(of: Void.self) { g in
+    var next = 0
+    for _ in 0..<width { let i = next; next += 1; g.addTask { await once(i) } }
+    while await g.next() != nil { if next < total { let i = next; next += 1; g.addTask { await once(i) } } }
+}
+print("done \(done) in \(Int(Date().timeIntervalSince(start))) s, stuck \(stuck)")

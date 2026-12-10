@@ -134,6 +134,41 @@ struct NetworkQualityTests {
         }
     }
 
+    /// Many runs of a stand-in that exits at once all come back, within a limit that fails the test instead of hanging
+    /// it. This is a cheap probabilistic guard, not proof: the wait this replaced (`docs/build-records/
+    /// 2026-12-10-waituntilexit-hang/`) stuck about once in 10,000 runs, so 400 runs would catch its return only about
+    /// one time in 25. `ProcessExitGuardTests` is what keeps that wait out; this checks that the termination-handler
+    /// wait never loses an exit that comes as fast as a process can exit. About half a second here, eight at a time.
+    @Test func manyRunsThatExitAtOnceAllReturn() async throws {
+        try await withScripts { directory in
+            let fail = try script("fail.sh", "exit 3", in: directory)
+            let runs = 400, width = 8
+            let batch = Task {
+                await withTaskGroup(of: Bool.self) { group in
+                    var started = 0, matched = 0
+                    func add() {
+                        group.addTask { await NetworkQuality.run(executable: fail, now: { now }) == .failure(.exited(3)) }
+                        started += 1
+                    }
+                    while started < width { add() }
+                    for await ok in group {
+                        if ok { matched += 1 }
+                        if started < runs { add() }
+                    }
+                    return matched
+                }
+            }
+            let limit = Task { try? await Task.sleep(for: .seconds(60)) }
+            let matched: Int? = await withCheckedContinuation { continuation in
+                let once = ResumeOnce(continuation)
+                Task { once.resume(await batch.value) }
+                Task { await limit.value; once.resume(nil) }
+            }
+            limit.cancel()
+            #expect(matched == runs, "a run never returned within a minute, or returned the wrong result")
+        }
+    }
+
     @Test func aSuccessfulExitWithAnUnreadableResultIsUnreadable() async throws {
         try await withScripts { directory in
             let garbage = try script("garbage.sh", "echo 'not json'", in: directory)
