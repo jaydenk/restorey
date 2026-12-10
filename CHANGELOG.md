@@ -32,6 +32,9 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Changed
 
+- Show restic Commands… is also in the menu bar, under File, with the shortcut ⌥⌘R: it opens the restic commands for
+  the backup chosen in Restore Files, so they can be reached from the keyboard. It is dimmed unless the Restore Files
+  window is in front with a backup chosen.
 - What to restore is ticked in the browser, not chosen as "One folder or file" or "Everything in this backup":
   ticking the top is everything. There is no path field or Choose… button: the browser is the only way to say what
   to restore.

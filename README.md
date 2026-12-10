@@ -501,7 +501,8 @@ app. As an accessory app it had no menu bar, so Quit and Edit weren't there whil
 use, and macOS passed it over when a Touch ID prompt went away, so the window that asked fell behind the app before
 (diagnosis in `docs/build-records/2026-11-12-v0.1-ui/o1-diagnosis.md`). The main menu is the app menu (About Restorey,
 Settings… ⌘, which opens Settings (never the plans) from any of the windows and is dimmed in a copy outside
-/Applications, which has none, Services, Hide, Hide Others, Show All, Quit), an Edit menu (Undo, Redo, Cut, Copy, Paste, Paste and Match
+/Applications, which has none, Services, Hide, Hide Others, Show All, Quit), a File menu (Show restic Commands… ⌥⌘R,
+for the backup chosen in Restore Files, dimmed unless that window is in front with a backup chosen), an Edit menu (Undo, Redo, Cut, Copy, Paste, Paste and Match
 Style, Delete, Select All), a Window menu (Minimise, Zoom, Close, Bring All to Front; Minimise and Zoom dim for a
 window that doesn't allow them, and there are no tab items: every window opts out of tabbing and full screen) and a
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
@@ -1859,8 +1860,9 @@ backup's contents are read the first time you choose it in Restore Files.
 Choosing another destination, restoring in place and restoring another Mac's backups aren't there yet.
 
 The plan's restic commands, as before, are in a sheet on the same window: right-click a backup in the list and choose
-Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, or use the
-button by the line under the columns when a backup's contents can't be read. Done, Return or Esc closes it. A plan
+Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, choose File ▸
+Show restic Commands… (⌥⌘R) for the backup chosen in the list, or use the button by the line under the columns when a
+backup's contents can't be read. Done, Return or Esc closes it. A plan
 picker switches between plans. The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
 has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The

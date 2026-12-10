@@ -49,7 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             createDiagnosticReport: { [weak self] in
                 guard let supervisor = self?.supervisor else { return }
                 Task { await DiagnosticReportFlow.run(supervisor: supervisor) }
-            })
+            },
+            canShowResticCommands: { [weak self] in self?.router.resticCommandsBackup != nil },
+            showResticCommands: { [weak self] in self?.router.showResticCommands() })
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

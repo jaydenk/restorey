@@ -243,4 +243,26 @@ struct AppShellTests {
         #expect(gate.becameActive() == [.setup, .settings(.general)])
         #expect(gate.becameActive().isEmpty)
     }
+
+    // MARK: File ▸ Show restic Commands…
+
+    /// The keyboard way to the Restore Files window's restic commands (10 Dec 2026): before, only a backup's
+    /// context menu, its VoiceOver action, and a button shown when contents can't be read opened them. The menu bar's
+    /// item lists the command the context menu has (HIG: in macOS the menu bar lists all of an app's commands,
+    /// including those in context menus), acts on the backup chosen as the context menu acts on the one clicked, and is
+    /// dimmed rather than hidden when it can't (HIG: the menu bar always shows the same items).
+    @Test func showResticCommandsActsOnTheChosenBackupOnlyInTheRestoreFilesWindow() {
+        let id = String(repeating: "ab", count: 32)
+        #expect(ResticCommandsMenuItem.title == RestoreBrowser.showCommandsTitle, "the context menu's own words")
+        #expect(ResticCommandsMenuItem.keyEquivalent == "r")
+        #expect(ResticCommandsMenuItem.backup(keyWindow: .restoreFiles, chosen: id, sheetShown: false) == id)
+        // No backup chosen (the list not here yet, or none), or the sheet already up: dimmed.
+        #expect(ResticCommandsMenuItem.backup(keyWindow: .restoreFiles, chosen: nil, sheetShown: false) == nil)
+        #expect(ResticCommandsMenuItem.backup(keyWindow: .restoreFiles, chosen: id, sheetShown: true) == nil)
+        // Any other window in front, or none (the sheet's own window is key while it is up): dimmed.
+        for other in AppWindowKind.allCases where other != .restoreFiles {
+            #expect(ResticCommandsMenuItem.backup(keyWindow: other, chosen: id, sheetShown: false) == nil)
+        }
+        #expect(ResticCommandsMenuItem.backup(keyWindow: nil, chosen: id, sheetShown: false) == nil)
+    }
 }
