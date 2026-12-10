@@ -407,6 +407,11 @@ it registers the embedded agent with `SMAppService`, says `hello` every 10 secon
   back on by Restorey. The registration's status is read at every heartbeat, so a change shows within 10 seconds
   while Restorey runs; on macOS 27.2 switching the agent off also quits Restorey (loginwindow force-quits it, see
   `docs/spike-findings.md`), so in practice it shows on the next launch.
+- registered but not answering since Restorey started: the menu says "Connecting to Restorey’s background process…"
+  (the drive alone, no badge) for up to 30 seconds of silence, since the agent may still be starting. `enabled` only
+  means the agent is eligible to run, and at login launchd started it 16 to 25 seconds after the app in six logins
+  measured (it holds the app's first hello until then), which the menu used to show for about 11 seconds as "Backups
+  aren’t running" with the error badge. Past 30 seconds, or once the agent has answered once, silence is decided as below
 - registered but not answering: "Backups aren’t running", with "Restart Backups". While a backup
   was running at the agent's last status (under 30 minutes old), the menu instead keeps that status with
   "(not responding)" and a warning. After 30 seconds without an answer it unregisters and registers the agent again on its own, unless

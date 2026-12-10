@@ -61,6 +61,10 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- At login the menu bar icon could show the error badge and the menu "Backups aren’t running" for about 11 seconds,
+  because Restorey had started before macOS started its background process. Until the background process first
+  answers, Restorey now says "Connecting to Restorey’s background process…" for up to 30 seconds, and only then that
+  backups aren't running. Once it has answered, a background process that stops is still reported as before.
 - A backup whose Keychain read failed could lose that reason to a list of backups Restore Files fetched at the same
   time, and then show an ordinary failure retried every hour instead of "Couldn't read the backup keys from the
   Keychain". The reason now stays with the restic run it happened in.
