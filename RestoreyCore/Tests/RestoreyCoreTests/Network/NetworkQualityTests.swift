@@ -139,7 +139,12 @@ struct NetworkQualityTests {
     /// 2026-12-10-waituntilexit-hang/`) stuck about once in 10,000 runs, so 400 runs would catch its return only about
     /// one time in 25. `ProcessExitGuardTests` is what keeps that wait out; this checks that the termination-handler
     /// wait never loses an exit that comes as fast as a process can exit. About half a second here, eight at a time.
-    @Test func manyRunsThatExitAtOnceAllReturn() async throws {
+    ///
+    /// On its own only (`scripts/ci.sh` runs it by itself with RESTOREY_TIMING_TESTS=1; a plain `swift test` skips
+    /// it): 400 processes took 15.8 s on CI's runner beside the suite, and `aRunPastTheBoundTimesOutAndIsKilled`,
+    /// started in the same instant, missed its 8 s by 1.3 s (PR 16, 11 Dec 2026).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["RESTOREY_TIMING_TESTS"] == "1"))
+    func manyRunsThatExitAtOnceAllReturn() async throws {
         try await withScripts { directory in
             let fail = try script("fail.sh", "exit 3", in: directory)
             let runs = 400, width = 8

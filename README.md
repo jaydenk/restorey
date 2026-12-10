@@ -317,8 +317,11 @@ against its published SHA-256).
    runs it on its own afterwards:
 
    ```sh
-   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly
+   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter "aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly|manyRunsThatExitAtOnceAllReturn"
    ```
+
+   The same step runs `manyRunsThatExitAtOnceAllReturn` (400 processes that exit at once, checking no exit is ever
+   lost), which beside the suite slowed tests that have deadlines.
 
 3. For a signed local install, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (gitignored) and
    set `DEVELOPMENT_TEAM`. Then build, sign and install `RestoreyDev.app` into `/Applications`:
