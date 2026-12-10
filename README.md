@@ -17,7 +17,7 @@ A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front en
 - Run backups from a background agent, so they keep running with the app closed and catch up after sleep.
 - Support several independent backup plans, each with its own repository, sources, schedule and retention.
 - Adopt existing restic repositories without losing their history.
-- Restore files through a Time Machine-style window: Finder columns plus a timeline of snapshots.
+- Restore files through a Finder-style window: choose a backup, browse its folders in columns, tick what you want.
 - Alert loudly when backups fail or stop, through macOS notifications, a Healthchecks-style check-in URL, ntfy, Pushover or a webhook.
 - Verify repositories regularly with `restic check` and test restores.
 - Support cold storage plans on S3 Glacier Deep Archive, with a guided thaw before restoring.

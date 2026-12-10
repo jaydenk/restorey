@@ -9,7 +9,8 @@ Restore Files restores from the app ([stage 1](2026-12-08-restore-in-app-design.
 want by its path: typed, or picked on this Mac if it is still there. Something deleted last month can be restored
 only by remembering where it was. Stage 2 of the restore window ([product design §5.2](2026-11-09-restorey-design.md)):
 open a backup, browse its folders, tick what you want, restore it. Stage 3, the timeline across backups, comes after
-and reuses what this builds.
+and reuses what this builds. **(10 Dec 2026)** Stage 3 is dropped: see the note at the head of the product design's
+§5.2.
 
 ## What was measured
 

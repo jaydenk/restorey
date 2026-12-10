@@ -52,7 +52,7 @@ Restorey should never reimplement anything restic already does. Where restic fal
 ## 2. Goals
 
 1. A menu bar app that shows backup state at a glance and lets you act: last and next backup, live progress, Back Up Now, Pause. **(decided)**
-2. A Time Machine-style restore: Finder column hierarchy, a timeline to move through snapshots inside that hierarchy, and restore to Downloads. **(decided)**
+2. A Time Machine-style restore: Finder column hierarchy, a timeline to move through snapshots inside that hierarchy, and restore to Downloads. **(decided)** **(Owner, 10 Dec 2026)** The timeline is dropped; the list of backups takes its place (§5.2).
 3. Several independent backup plans, each with its own repository, sources, schedule and retention. Example: an hourly hot plan to B2 alongside a long-term cold plan to S3 Glacier Deep Archive. **(decided)**
 4. Backups run whether or not the app's window or menu bar process is open, and catch up after sleep.
 5. Failures and silent stops reach the user through channels they already use.
@@ -128,6 +128,26 @@ Mockup: `docs/mockups/menubar-and-restore.html` (copied from the AGENT brainstor
 - **Cancel Backup (v0.1.1).** Stops the run in progress and nothing else: no pause is set and the schedule carries on. The run ends **cancelled** (SIGINT, then SIGKILL, as for a pause): no check-in ping, no “Backup failed” notification and no maintenance after it, and the next backup falls at its normal time, not the 15-minute short retry. **(Owner, 20 Nov 2026)** Cancelling never moves the schedule: with a backup every 4 hours, cancelling the 12:00 one still lets the 16:00 one run, and a Back Up Now cancelled between two backups leaves the next one where it was. The run's start doesn't become the attempt the schedule counts from (`lastAttemptAfterCancel`): the attempt before it does, or, if the run had come due, the newest slot of the old schedule at or before the cancel, so a cancel after further slots went by waits for the next one rather than restarting at once. With no run in progress, Cancel does nothing and changes nothing, and a run a pause is already stopping stays paused (the first stop wins). Like Pause it is allowed while the agent is draining for an update, since it only stops work; it is refused when the settings can’t be read and for a plan that doesn’t exist.
 
 ### 5.2 Restore window (decided, mockup approved)
+
+**(Owner, 10 Dec 2026) The timeline is dropped.** What follows about the timeline, deleted items marked "deleted
+<date>", the combined timeline across plans and the per-plan markers is kept as the record of the original design and
+will not be built. Why:
+
+- Moving along a timeline and marking deleted items both need a listing of every backup, not only the one opened. A
+  home folder's listing takes about 50 seconds to read from B2 and about 21 MB on disk (measured 8 Dec 2026), and an
+  hourly plan holds hundreds of backups: hours of reading and several GB, against the 2 GB the listings are kept to.
+- Sharing unchanged folders between backups would cut that, but it is a storage engine of its own, and `restic diff`
+  between backups (32 to 55 s, same measurements) gives no cheap way to feed it.
+- The list of backups in the Restore Files window already does the main job: choosing another backup keeps the place
+  open and the ticks, so "this folder as it was last Tuesday" costs one read of that backup.
+
+What the list does not do is show every version of one file, or find something deleted without knowing which backup
+still held it. Asking restic across backups (`restic find`), with no listing kept per backup, was measured on
+10 Dec 2026 against the owner's B2 home-folder plan (97 backups) and is too slow to build on: a name that matches
+nothing took 19.9 s in the newest backup alone, and the same search across all 97 was stopped unfinished after
+21.6 minutes (about what 97 separate walks would take, so `find` shares little between backups). No "versions of this
+item" panel is planned on that basis. What remains possible without new reading is comparing an item across the
+backups whose listings are already kept; that is not designed or decided.
 
 - **Layout:** Finder-style column browser of the snapshot's file tree, with a vertical timeline on the right edge. Moving along the timeline keeps your place in the hierarchy and shows that folder as it was at the chosen snapshot.
 - **Deleted items:** files that exist in an earlier snapshot but not the current one appear greyed out with "deleted <date>".
