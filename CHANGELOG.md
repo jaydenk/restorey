@@ -61,6 +61,10 @@ All notable changes to Restorey are listed here. The format follows
 
 ### Fixed
 
+- Clear… in Settings ▸ General stopped a backup's contents being read even when it then refused (for example while a
+  backup ran). It now stops the read only when it goes ahead. A read Restore Files asks for during a clear waits for
+  it instead of making it refuse with "A backup is running", and a list of backups being fetched refuses it with its
+  own sentence.
 - Pause Backups and Cancel Backup stopped the list of backups Restore Files was fetching, and Cancel Backup then said
   it had stopped a backup. They now leave the list alone.
 - A restore that was running when the Mac restarted or the background process stopped was marked interrupted on the

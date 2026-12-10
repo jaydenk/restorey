@@ -77,21 +77,19 @@ extension PlanRunner {
     /// `networkQuality`, never restic, so one in flight doesn't refuse it. An entry that can't be removed fails the call
     /// with its name (`CacheClear.Incomplete`), having removed the rest and measured again; the agent log then says what
     /// was freed and how many items stayed.
+    ///
+    /// restic outside the queues (Restore Files' reads of a backup's contents and its lists of backups) is dealt with
+    /// inside the hold, once no queue has a turn: from then until the clear ends neither starts (`waitForCacheClear`;
+    /// a window's read waits and then reads). A list being fetched refuses the clear with its own sentence
+    /// (`cacheBusyListing`). A read under way is stopped, not a reason to refuse (its listings go too), and only then:
+    /// a clear refused for a turn in a queue leaves it alone.
     public func clearResticCache() async throws {
-        // A backup's contents being read into its index is stopped, not a reason to refuse: the listings go too.
-        await stopAllIndexing()
-        let directory = deps.cacheDirectory
-        let caches = cachesRoot
-        let supervisor = deps.supervisor
-        // Nil: a repository has a turn queued or running; `.some(nil)`: a supervised restic is alive.
-        let outcome = await deps.queues.runExclusively { () async -> Result<Int64, any Error>? in
-            guard await supervisor.all().isEmpty else { return nil }
-            return await OwnThread.run(named: "restorey.cache-clear", qualityOfService: .utility) {
-                IndexStore.clear(caches: caches)
-                return Result { try CacheClear.clear(directory) }
-            }
+        // Nil: a repository has a turn queued or running.
+        let outcome = await deps.queues.runExclusively { [self] () async -> Result<Result<Int64, any Error>, AgentError> in
+            await clearInHold()
         }
-        guard case .some(.some(let cleared)) = outcome else { throw AgentError.cacheBusy }
+        guard let outcome else { throw AgentError.cacheBusy }
+        let cleared = try outcome.get()
         measureCacheSize(force: true)
         await cacheSizeMeasured()
         switch cleared {
@@ -107,6 +105,33 @@ extension PlanRunner {
             // The sentence itself is logged with the refusal by the XPC service (`respond`).
             throw AgentError.operationFailed("\(error)")
         }
+    }
+
+    /// The clear, inside `runExclusively`'s hold of every queue: the refusal, or how the clear went.
+    private func clearInHold() async -> Result<Result<Int64, any Error>, AgentError> {
+        cacheClearing = true
+        defer {
+            cacheClearing = false
+            let waiters = cacheClearWaiters
+            cacheClearWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+        guard snapshotListHandles.isEmpty else { return .failure(.cacheBusyListing) }
+        await stopAllIndexing()
+        // restic started any other way.
+        guard await deps.supervisor.all().isEmpty else { return .failure(.cacheBusy) }
+        let directory = deps.cacheDirectory
+        let caches = cachesRoot
+        return .success(await OwnThread.run(named: "restorey.cache-clear", qualityOfService: .utility) {
+            IndexStore.clear(caches: caches)
+            return Result { try CacheClear.clear(directory) }
+        })
+    }
+
+    /// Returns once no Clear is going ahead. No suspension follows its return, so a caller that registers its work
+    /// straight after is seen by the next clear.
+    func waitForCacheClear() async {
+        while cacheClearing { await withCheckedContinuation { cacheClearWaiters.append($0) } }
     }
 
     /// Waits for the cache measurements started so far to reach the state.

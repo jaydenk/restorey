@@ -63,6 +63,11 @@ extension PlanRunner {
         let windowCancelsBefore = windowCancels
         if requester == .window { windowRequestsWaiting += 1 }
         while true {
+            // A Clear going ahead: this read starts after it (it would remove what the read writes).
+            if cacheClearing {
+                await waitForCacheClear()
+                continue
+            }
             if requester == .setting, windowRequestsWaiting > 0 {
                 // A window is waiting for the slot: this backup goes back to the front, to be read after the window's.
                 requeueForSetting(request)
@@ -173,7 +178,8 @@ extension PlanRunner {
         await stop(current)
     }
 
-    /// Stops any read and forgets the ones waiting, then waits for the read to end. For Clear.
+    /// Stops any read and forgets the ones waiting, then waits for the read to end. For Clear, inside its hold, with
+    /// new reads held back (`cacheClearing`).
     func stopAllIndexing() async {
         settingIndexQueue.removeAll()
         guard let current = indexRead else { return }

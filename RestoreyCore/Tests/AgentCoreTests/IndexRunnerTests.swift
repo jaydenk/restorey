@@ -388,6 +388,101 @@ struct IndexRunnerTests {
         #expect(withListing - cleared >= size)
     }
 
+    /// A Clear refused (here because the repository's queue has a turn, as during a backup) leaves a read alone: reads
+    /// are stopped only once the clear is going ahead (final review, Minor 4).
+    @Test func aRefusedClearLeavesAReadAlone() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let reading = Task { try await f.runner.indexSnapshot(request(f, id), for: .window) }
+        #expect(await eventually { await resticRunning(f) })
+        let gate = Gate()
+        let entered = Gate()
+        let key = RepositoryQueues.key(for: await f.plan().repository)
+        let queues = f.dependencies.queues
+        let held = Task {
+            await queues.run(repository: key) {
+                entered.open()
+                await gate.wait()
+            }
+        }
+        await entered.wait()
+        defer { gate.open() }
+
+        await #expect(throws: AgentError.cacheBusy) { try await f.runner.clearResticCache() }
+        #expect(await f.runner.indexRead?.handle.intent == nil)
+
+        gate.open()
+        await held.value
+        release(go)
+        try await reading.value
+        #expect(listings(f) == ["\(id).listing"])
+    }
+
+    /// A window's read asked for while a Clear is under way waits for it, and then reads: the clear isn't refused for
+    /// a backup that isn't running, and the read isn't refused or removed half-written (final review, Minor 9).
+    @Test func aReadAskedForDuringAClearWaitsForItThenReads() async throws {
+        let restic = try ResticBinary.require()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-clear-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let stub = scratch.appendingPathComponent("restic.sh")
+        // The first `restic ls` ignores SIGINT, so the clear is held while it stops it; later ones take a second.
+        try """
+            #!/bin/sh
+            if [ "$1" = ls ]; then
+              if mkdir '\(scratch.path)/first' 2>/dev/null; then
+                trap '' INT
+                touch '\(scratch.path)/trapped'
+                while :; do sleep 0.05; done
+              fi
+              sleep 1
+            fi
+            exec '\(restic.path)' "$@"
+
+            """.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let f = try await RunnerFixture.make(origin: .created, executable: stub, gracePeriod: .seconds(2))
+        defer { f.remove() }
+        try f.write("top.txt", "top")
+        let first = try await backUp(f)
+        try f.write("more.txt", "more")
+        let second = try await backUp(f)
+        let stopped = Task { try await f.runner.indexSnapshot(request(f, first), for: .window) }
+        let trapped = scratch.appendingPathComponent("trapped").path
+        #expect(await eventually { FileManager.default.fileExists(atPath: trapped) })
+
+        let clearing = Task { try await f.runner.clearResticCache() }
+        #expect(await eventually { await stopAsked(f, first) })
+        let asked = Task { try await f.runner.loadIndex(request(f, second)) }
+
+        try await clearing.value
+        await #expect(throws: AgentError.self) { try await stopped.value }
+        #expect(!(try await asked.value).isEmpty)
+        #expect(listings(f) == ["\(second).listing"])
+    }
+
+    /// A list of backups being fetched for Restore Files refuses a Clear with its own sentence, not a backup's, and the
+    /// read beside it is left alone.
+    @Test func aListOfBackupsBeingFetchedRefusesAClearWithItsOwnSentence() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        _ = try await backUp(f)
+        let go = try holdRestic(f)
+        defer { release(go) }
+        let listing = Task { try await f.state.listSnapshots(f.planID) }
+        #expect(await eventually { await resticRunning(f) })
+
+        await #expect(throws: AgentError.cacheBusyListing) { try await f.runner.clearResticCache() }
+        #expect(AgentError.cacheBusyListing.message == "Restore Files is fetching a list of backups. Try again in a moment.")
+
+        release(go)
+        #expect(try await listing.value.entries.count == 1)
+        try await f.runner.clearResticCache()
+    }
+
     // MARK: "Keep new backups ready to browse"
 
     private func keepReady(_ f: RunnerFixture, _ on: Bool) async throws {

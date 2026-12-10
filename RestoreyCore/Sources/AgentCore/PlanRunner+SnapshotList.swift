@@ -19,6 +19,8 @@ extension PlanRunner {
     /// with an ID that couldn't safely go into a pasted command, or a time that can't be read, is left out and counted
     /// in the agent's log (the count only).
     public func listSnapshots(planID: UUID) async throws -> SnapshotListReply {
+        // Not while a Clear removes restic's cache; registered straight after, so a clear starting later sees it.
+        await waitForCacheClear()
         let handle = RunHandle()
         snapshotListHandles[planID, default: []].append(handle)
         defer {

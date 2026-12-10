@@ -110,6 +110,10 @@ public actor PlanRunner {
     var windowRequestsWaiting = 0
     /// How many times the window has asked to stop its read (`cancelIndexing`), so a request still waiting sees it.
     var windowCancels = 0
+    /// A Clear is going ahead (PlanRunner+Listings.swift): what runs restic outside the repositories' queues (a read of a
+    /// backup's contents, a list of backups) waits for it to end before starting (`waitForCacheClear`).
+    var cacheClearing = false
+    var cacheClearWaiters: [CheckedContinuation<Void, Never>] = []
     /// The restores that have reached their turn in the repository's queue. One not here is still waiting, and a stop
     /// ends it at once (`stopRestore`).
     var restoresInTurn: Set<ObjectIdentifier> = []

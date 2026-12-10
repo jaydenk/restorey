@@ -218,8 +218,11 @@ storage that charges for downloads, costs a little." Only what is inside the fol
 link in it is removed as a link and what it points to is left alone. While a backup or any other restic command is
 running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
 no backup starts while the folder is being emptied. Clear also removes the backup listings Restore Files keeps
-(`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing; each backup's
-contents are read again the next time it is browsed. Once the clear has worked, the backup Restore Files keeps in the
+(`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing (only once it is
+going ahead: a refused Clear leaves the read alone); each backup's contents are read again the next time it is
+browsed. A read Restore Files asks for while the folder is being emptied waits for the clear and then starts. While
+Restore Files is fetching a list of backups, Clear is refused with "Restore Files is fetching a list of backups. Try
+again in a moment." Once the clear has worked, the backup Restore Files keeps in the
 app's memory (below) goes too, so the next opening of it reads afresh; a Restore Files window already open keeps showing
 what it has. The row then shows the size measured again. The next backup after
 a clear gives no folder-listings figure, so it never raises that alert.

@@ -111,6 +111,11 @@ app directly, since both run as the same user and the app isn't sandboxed. Nothi
   never removes an unfinished (`.partial`) file, since a read may be writing it; the prune at the end of a read does.
 - **The cache line and Clear** (Settings ▸ General): the size shown includes the listings, and Clear removes them
   too. Clear stops an index being read instead of refusing; it still refuses while a backup or restore runs, as now.
+  *As built (10 Dec 2026, review fixes):* a read is stopped only once Clear is going ahead, inside its hold of every
+  repository's queue (`clearInHold`): a Clear refused for a backup or restore leaves the read alone. From then until
+  the clear ends, nothing that runs restic outside the queues starts (`waitForCacheClear`): a window's read asked for
+  meanwhile waits and then reads, instead of making Clear refuse with the busy sentence meant for a backup. A list of
+  backups already being fetched refuses Clear with its own sentence (`AgentError.cacheBusyListing`).
 
 ### The index file is encrypted (owner, 8 Dec 2026)
 
