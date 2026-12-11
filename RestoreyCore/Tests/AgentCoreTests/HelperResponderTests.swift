@@ -10,6 +10,8 @@ struct HelperResponderTests {
     private static let restic: pid_t = 4243
     private static let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
     private static let resticStart = KernelProcessInfo.StartTime(seconds: 1_799_999_000, microseconds: 7)
+    /// The supervised restic the caller's failures are kept for.
+    private static let supervisedRestic = SupervisedRestic(pid: restic, startTime: resticStart)
 
     /// The caller's parent is the restic; the restic started at `resticStart`.
     @Sendable private static func lookup(_ pid: pid_t) -> KernelProcessInfo? {
@@ -158,7 +160,7 @@ struct HelperResponderTests {
         let result = await f.responder.respond(to: try f.request(.repositoryPassword), callerPID: Self.caller)
         #expect(Self.refusal(result) == .notSupervised)
         #expect(f.secrets.reads.withLock { $0 } == 0)
-        #expect(await f.state.takeHelperFailure(planID: f.planID) == nil)
+        #expect(await f.state.takeHelperFailure(planID: f.planID, restic: Self.supervisedRestic) == nil)
     }
 
     @Test func resticForAnotherPlanIsRefused() async throws {
@@ -210,7 +212,7 @@ struct HelperResponderTests {
         }
         #expect(reason == "The repository password isn’t in the Keychain")
         #expect(!reason.contains(f.planID.uuidString))
-        #expect(await f.state.takeHelperFailure(planID: f.planID) == reason)
+        #expect(await f.state.takeHelperFailure(planID: f.planID, restic: Self.supervisedRestic) == reason)
     }
 
     @Test func missingS3SecretKeyIsAnErrorAndRecordedForThePlan() async throws {
@@ -224,7 +226,7 @@ struct HelperResponderTests {
         }
         #expect(reason == "The S3 secret access key isn’t in the Keychain")
         #expect(!reason.contains(f.planID.uuidString))
-        #expect(await f.state.takeHelperFailure(planID: f.planID) == reason)
+        #expect(await f.state.takeHelperFailure(planID: f.planID, restic: Self.supervisedRestic) == reason)
     }
 
     @Test func keychainErrorIsAnErrorAndRecordedForThePlan() async throws {
@@ -238,8 +240,8 @@ struct HelperResponderTests {
         }
         #expect(reason == "Restorey couldn’t read the repository password from the Keychain: keychain error -25308 (User interaction is not allowed.)")
         #expect(!reason.contains(f.planID.uuidString))
-        #expect(await f.state.takeHelperFailure(planID: f.planID) == reason)
-        #expect(await f.state.takeHelperFailure(planID: f.planID) == nil)
+        #expect(await f.state.takeHelperFailure(planID: f.planID, restic: Self.supervisedRestic) == reason)
+        #expect(await f.state.takeHelperFailure(planID: f.planID, restic: Self.supervisedRestic) == nil)
     }
 
     // MARK: credential_process JSON

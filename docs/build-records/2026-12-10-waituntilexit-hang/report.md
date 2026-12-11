@@ -79,3 +79,10 @@ nothing Restorey ships or tests, and isn't scanned.
   that is evidence, not proof.
 - Which of the earlier CI time-outs, if any, were this bug: the three test files once suspected already used a
   termination handler, so only the `Tool.run` helper and the speed test were exposed.
+
+## After the report (11 Dec 2026)
+
+`NetworkQualityTests.manyRunsThatExitAtOnceAllReturn` took 0.4 s on the owner's Mac but 15.8 s beside the suite on
+CI's runner, and `aRunPastTheBoundTimesOutAndIsKilled`, started in the same instant, missed its 8 s limit by 1.3 s
+(PR 16). The 400-process test now runs only in `scripts/ci.sh`'s stand-alone step (RESTOREY_TIMING_TESTS=1), with the
+backup tree's speed test.

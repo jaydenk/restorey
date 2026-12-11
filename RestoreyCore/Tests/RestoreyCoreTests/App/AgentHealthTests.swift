@@ -156,6 +156,88 @@ struct AgentHealthTests {
         #expect(decideAgentHealth(Self.input(heartbeat: .unreachable, unreachableFor: 600)) == .reregisterAfterDrain)
     }
 
+    /// At login the app can start before launchd starts the agent: `enabled` only says the agent is "eligible to run"
+    /// (Apple's `SMAppService.Status.enabled`), and launchd holds the app's hello on the agent's Mach service until it
+    /// starts it. Six logins in the dev build's logs (16 Nov to 6 Dec 2026) had the agent listening 16.2 to 24.6 s after
+    /// the app started, and the app said "Backups aren’t running" (the error icon) for 10.7 to 11.9 s of each. Until the
+    /// agent first answers after the app starts, an agent that doesn't answer is waited on as still starting, for up to
+    /// `startingGrace` of silence; from then on it is the fault it always was, decided as before.
+    @Test func anAgentThatHasNotAnsweredSinceLaunchIsWaitedOnWhileItStarts() {
+        func decide(
+            for seconds: TimeInterval?, awaiting: Bool = true, heartbeat: AgentHeartbeat = .unreachable,
+            running: Bool = false, repairs: [RepairRecord] = [], policy: AgentHealthPolicy = .repairAutomatically
+        ) -> AgentHealthAction {
+            var input = Self.input(heartbeat: heartbeat, lastRepairs: repairs, unreachableFor: seconds)
+            input.awaitingFirstAnswer = awaiting
+            input.resticRunningUnderAgent = running
+            return decideAgentHealth(input, enabledButUnreachable: policy)
+        }
+        #expect(AgentHealthPolicy.startingGrace == 30)
+        #expect(AgentHealthPolicy.startingGrace > 24.6, "longer than the slowest login measured")
+        #expect(AgentHealthPolicy.startingGrace <= AgentHealthPolicy.unreachableGrace, "never delays a repair")
+        // The first heartbeat's two hellos end about 12 s after launch; the next about 22 s, or 34 s when both fail.
+        #expect(decide(for: nil) == .waitForAgentToStart)
+        #expect(decide(for: 0) == .waitForAgentToStart)
+        #expect(decide(for: 12.6) == .waitForAgentToStart)
+        #expect(decide(for: 29.9) == .waitForAgentToStart)
+        #expect(decide(for: 29.9, running: true) == .waitForAgentToStart)
+        #expect(decide(for: 29.9, repairs: [Self.recentRepair]) == .waitForAgentToStart)
+        #expect(decide(for: 29.9, policy: .offerRestart) == .waitForAgentToStart)
+        // Past the grace, the agent is not starting but not running: the repair, or "not running", as before.
+        #expect(decide(for: 30) == .reregisterAfterDrain)
+        #expect(decide(for: 34) == .reregisterAfterDrain)
+        #expect(decide(for: 34, repairs: [Self.recentRepair]) == .showNotRunning(canRepair: true))
+        #expect(decide(for: 34, policy: .offerRestart) == .showNotRunning(canRepair: true))
+        #expect(decide(for: 34, running: true) == .waitForRunningRestic(longWait: false))
+        // Once it has answered since launch, silence is reported at once, as before (a crash, a stopped agent).
+        #expect(decide(for: 0, awaiting: false) == .showNotRunning(canRepair: true))
+        #expect(decide(for: 12, awaiting: false) == .showNotRunning(canRepair: true))
+        // Only silence is waited on: an agent refused for its signature, one switched off, one not registered and a
+        // connection that admits no agent are decided exactly as before.
+        #expect(decide(for: 12, heartbeat: .signatureRejected) == .waitForReplacedAgent)
+        var switchedOff = Self.input(.requiresApproval, heartbeat: .unreachable)
+        switchedOff.awaitingFirstAnswer = true
+        #expect(decideAgentHealth(switchedOff) == .showSwitchedOff)
+        var unregistered = Self.input(.notRegistered, heartbeat: .unreachable)
+        unregistered.awaitingFirstAnswer = true
+        #expect(decideAgentHealth(unregistered) == .register)
+        var refusing = Self.input(heartbeat: .unreachable, unreachableFor: 12)
+        refusing.awaitingFirstAnswer = true
+        refusing.connectionRefusesEveryAgent = true
+        #expect(decideAgentHealth(refusing) == .showSignatureUntrusted)
+        // An answer needs nothing, whatever the flag says.
+        var answered = Self.input()
+        answered.awaitingFirstAnswer = true
+        #expect(decideAgentHealth(answered) == .none)
+        // Off by default.
+        #expect(!Self.input().awaitingFirstAnswer)
+    }
+
+    /// What the supervisor feeds `awaitingFirstAnswer`: true from launch until the agent's first answer, and never true
+    /// again in that run of the app.
+    @Test func theWaitForTheFirstAnswerEndsAtTheFirstAnswer() {
+        var first = AgentFirstAnswer()
+        #expect(first.awaiting)
+        first.heartbeat(.unreachable)
+        first.heartbeat(.signatureRejected)
+        #expect(first.awaiting)
+        first.heartbeat(.ok(Self.reply()))
+        #expect(!first.awaiting)
+        first.heartbeat(.unreachable)
+        #expect(!first.awaiting, "a later silence is a fault, reported at once")
+    }
+
+    /// The menu, Settings and Shortcuts show the wait as "Connecting…", never as an error.
+    @Test func theWaitForAStartingAgentIsShownAsConnecting() {
+        #expect(healthWhileWaitingForAgentToStart == .checking)
+        let content = MenuPresentation.make(
+            health: healthWhileWaitingForAgentToStart, status: nil, notificationsAuthorised: true, now: Self.now,
+            calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_AU"))
+        #expect(content.icon == .idle)
+        #expect(content.banners.isEmpty)
+        #expect(!ShortcutRules.isSettled(health: healthWhileWaitingForAgentToStart, hasStatus: false))
+    }
+
     /// Ruling R68: an unreachable agent can't be drained, so while a restic it started is running the app
     /// waits rather than unregister it, and decides again at the next heartbeat.
     @Test func anUnreachableAgentRunningResticIsNotUnregistered() {

@@ -85,6 +85,9 @@ Two new requests: `restore(planID, snapshotID, path?)` and `cancelRestore(planID
   in-progress marker, so a restore the process didn't survive is reported as interrupted on the next start. The
   marker and the record hold the destination, and the record the items that failed, so recovery can mark the folder
   and the window can show the ending later.
+  *As built (10 Dec 2026, a review fix):* recovery also posts the restore-ended notification for it, once, in the
+  window's words ("The restore was interrupted", and where what had arrived is, in the folder now marked
+  `(incomplete)`). Its record is settled first, so a later start finds nothing to tell again.
 - **Progress** comes from restic's `status` lines (`percent_done`, `files_restored`, `total_files`,
   `bytes_restored`, `total_bytes`) and reaches the app through the status it already pushes: the plan is "restoring",
   with those numbers. restic prints several `error` lines for one item and names it relative to the subfolder; they
@@ -99,6 +102,10 @@ Two new requests: `restore(planID, snapshotID, path?)` and `cancelRestore(planID
   - Items failed (error lines were kept): restic leaves a failed file in place, possibly with wrong content. The
     folder is renamed to end `(incomplete)` and the items are listed. They aren't deleted: an error can be about a
     file's attributes with its content good.
+    *As built (10 Dec 2026, a review fix):* only when restic went on to the end: exit 0, or exit 1 with its own count,
+    `Fatal: There were N errors` (restic 0.20.0's `cmd_restore.go`). Any other non-zero ending after item errors (a
+    fatal error part-way, a signal) is a failed restore: "Restore failed" with restic's sentence, what arrived kept in
+    the `(incomplete)` folder, and the items already reported still listed (`RestoreEnding.failed`'s `failedItems`).
   - Cancelled (SIGINT, exit 130) or interrupted (the Mac shut down, the process was killed): `(incomplete)` too.
   - Wrong password, repository missing, locked, credentials unavailable: the sentences those outcomes already have.
 - **It keeps the Mac awake** while it runs, as a backup does.

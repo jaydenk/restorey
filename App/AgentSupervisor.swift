@@ -46,6 +46,8 @@ final class AgentSupervisor {
     /// The current run of failed or refused heartbeats from an `enabled` agent, timed in awake time (see
     /// `AgentHealthPolicy.unreachableGrace` and `longWaitWarning`).
     @ObservationIgnored private var silence = AgentSilence()
+    /// Until the agent first answers, one that doesn't may still be starting (`AgentHealthPolicy.startingGrace`).
+    @ObservationIgnored private var firstAnswer = AgentFirstAnswer()
     /// Stops while the Mac sleeps and ignores wall-clock changes, so neither counts towards the grace or the warning.
     @ObservationIgnored private let awakeOrigin = SuspendingClock().now
     /// The last `register()` failure logged, so one repeated every heartbeat is logged once.
@@ -138,6 +140,8 @@ final class AgentSupervisor {
         if case .ok(let reply) = beat { noteHello(reply) } else { noteHello(nil) }
         let unreachableAwakeFor = silence.heartbeat(
             beat, counted: smStatus == .enabled && !refusesEveryAgent, askedAt: askedAt, now: awakeTime())
+        let awaitingFirstAnswer = firstAnswer.awaiting
+        firstAnswer.heartbeat(beat)
 
         let input = AgentHealthInput(
             smStatus: smStatus, heartbeat: beat, expectedExecutablePrefix: installed.helpersPrefix,
@@ -148,6 +152,7 @@ final class AgentSupervisor {
             // Only an unreachable agent would be unregistered undrained, so only then is the process table read.
             resticRunningUnderAgent: unreachableAwakeFor != nil && probeRestic().mayBeRunning,
             connectionRefusesEveryAgent: refusesEveryAgent,
+            awaitingFirstAnswer: awaitingFirstAnswer,
             now: Date())
         let action = decideAgentHealth(input)
         if action != lastAction {
@@ -155,6 +160,8 @@ final class AgentSupervisor {
             switch action {
             case .waitForRunningRestic(longWait: false):
                 log.info("Not re-registering the unreachable agent: a restic it started is still running, and unregister() without a drain would kill it. Checking again at each heartbeat for as long as it runs")
+            case .waitForAgentToStart:
+                log.info("The agent hasn't answered since the app started: waiting up to \(Int(AgentHealthPolicy.startingGrace)) s for launchd to start it before calling it not running")
             case .waitForReplacedAgent:
                 log.info("The agent's connection refuses it for its signature: an update replaced its file while it runs. Waiting for it to finish any restic step in flight and restart by itself; it is never re-registered automatically")
             case .waitForRunningRestic(longWait: true):
@@ -216,6 +223,9 @@ final class AgentSupervisor {
         case .waitForReplacedAgent:
             // Re-decided at every heartbeat. Nothing to ask the agent: the connection refuses it.
             set(.waitingForUpdate)
+        case .waitForAgentToStart:
+            // Re-decided at every heartbeat: the hello launchd holds for the agent is answered once it starts.
+            set(healthWhileWaitingForAgentToStart)
         case .waitForRunningRestic(let longWait):
             // Re-decided at every heartbeat; `heartbeat` logs why when the action begins. Never repaired: only the
             // user's Restart Backups stops that backup.

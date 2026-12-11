@@ -31,6 +31,9 @@ public struct ResticTermination: Sendable, Equatable {
     /// A restore's summary. Nil for every other command, and for a restore that restored nothing or never got that far.
     public var restoreSummary: RestoreSummary?
     public var pid: pid_t
+    /// The process as `SupervisedProcesses` held it while it ran. Nil when it never was (restic never started, or exited
+    /// before the agent could confirm it was its child): a helper request from it was then refused.
+    public var supervised: SupervisedRestic?
     /// What restic used, as last read while it ran (`ProcessUsageSampler`): complete when read at its summary, else a
     /// lower bound. Nil when it was never read after spawn (restic never started, exited before the agent could confirm
     /// it was its child, or exited before any reading but the first).
@@ -41,7 +44,7 @@ public struct ResticTermination: Sendable, Equatable {
         neverStarted: Bool = false, interruptIntent: InterruptIntent? = nil,
         exitErrorMessage: String? = nil, stderrTail: [String] = [], messages: [ResticItemError] = [],
         droppedErrorCount: Int = 0, droppedArchivalErrorCount: Int = 0, summary: BackupSummary? = nil, pid: pid_t,
-        usage: ProcessUsageReading? = nil, restoreSummary: RestoreSummary? = nil
+        usage: ProcessUsageReading? = nil, restoreSummary: RestoreSummary? = nil, supervised: SupervisedRestic? = nil
     ) {
         self.exitCode = exitCode
         self.terminatedBySignal = terminatedBySignal
@@ -57,6 +60,7 @@ public struct ResticTermination: Sendable, Equatable {
         self.restoreSummary = restoreSummary
         self.pid = pid
         self.usage = usage
+        self.supervised = supervised
     }
 }
 
@@ -209,7 +213,8 @@ public actor ResticProcess {
             messages: messages, droppedErrorCount: droppedErrors, droppedArchivalErrorCount: droppedArchival,
             summary: stdoutResult.summary ?? stderrResult.summary,
             pid: pid, usage: sampler?.result,
-            restoreSummary: stdoutResult.restoreSummary ?? stderrResult.restoreSummary
+            restoreSummary: stdoutResult.restoreSummary ?? stderrResult.restoreSummary,
+            supervised: supervisedSince.map { SupervisedRestic(pid: pid, startTime: $0) }
         )
     }
 

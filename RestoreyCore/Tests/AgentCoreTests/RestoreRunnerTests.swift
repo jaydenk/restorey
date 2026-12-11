@@ -240,6 +240,45 @@ struct RestoreRunnerTests {
         #expect(await f.pings().allSatisfy { if case .fail = $0 { false } else { true } })
     }
 
+    /// restic reported an item it couldn't restore and then stopped with a fatal error: the restore failed, not "some
+    /// items couldn't be restored". What arrived is kept in a folder marked incomplete, and the item is still listed.
+    @Test func aFatalErrorAfterAFailedItemFailsTheRestoreAndStillListsTheItem() async throws {
+        let restic = try ResticBinary.require()
+        let stub = FileManager.default.temporaryDirectory.appendingPathComponent("restorey-fatal-\(UUID().uuidString).sh")
+        try """
+            #!/bin/sh
+            [ "$1" = restore ] || exec '\(restic.path)' "$@"
+            '\(restic.path)' "$@"
+            echo '{"message_type":"error","error":{"message":"ReadFull: unexpected EOF"},"during":"restore","item":"/d/one"}' >&2
+            echo '{"message_type":"exit_error","code":1,"message":"Fatal: load <index/0123abcd>: ciphertext verification failed"}' >&2
+            exit 1
+
+            """.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        defer { try? FileManager.default.removeItem(at: stub) }
+        let f = try await RunnerFixture.make(origin: .created, executable: stub)
+        defer { f.remove() }
+        try FileManager.default.createDirectory(at: f.source.appendingPathComponent("d"), withIntermediateDirectories: true)
+        try f.write("d/one", "one")
+        try f.write("d/two", "two")
+        let id = try await backUp(f)
+
+        let report = try await restore(f, id, source(f) + "/d")
+
+        guard case .failed(let sentence, let items?) = report.ending else {
+            Issue.record("ended \(report.ending)")
+            return
+        }
+        #expect(sentence.contains("ciphertext verification failed"))
+        #expect(items == RestoreFailedItems(
+            items: [RestoreFailedItem(path: source(f) + "/d/one", message: "ReadFull: unexpected EOF")], more: 0))
+        let name = await expectedName(f, item: "d")
+        #expect(folders(f) == [name + " (incomplete)"])
+        #expect(report.destination == downloads(f).appendingPathComponent(name + " (incomplete)").path)
+        #expect(await f.history().lastRestore?.ending == report.ending)
+        #expect(await f.history().stoppedReason == nil)
+    }
+
     @Test func aWrongPasswordFailsTheRestoreAndDoesNotStopThePlan() async throws {
         let f = try await fixture()
         defer { f.remove() }
@@ -248,7 +287,7 @@ struct RestoreRunnerTests {
 
         let report = try await restore(f, id, source(f) + "/d")
 
-        guard case .failed(let sentence) = report.ending else {
+        guard case .failed(let sentence, nil) = report.ending else {
             Issue.record("ended \(report.ending)")
             return
         }
@@ -509,6 +548,47 @@ struct RestoreRunnerTests {
         // An interrupted restore is no failed backup.
         #expect(history.activeAlerts.isEmpty)
         #expect(await f.pings().count == pingsBefore)
+    }
+
+    /// A restore the agent didn't survive is told as any other restore ending is: once, on the start that finds it, with
+    /// what became of its folder as the window says it. Later starts say nothing more.
+    @Test func anInterruptedRestoreFoundOnStartIsNotifiedOnce() async throws {
+        let f = try await fixture()
+        defer { f.remove() }
+        let id = try await backUp(f)
+        let selection = try request(f, id, source(f) + "/d").selection
+        let folder = downloads(f).appendingPathComponent("Restored d")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "half".write(to: folder.appendingPathComponent("one"), atomically: true, encoding: .utf8)
+        let record = RunRecord(
+            id: UUID(), planID: f.planID, operation: .restore(selection.items), trigger: .manual, startedAt: f.clock.now,
+            endedAt: f.clock.now, outcome: .interrupted, summary: nil, logFile: "")
+        try await f.state.updateHistory(f.planID) {
+            $0.runningRecord = record
+            $0.runningRecordID = record.id
+            $0.runningRestore = RunningRestore(destination: folder.path, snapshotTime: Self.snapshotTime)
+        }
+        let planName = await f.plan().name
+
+        let notifier = FakeNotifier(authorised: true)
+        let (state, runner) = await f.reloaded()
+        await state.attach(notifier: notifier, log: { _ in }, locale: Locale(identifier: "en_AU"))
+        await runner.recoverAfterStart()
+        await state.eventNotesDelivered()
+
+        let restoreNotes = await notifier.posted.filter { $0.identifier == "restore.\(f.planID.uuidString)" }
+        #expect(restoreNotes.map(\.title) == ["The restore was interrupted — \(planName)"])
+        #expect(restoreNotes.map(\.body) == ["What had arrived is in “Restored d (incomplete)” in Downloads."])
+        let report = try #require(try await state.runInputs(f.planID).history.lastRestore)
+        #expect(restoreNotes.first == AlertContent.restoreEnded(
+            plan: await f.plan(), report: report, locale: Locale(identifier: "en_AU")))
+
+        let later = FakeNotifier(authorised: true)
+        let (againState, againRunner) = await f.reloaded()
+        await againState.attach(notifier: later, log: { _ in }, locale: Locale(identifier: "en_AU"))
+        await againRunner.recoverAfterStart()
+        await againState.eventNotesDelivered()
+        #expect(await later.posted.filter { $0.identifier.hasPrefix("restore.") }.isEmpty)
     }
 
     /// The marker is read from state.json: recovery acts only on a folder a restore of this agent's could have made,

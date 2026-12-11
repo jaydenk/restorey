@@ -238,6 +238,20 @@ final class WindowRouter: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The backup File ▸ Show restic Commands… acts on (`ResticCommandsMenuItem`): the one chosen in the Restore Files
+    /// window while that window is key. Nil dims the item.
+    var resticCommandsBackup: String? {
+        guard let model = restoreFilesModel else { return nil }
+        let key = NSApp.keyWindow?.identifier.flatMap { AppWindowKind(rawValue: $0.rawValue) }
+        return ResticCommandsMenuItem.backup(keyWindow: key, chosen: model.snapshots.selectedID, sheetShown: model.commandsShown)
+    }
+
+    /// File ▸ Show restic Commands…: the sheet for the backup chosen, as its context menu opens it.
+    func showResticCommands() {
+        guard let id = resticCommandsBackup else { return }
+        restoreFilesModel?.showCommands(for: id)
+    }
+
     /// A window that follows its content's ideal size, as the kit loads or the plan changes.
     private static func sizedToContent(_ view: some View) -> NSViewController {
         let controller = NSHostingController(rootView: view)

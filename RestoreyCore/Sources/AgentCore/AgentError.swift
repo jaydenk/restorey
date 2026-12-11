@@ -44,6 +44,9 @@ public enum AgentError: Error, Equatable, Sendable, CustomStringConvertible {
     /// `clearResticCache` was asked while restic runs, or waits to run, for some repository
     /// (`PlanRunner.clearResticCache`).
     case cacheBusy
+    /// `clearResticCache` was asked while Restore Files fetches a plan's list of backups, which runs restic outside the
+    /// repositories' queues (`PlanRunner.clearResticCache`).
+    case cacheBusyListing
     /// `resticCommand` was asked for a plan whose command holds a character a terminal would read as a keystroke
     /// (`ResticCommandText`): nothing is copied.
     case commandNotCopyable(ResticCommandRefusal)
@@ -77,6 +80,7 @@ public enum AgentError: Error, Equatable, Sendable, CustomStringConvertible {
         case .speedTestRefused(let refusal): refusal.message
         // Two sentences, shown as it is under Settings' cache row, so it keeps its closing stop.
         case .cacheBusy: "A backup is running. Try again when it has finished."
+        case .cacheBusyListing: "Restore Files is fetching a list of backups. Try again in a moment."
         // Two sentences, shown as they are under the Copy as restic Command button, so it keeps its closing stop. The
         // value at fault is shown with U+FFFD in place of each unsafe character, so the sentence is safe to log too.
         case .commandNotCopyable(let refusal): refusal.message

@@ -15,8 +15,9 @@ import UniformTypeIdentifiers
 ///
 /// NSBrowser's rows are cells, not views (`NSBrowserCell`; the item-based columns are private), so each row is drawn by
 /// `RestoreBrowserCell`: a three-state tick box (a system checkbox cell), the system's icon for its kind, the name, and
-/// a file's size and date. A click on the box ticks without choosing the row (`TickingBrowser`); Space ticks the row
-/// chosen and Return goes into it as the right arrow does (a key monitor while the browser has the keys).
+/// a file's size and date when the name has room for them (`BrowserRowLayout`). A click on the box ticks without
+/// choosing the row (`TickingBrowser`); Space ticks the row chosen and Return goes into it as the right arrow does (a key
+/// monitor while the browser has the keys).
 struct RestoreColumnsView: NSViewRepresentable {
     let model: RestoreFilesModel
     /// What the columns follow, passed so SwiftUI asks for an update whenever one changes.
@@ -175,10 +176,11 @@ final class RestoreColumnsCoordinator: NSObject, NSBrowserDelegate, NSViewToolTi
         ] : [])
     }
 
-    /// A row with a tooltip of its own ("Hidden item", why there is no box) shows that rather than the expanded name.
+    /// A row with a tooltip of its own (a file's name, size and date; "Hidden item"; why there is no box) shows that
+    /// rather than the expanded name.
     func browser(_ browser: NSBrowser, shouldShowCellExpansionForRow row: Int, column: Int) -> Bool {
         guard let node = entry(row: row, column: column) else { return true }
-        return state.row(node, format: model.rowFormat).help == nil
+        return state.row(node, format: model.rowFormat).columnsToolTip == nil
     }
 
     private func icon(for row: RestoreBrowser.Row) -> NSImage {
@@ -327,7 +329,8 @@ final class RestoreColumnsCoordinator: NSObject, NSBrowserDelegate, NSViewToolTi
 
     // MARK: Tooltips
 
-    /// "Hidden item", and why a row has no tick box (`Row.help`), for the row under the pointer.
+    /// A file's name, size and date, which the row may shorten or leave out (`BrowserRowLayout`), "Hidden item", and why
+    /// a row has no tick box (`Row.columnsToolTip`), for the row under the pointer.
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?)
         -> String
     {
@@ -337,7 +340,7 @@ final class RestoreColumnsCoordinator: NSObject, NSBrowserDelegate, NSViewToolTi
         guard browser.getRow(&row, column: &column, for: point), row >= 0, column >= 0,
             let node = entry(row: row, column: column)
         else { return "" }
-        return state.row(node, format: model.rowFormat).help ?? ""
+        return state.row(node, format: model.rowFormat).columnsToolTip ?? ""
     }
 }
 
@@ -410,7 +413,8 @@ final class TickingBrowser: NSBrowser {
 }
 
 /// One row of the columns: a three-state tick box (none for a name that can't be ticked by itself), the system's icon
-/// for its kind, its name (dimmed when hidden, as Finder dims hidden items), and a file's size and date. A folder's
+/// for its kind, its name (dimmed when hidden, as Finder dims hidden items, and truncated in the middle), and a file's
+/// size and date when the name fits in full beside them (`BrowserRowLayout`; the tooltip has them all). A folder's
 /// arrow is the system's, drawn by the column beside the cell. What it draws is its `representedObject` (`Content`),
 /// which NSCell's own copying keeps: a Swift stored property on an NSCell subclass isn't safely copied when the browser
 /// copies its cells.
@@ -474,28 +478,40 @@ final class RestoreBrowserCell: NSBrowserCell {
         // No arrow here: on macOS 27 the column's table draws the system's arrow for a folder itself, beside this
         // cell's frame rather than inside it, so the size and date can run to the cell's trailing edge.
         var right = cellFrame.maxX - Self.inset
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        let nameColor: NSColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
+        let nameAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: nameColor.withAlphaComponent(nameColor.alphaComponent * dim),
+            .paragraphStyle: paragraph,
+        ]
         if let size = row.size {
-            let detail = [size, row.modified].compactMap { $0 }.joined(separator: "  ")
             let color: NSColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
                 .foregroundColor: color.withAlphaComponent(color.alphaComponent * dim),
             ]
-            let width = ceil((detail as NSString).size(withAttributes: attributes).width)
-            if width < right - x - 40 {
-                right -= width
-                draw(detail, attributes: attributes, in: NSRect(x: right, y: cellFrame.minY, width: width, height: cellFrame.height))
-                right -= 6
+            func width(_ text: String, _ attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+                ceil((text as NSString).size(withAttributes: attributes).width)
+            }
+            let sizeAndDate = [size, row.modified].compactMap { $0 }.joined(separator: "  ")
+            // The name first (`BrowserRowLayout`): the date, then the size, give way to it; the tooltip has them all.
+            let shown: String? = switch BrowserRowLayout.detail(
+                space: right - x, nameWidth: width(row.name, nameAttributes),
+                sizeAndDateWidth: width(sizeAndDate, attributes), sizeWidth: width(size, attributes)) {
+            case .sizeAndDate: sizeAndDate
+            case .size: size
+            case .none: nil
+            }
+            if let shown {
+                let detailWidth = width(shown, attributes)
+                right -= detailWidth
+                draw(shown, attributes: attributes, in: NSRect(x: right, y: cellFrame.minY, width: detailWidth, height: cellFrame.height))
+                right -= BrowserRowLayout.gap
             }
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingMiddle
-        let nameColor: NSColor = emphasized ? .alternateSelectedControlTextColor : .labelColor
-        draw(row.name, attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            .foregroundColor: nameColor.withAlphaComponent(nameColor.alphaComponent * dim),
-            .paragraphStyle: paragraph,
-        ], in: NSRect(x: x, y: cellFrame.minY, width: max(0, right - x), height: cellFrame.height))
+        draw(row.name, attributes: nameAttributes, in: NSRect(x: x, y: cellFrame.minY, width: max(0, right - x), height: cellFrame.height))
     }
 
     /// One line of text, centred in the row's height.

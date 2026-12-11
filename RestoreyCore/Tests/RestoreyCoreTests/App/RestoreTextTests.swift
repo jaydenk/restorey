@@ -44,6 +44,20 @@ struct RestoreTextTests {
             severity: .error))
     }
 
+    /// restic stopped part-way after some items failed: a failure, saying where what arrived is, with the items listed.
+    @Test func failedPartWayAfterItemsFailed() {
+        let items = RestoreFailedItems(items: [RestoreFailedItem(path: "/a", message: "m")], more: 2)
+        let ending = RestoreEnding.failed("Restorey couldn’t restore: unable to load index.", failedItems: items)
+        #expect(text(ending) == .init(
+            title: "Restore failed",
+            detail: "Restorey couldn’t restore: unable to load index. What had arrived is in “Restored b” in Downloads. "
+                + "A file listed below may be there with the wrong contents.",
+            severity: .error))
+        #expect(ending.failedItems == items)
+        #expect(RestoreEnding.withFailures(items: 1, failed: items.items, more: 2).failedItems == items)
+        #expect(RestoreEnding.failed("x").failedItems == nil)
+    }
+
     @Test func failed() {
         #expect(text(.failed("Restorey couldn’t restore: the repository password is wrong."), destination: nil) == .init(
             title: "Restore failed", detail: "Restorey couldn’t restore: the repository password is wrong.", severity: .error))

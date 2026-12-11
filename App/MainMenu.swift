@@ -7,8 +7,8 @@ import RestoreyCore
 /// text fields, SwiftUI's included, handle them as in any Mac app.
 ///
 /// While one of its windows is open Restorey is an ordinary app (`WindowActivation`, O1), so this menu is also its
-/// menu bar then: the app menu (About, Settings…, Services, Hide, Hide Others, Show All, Quit), Edit, Window and
-/// Help, in the order of the HIG's menu bar page. With no window open it is a menu bar app again and shows no menu
+/// menu bar then: the app menu (About, Settings…, Services, Hide, Hide Others, Show All, Quit), File (Show restic
+/// Commands…), Edit, Window and Help, in the order of the HIG's menu bar page. With no window open it is a menu bar app again and shows no menu
 /// bar; the status item's menu has Quit. ⌘, lives here, not only on the status item's menu, whose key equivalents
 /// work only while that menu is open.
 ///
@@ -23,12 +23,16 @@ enum MainMenu {
     static func install(
         canShowSettings: @escaping @MainActor () -> Bool, showSettings: @escaping @MainActor () -> Void,
         canCreateDiagnosticReport: @escaping @MainActor () -> Bool,
-        createDiagnosticReport: @escaping @MainActor () -> Void
+        createDiagnosticReport: @escaping @MainActor () -> Void,
+        canShowResticCommands: @escaping @MainActor () -> Bool,
+        showResticCommands: @escaping @MainActor () -> Void
     ) {
         MenuActions.shared.canShowSettings = canShowSettings
         MenuActions.shared.openSettings = showSettings
         MenuActions.shared.canCreateDiagnosticReport = canCreateDiagnosticReport
         MenuActions.shared.runDiagnosticReport = createDiagnosticReport
+        MenuActions.shared.canShowResticCommands = canShowResticCommands
+        MenuActions.shared.showResticCommands = showResticCommands
         // One window is one task: no "Show Tab Bar" or "Merge All Windows" in the Window menu (each window also
         // opts out, `WindowRouter.makeWindow`).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -36,6 +40,7 @@ enum MainMenu {
         let menu = NSMenu()
         let appMenu = appMenu()
         menu.addItem(submenu(appMenu.menu))
+        menu.addItem(submenu(fileMenu()))
         menu.addItem(submenu(editMenu()))
         let window = windowMenu()
         menu.addItem(submenu(window))
@@ -78,6 +83,19 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"))
         return (menu, services)
+    }
+
+    /// File, between the app menu and Edit (HIG "The menu bar"): Show restic Commands… (⌥⌘R) for the backup chosen in
+    /// the Restore Files window, the keyboard way to the command its context menu has (`ResticCommandsMenuItem`).
+    /// Always listed, dimmed unless that window is key with a backup chosen (HIG: disable rather than hide).
+    private static func fileMenu() -> NSMenu {
+        let menu = NSMenu(title: "File")
+        let commands = item(
+            ResticCommandsMenuItem.title, #selector(MenuActions.showResticCommands(_:)),
+            ResticCommandsMenuItem.keyEquivalent, [.command, .option])
+        commands.target = MenuActions.shared
+        menu.addItem(commands)
+        return menu
     }
 
     private static func editMenu() -> NSMenu {
@@ -134,8 +152,8 @@ enum MainMenu {
     }
 }
 
-/// The target of the items that aren't a standard responder-chain selector: About, Settings…, Help and Create Diagnostic
-/// Report….
+/// The target of the items that aren't a standard responder-chain selector: About, Settings…, Show restic Commands…,
+/// Help and Create Diagnostic Report….
 @MainActor
 private final class MenuActions: NSObject, NSMenuItemValidation {
     static let shared = MenuActions()
@@ -143,6 +161,8 @@ private final class MenuActions: NSObject, NSMenuItemValidation {
     var openSettings: @MainActor () -> Void = {}
     var canCreateDiagnosticReport: @MainActor () -> Bool = { false }
     var runDiagnosticReport: @MainActor () -> Void = {}
+    var canShowResticCommands: @MainActor () -> Bool = { false }
+    var showResticCommands: @MainActor () -> Void = {}
 
     /// The standard panel, shown through `WindowActivation` so it counts as one of Restorey's windows while it is up
     /// (review M2).
@@ -162,10 +182,15 @@ private final class MenuActions: NSObject, NSMenuItemValidation {
         runDiagnosticReport()
     }
 
+    @objc func showResticCommands(_ sender: Any?) {
+        showResticCommands()
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(showSettings(_:)): canShowSettings()
         case #selector(createDiagnosticReport(_:)): canCreateDiagnosticReport()
+        case #selector(showResticCommands(_:)): canShowResticCommands()
         default: true
         }
     }

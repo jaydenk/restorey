@@ -7,8 +7,8 @@ import RestoreyCore
 /// Checks run in this order, and nothing touches the keychain until all of them pass: the request
 /// decodes, its plan ID is a UUID, the caller's parent is a restic supervised for that plan
 /// (`authoriseHelper`), and the plan is configured. A keychain read that fails, or finds no item, is
-/// an error reply and is recorded with `AgentState.noteHelperFailure`, because restic itself only
-/// reports "no credentials found" or a wrong password.
+/// an error reply and is recorded with `AgentState.noteHelperFailure` for the restic that asked, because restic
+/// itself only reports "no credentials found" or a wrong password.
 public struct HelperResponder: Sendable {
     public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         case malformedRequest
@@ -55,7 +55,8 @@ public struct HelperResponder: Sendable {
             return .failure(.malformedRequest)
         }
         guard let planID = UUID(uuidString: request.planID) else { return .failure(.invalidPlanID) }
-        guard await authoriseHelper(callerPID: callerPID, planID: planID, lookup: lookup, supervised: supervised)
+        guard let restic = await supervisedParent(
+            callerPID: callerPID, planID: planID, lookup: lookup, supervised: supervised)
         else { return .failure(.notSupervised) }
         guard await state.isConfiguredPlan(planID) else { return .failure(.unknownPlan) }
         // Credentials Settings is checking before it saves them, while that check runs (`CandidateSecrets`).
@@ -80,7 +81,7 @@ public struct HelperResponder: Sendable {
             }
         }
         if case .failure(.secretUnavailable(let reason)) = result {
-            await state.noteHelperFailure(planID: planID, reason: reason)
+            await state.noteHelperFailure(planID: planID, restic: restic, reason: reason)
         }
         return result
     }

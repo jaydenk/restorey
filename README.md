@@ -3,7 +3,8 @@
 A free, open-source macOS menu bar app that puts an Arq/Backblaze-style front end on
 [restic](https://restic.net).
 
-> **Status: v0.1.0 is an alpha for the owner's own Mac, published as a pre-release on 7 December 2026.** The release pipeline builds a Developer
+> **Status: v0.2.0 is the current version. Like v0.1.0 (published as a pre-release on 7 December 2026), it is an alpha
+> for the owner's own Mac.** The release pipeline builds a Developer
 > ID-signed, notarised DMG from a tag as a draft GitHub Release, and the draft is published as a pre-release only after
 > the [release checklist](docs/release-checklist.md), which includes a real restore, has passed on that DMG.
 > Pre-releases, once published, are on the [Releases page](https://github.com/jaydenk/restorey/releases). The engine
@@ -218,8 +219,11 @@ storage that charges for downloads, costs a little." Only what is inside the fol
 link in it is removed as a link and what it points to is left alone. While a backup or any other restic command is
 running or waiting its turn, it is refused with "A backup is running. Try again when it has finished." under the row;
 no backup starts while the folder is being emptied. Clear also removes the backup listings Restore Files keeps
-(`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing; each backup's
-contents are read again the next time it is browsed. Once the clear has worked, the backup Restore Files keeps in the
+(`~/Library/Caches/<id root>/listings`), stopping a backup's contents being read rather than refusing (only once it is
+going ahead: a refused Clear leaves the read alone); each backup's contents are read again the next time it is
+browsed. A read Restore Files asks for while the folder is being emptied waits for the clear and then starts. While
+Restore Files is fetching a list of backups, Clear is refused with "Restore Files is fetching a list of backups. Try
+again in a moment." Once the clear has worked, the backup Restore Files keeps in the
 app's memory (below) goes too, so the next opening of it reads afresh; a Restore Files window already open keeps showing
 what it has. The row then shows the size measured again. The next backup after
 a clear gives no folder-listings figure, so it never raises that alert.
@@ -313,8 +317,11 @@ against its published SHA-256).
    runs it on its own afterwards:
 
    ```sh
-   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly
+   RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --no-parallel --filter "aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly|manyRunsThatExitAtOnceAllReturn"
    ```
+
+   The same step runs `manyRunsThatExitAtOnceAllReturn` (400 processes that exit at once, checking no exit is ever
+   lost), which beside the suite slowed tests that have deadlines.
 
 3. For a signed local install, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (gitignored) and
    set `DEVELOPMENT_TEAM`. Then build, sign and install `RestoreyDev.app` into `/Applications`:
@@ -404,6 +411,11 @@ it registers the embedded agent with `SMAppService`, says `hello` every 10 secon
   back on by Restorey. The registration's status is read at every heartbeat, so a change shows within 10 seconds
   while Restorey runs; on macOS 27.2 switching the agent off also quits Restorey (loginwindow force-quits it, see
   `docs/spike-findings.md`), so in practice it shows on the next launch.
+- registered but not answering since Restorey started: the menu says "Connecting to Restorey’s background process…"
+  (the drive alone, no badge) for up to 30 seconds of silence, since the agent may still be starting. `enabled` only
+  means the agent is eligible to run, and at login launchd started it 16 to 25 seconds after the app in six logins
+  measured (it holds the app's first hello until then), which the menu used to show for about 11 seconds as "Backups
+  aren’t running" with the error badge. Past 30 seconds, or once the agent has answered once, silence is decided as below
 - registered but not answering: "Backups aren’t running", with "Restart Backups". While a backup
   was running at the agent's last status (under 30 minutes old), the menu instead keeps that status with
   "(not responding)" and a warning. After 30 seconds without an answer it unregisters and registers the agent again on its own, unless
@@ -493,7 +505,8 @@ app. As an accessory app it had no menu bar, so Quit and Edit weren't there whil
 use, and macOS passed it over when a Touch ID prompt went away, so the window that asked fell behind the app before
 (diagnosis in `docs/build-records/2026-11-12-v0.1-ui/o1-diagnosis.md`). The main menu is the app menu (About Restorey,
 Settings… ⌘, which opens Settings (never the plans) from any of the windows and is dimmed in a copy outside
-/Applications, which has none, Services, Hide, Hide Others, Show All, Quit), an Edit menu (Undo, Redo, Cut, Copy, Paste, Paste and Match
+/Applications, which has none, Services, Hide, Hide Others, Show All, Quit), a File menu (Show restic Commands… ⌥⌘R,
+for the backup chosen in Restore Files, dimmed unless that window is in front with a backup chosen), an Edit menu (Undo, Redo, Cut, Copy, Paste, Paste and Match
 Style, Delete, Select All), a Window menu (Minimise, Zoom, Close, Bring All to Front; Minimise and Zoom dim for a
 window that doesn't allow them, and there are no tab items: every window opts out of tabbing and full screen) and a
 Help menu, so ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘, ⌘H, ⌥⌘H, ⌘W and ⌘Q work in its windows. "Restorey Help" (⌘?) opens
@@ -1738,7 +1751,9 @@ to restore" (described below), then tick what you want under "What to restore", 
   (drag a column's edge to widen it). It opens at your home folder when the backup holds it (otherwise at the top),
   with the columns above it there to go up; choosing a folder shows what is in it in the next column. Each row has a
   tick box, the system's icon for its kind (a folder, or the file type its name's extension says), the name and, for a
-  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). Clicking a tick box ticks without
+  file, its size and modified date ("2 Dec" this year, "1 Jan 2024" otherwise). The name comes first: the date, then
+  the size, are left out of a row whose name wouldn't fit beside them, and a name too long for the column is shortened
+  in the middle, as Finder does. A file's tooltip has its full name, size and date. Clicking a tick box ticks without
   choosing the row or opening the folder. The keys are Finder's: up and down arrows within a column, right arrow (or
   Return) into the folder chosen, left arrow back to the folder above, and typing a name's first letters jumps to it;
   Space ticks or unticks the row chosen.
@@ -1798,7 +1813,7 @@ opens a folder there.
 - **Nothing on the Mac is replaced or deleted.** The folder is always new, and Restorey's background process makes
   it; the window can't choose another place.
 - **It carries on with the window, or the app, closed.** The window shows progress and Cancel Restore; the menu notes
-  "Restoring files — 42%" under the plan and offers Cancel Restore; a notification says how it ended. Reopening the window shows the progress, or
+  "Restoring files — 42%" under the plan and offers Cancel Restore; a notification says how it ended (for a restore the Mac's restart interrupted, on the next start). Reopening the window shows the progress, or
   how the plan's last restore ended, with Show in Finder.
 - **It waits its turn.** A restore and a backup of the same repository never run together: a restore asked for
   during a backup starts when the backup ends, and a backup that comes due during a restore runs after it. Cancel
@@ -1807,8 +1822,9 @@ opens a folder there.
   running restore, as it does for a backup.
 - **Anything short of everything is marked.** If the restore was cancelled or interrupted, or some items couldn't be
   restored, what arrived is kept in a folder whose name ends "(incomplete)", and the window lists each item that
-  failed with restic's reason. A file that failed may be there with the wrong contents. A folder nothing arrived in
-  is removed. A path the backup doesn't hold ends "Nothing at that path in this backup": restic matches the path
+  failed with restic's reason. A file that failed may be there with the wrong contents. If restic then stopped with a
+  fatal error, the restore is shown as failed, with the same folder and the items it had already listed. A folder
+  nothing arrived in is removed. A path the backup doesn't hold ends "Nothing at that path in this backup": restic matches the path
   exactly, capitals included.
 - **It isn't a backup.** A restore that fails raises no backup alert, sends no check-in ping and never stops the plan;
   the rules that skip a backup (battery, Low Data Mode, a skipped Wi-Fi network) don't apply; and a stopped plan can
@@ -1848,8 +1864,9 @@ backup's contents are read the first time you choose it in Restore Files.
 Choosing another destination, restoring in place and restoring another Mac's backups aren't there yet.
 
 The plan's restic commands, as before, are in a sheet on the same window: right-click a backup in the list and choose
-Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, or use the
-button by the line under the columns when a backup's contents can't be read. Done, Return or Esc closes it. A plan
+Show restic Commands… (VoiceOver users find it in the row's Actions), which chooses that backup first, choose File ▸
+Show restic Commands… (⌥⌘R) for the backup chosen in the list, or use the button by the line under the columns when a
+backup's contents can't be read. Done, Return or Esc closes it. A plan
 picker switches between plans. The list headed "Backup to restore" holds every snapshot in the repository under the plan's host label, newest
 first, each with its date and time (yours, not UTC), its folders, and who made it: "this plan", "before this plan" (it
 has no Restorey tag and was made no later than the moment the plan adopted the repository) or "another install or plan". The

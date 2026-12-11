@@ -1576,16 +1576,25 @@ struct AgentStateTests {
 }
 
 extension AgentStateTests {
-    /// Task 14 turns the recorded reason into "Couldn't read the backup keys from the Keychain".
-    @Test func helperFailureIsRecordedPerPlanAndTakenOnce() async throws {
+    /// Task 14 turns the recorded reason into "Couldn't read the backup keys from the Keychain". It is kept for the
+    /// restic that asked, so only that run's record gets it: another restic of the same plan running beside it (a
+    /// list of backups, a contents read) neither takes it nor is given it.
+    @Test func helperFailureIsRecordedPerResticAndTakenOnce() async throws {
         let dir = try TempDirectory()
         let state = await Self.makeState(dir)
         let a = UUID(), b = UUID()
-        await state.noteHelperFailure(planID: a, reason: "first")
-        await state.noteHelperFailure(planID: a, reason: "second")
-        #expect(await state.takeHelperFailure(planID: b) == nil)
-        #expect(await state.takeHelperFailure(planID: a) == "second")
-        #expect(await state.takeHelperFailure(planID: a) == nil)
+        let start = KernelProcessInfo.StartTime(seconds: 1_800_000_000, microseconds: 1)
+        let backup = SupervisedRestic(pid: 100, startTime: start)
+        let beside = SupervisedRestic(pid: 101, startTime: start)
+        let reused = SupervisedRestic(pid: 100, startTime: .init(seconds: 1_800_000_001, microseconds: 1))
+        await state.noteHelperFailure(planID: a, restic: backup, reason: "first")
+        await state.noteHelperFailure(planID: a, restic: backup, reason: "second")
+        #expect(await state.takeHelperFailure(planID: b, restic: backup) == nil)
+        #expect(await state.takeHelperFailure(planID: a, restic: beside) == nil)
+        #expect(await state.takeHelperFailure(planID: a, restic: reused) == nil)
+        #expect(await state.takeHelperFailure(planID: a, restic: nil) == nil)
+        #expect(await state.takeHelperFailure(planID: a, restic: backup) == "second")
+        #expect(await state.takeHelperFailure(planID: a, restic: backup) == nil)
     }
 }
 

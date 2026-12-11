@@ -76,13 +76,17 @@ public struct AgentHealthInput: Sendable, Equatable {
     /// The app's connection admits no agent (`AgentPeerCheck.refuseAll`): its own signature can't be trusted, so
     /// every hello fails however healthy the agent is (Ruling T7-1).
     public var connectionRefusesEveryAgent: Bool
+    /// The agent hasn't answered since the app started (`AgentFirstAnswer`): one that doesn't answer may still be
+    /// starting, as at login, when the app can start before launchd starts the agent.
+    public var awaitingFirstAnswer: Bool
     public var now: Date
 
     public init(
         smStatus: AgentServiceStatus, heartbeat: AgentHeartbeat, expectedExecutablePrefix: String,
         appVersion: String, appBuild: String, storedPlistHash: String?, currentPlistHash: String,
         executableFingerprintOnDisk: String?, lastRepairs: [RepairRecord], unreachableAwakeFor: TimeInterval? = nil,
-        resticRunningUnderAgent: Bool = false, connectionRefusesEveryAgent: Bool = false, now: Date
+        resticRunningUnderAgent: Bool = false, connectionRefusesEveryAgent: Bool = false,
+        awaitingFirstAnswer: Bool = false, now: Date
     ) {
         self.smStatus = smStatus
         self.heartbeat = heartbeat
@@ -96,6 +100,7 @@ public struct AgentHealthInput: Sendable, Equatable {
         self.unreachableAwakeFor = unreachableAwakeFor
         self.resticRunningUnderAgent = resticRunningUnderAgent
         self.connectionRefusesEveryAgent = connectionRefusesEveryAgent
+        self.awaitingFirstAnswer = awaitingFirstAnswer
         self.now = now
     }
 
@@ -129,6 +134,10 @@ public enum AgentHealthAction: Sendable, Equatable {
     /// app asks it to restart once drained, which also frees an agent left drained by an app that quit
     /// half-way through a re-registration.
     case waitForUpdate
+    /// The agent hasn't answered since the app started, and hasn't been silent for `AgentHealthPolicy.startingGrace`:
+    /// it may still be starting, so it is shown as "Connecting to Restorey’s background process…"
+    /// (`healthWhileWaitingForAgentToStart`), not as an error. Decided again at each heartbeat.
+    case waitForAgentToStart
     /// "Background agent is switched off", with "Open Login Items". Never re-enabled automatically.
     case showSwitchedOff
     /// "Background agent isn't running" (or isn't working properly), with "Restart agent" when
@@ -156,6 +165,15 @@ public enum AgentHealthPolicy: Sendable, Equatable {
     /// kills a running restic, so one missed heartbeat (a busy or briefly stopped agent) must not
     /// trigger it: three heartbeats.
     public static let unreachableGrace: TimeInterval = 30
+
+    /// How long an `enabled` agent that hasn't answered since the app started is taken to be still starting
+    /// (`AgentHealthAction.waitForAgentToStart`), in awake time from its first failed hello. `enabled` only means
+    /// "eligible to run" (`SMAppService.Status.enabled`); at login launchd started the agent 16.2 to 24.6 s after the
+    /// app in six logins of the dev build (16 Nov to 6 Dec 2026), holding the app's hello until then. 30 s covers that
+    /// with room, and is no longer than `unreachableGrace`, from which silence is a fault repaired anyway, so the wait
+    /// never delays a repair. The cost: an agent that is genuinely dead when the app starts is shown as
+    /// "Connecting…" for up to about 34 s (the heartbeat that crosses 30 s) before the repair or "not running".
+    public static let startingGrace: TimeInterval = 30
 
     /// How long an `enabled` agent that doesn't answer is waited on, while a restic it started runs, before the menu
     /// warns, measured from `unreachableAwakeFor` like the grace (owner, 20 Nov 2026). The wait goes on past it: only
@@ -189,6 +207,23 @@ public struct UnreachableRun: Sendable, Equatable {
         return max(0, TimeInterval(elapsed.seconds) + TimeInterval(elapsed.attoseconds) / 1e18)
     }
 }
+
+/// Whether the agent has answered since the app started, for `AgentHealthInput.awaitingFirstAnswer`. True from launch
+/// until the first `.ok` heartbeat, and never again in that run of the app: a later silence is a fault, said at once.
+public struct AgentFirstAnswer: Sendable, Equatable {
+    public private(set) var awaiting = true
+
+    public init() {}
+
+    public mutating func heartbeat(_ beat: AgentHeartbeat) {
+        if case .ok = beat { awaiting = false }
+    }
+}
+
+/// What the supervisor shows while it waits for a starting agent (`AgentHealthAction.waitForAgentToStart`): the same
+/// "Connecting…" as before the first heartbeat, so no surface calls it an error, and Shortcuts waits for it
+/// (`ShortcutRules.isSettled`).
+public let healthWhileWaitingForAgentToStart: AgentHealthState = .checking
 
 /// The supervisor's awake-time run of silence, for `AgentHealthInput.unreachableAwakeFor`: an `UnreachableRun` that a
 /// refused agent counts towards, but that starts afresh when the refusal gives way to an agent that doesn't answer (the
@@ -244,6 +279,9 @@ public func decideAgentHealth(
                 guard unreachableFor >= AgentHealthPolicy.longWaitWarning else { return .waitForReplacedAgent }
                 return input.resticRunningUnderAgent ? .waitForRunningRestic(longWait: true) : .showNotRunning(canRepair: true)
             }
+            // Not heard from since the app started: at login launchd may not have started it yet. Only silence is
+            // waited on, and never past the point where silence is a fault anyway.
+            if input.awaitingFirstAnswer, unreachableFor < AgentHealthPolicy.startingGrace { return .waitForAgentToStart }
             switch enabledButUnreachable {
             case .repairAutomatically:
                 guard unreachableFor >= AgentHealthPolicy.unreachableGrace else {

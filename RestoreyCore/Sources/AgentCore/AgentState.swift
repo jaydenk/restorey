@@ -99,8 +99,15 @@ public actor AgentState {
     /// (`attach(agentLog:)`), so a Back Up Now that did nothing leaves a trace (final review M5).
     var agentLog: @Sendable (String) -> Void = { _ in }
 
-    /// Per plan, why the last helper request failed to read the keychain (the runner reports it).
-    private var helperFailures: [UUID: String] = [:]
+    /// Why a helper request failed to read the keychain, by the plan and the restic that asked (the runner reports it
+    /// on that restic's record). Not per plan alone: a list of backups or a contents read runs restic beside the plan's
+    /// backup, and must neither take the backup's failure nor hand it its own.
+    private var helperFailures: [HelperFailureKey: String] = [:]
+
+    private struct HelperFailureKey: Hashable {
+        let planID: UUID
+        let restic: SupervisedRestic
+    }
     /// Credentials being checked by `probeRepository(_:candidates:)` (`CandidateSecrets`).
     public nonisolated let candidates = CandidateSecrets()
 
@@ -298,15 +305,18 @@ public actor AgentState {
         config.plans.contains { $0.id == id }
     }
 
-    /// Records that a helper request for the plan couldn't read its keys. `reason` names the keychain
-    /// account and error, never a value. A later failure replaces an earlier one.
-    public func noteHelperFailure(planID: UUID, reason: String) {
-        helperFailures[planID] = reason
+    /// Records that a helper request from `restic`, run for the plan, couldn't read its keys. `reason` names the
+    /// keychain account and error, never a value. A later failure of the same restic replaces an earlier one. Noted
+    /// before the helper's reply goes back, so before restic can go on and exit.
+    public func noteHelperFailure(planID: UUID, restic: SupervisedRestic, reason: String) {
+        helperFailures[HelperFailureKey(planID: planID, restic: restic)] = reason
     }
 
-    /// The reason the last helper request for the plan failed, if one did since the last call; clears it.
-    public func takeHelperFailure(planID: UUID) -> String? {
-        helperFailures.removeValue(forKey: planID)
+    /// The reason the last helper request from `restic` failed, if one did; clears it. Taken once restic has exited
+    /// (`runStep`). Nil `restic`: it was never supervised, so every helper request from it was refused unread.
+    public func takeHelperFailure(planID: UUID, restic: SupervisedRestic?) -> String? {
+        guard let restic else { return nil }
+        return helperFailures.removeValue(forKey: HelperFailureKey(planID: planID, restic: restic))
     }
 
     // MARK: Helpers

@@ -294,6 +294,7 @@ The bundled, hardened-runtime restic was started with `SPIKE_FAKE_SECRET=…` in
 - **Consequences for v0.1:**
   - The helper must always print `Expiration`. A test pins it (plan 1, Task 13).
   - A helper failure looks like a generic exit 1 to restic. The agent must record its own helper failures (os_log plus a per-plan flag). It should report "Couldn't read the backup keys from the Keychain" rather than restic's "no credentials found", and treat the message `s3.getCredentials: no credentials found` as a credentials error that stops the plan and alerts at once (like exit 12), not as an hourly-retry failure.
+    *As built (10 Dec 2026, a review fix):* the flag is per restic process (its pid and start time, as the helper's authorisation finds its supervised parent), not per plan: a list of backups or a contents read runs restic beside the plan's backup, and with a per-plan flag whichever ended first took the backup's reason.
   - Expect about 31 s of latency before that failure. It's harmless, but timeouts in tests must allow for it.
 - The test repository `cp-test` was left in the bucket for later v0.1 tasks. The owner will delete the bucket and key when v0.1 testing is done.
 

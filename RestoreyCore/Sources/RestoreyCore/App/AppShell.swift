@@ -280,3 +280,22 @@ public final class WindowSlots<Key: Hashable, Window: AnyObject> {
         if windows[key] === window { windows[key] = nil }
     }
 }
+
+/// File ▸ Show restic Commands… in the menu bar: the keyboard way to the Restore Files window's restic commands, which
+/// otherwise open from a backup's context menu (which the menu bar lists too, HIG "Context menus"), its VoiceOver
+/// action, or the button shown when a backup's contents can't be read. ⌥⌘R: free in the app's menus, and not one of
+/// macOS's standard shortcuts (⌘R reloads in some apps; ⇧⌘R opens AirDrop in Finder). The title is the context menu's
+/// own, ellipsis included, as the sheet asks for Touch ID or the password before it shows passwords and keys.
+public enum ResticCommandsMenuItem {
+    public static let title = RestoreBrowser.showCommandsTitle
+    /// With Option and Command (the modifiers are AppKit's, so set where the item is made).
+    public static let keyEquivalent = "r"
+
+    /// The backup the item shows the commands for, exactly as the context menu does for the row clicked
+    /// (`RestoreFilesModel.showCommands(for:)`): the one chosen in the Restore Files window, while that window is key
+    /// and its sheet isn't already up. Nil dims the item.
+    public static func backup(keyWindow: AppWindowKind?, chosen: String?, sheetShown: Bool) -> String? {
+        guard keyWindow == .restoreFiles, !sheetShown else { return nil }
+        return chosen
+    }
+}
