@@ -81,9 +81,7 @@ struct AppShellTests {
     }
 
     @Test func eachWindowRemembersItsOwnSectionAndIgnoresTheOldKey() throws {
-        let name = "RestoreyCoreTests.sections.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = MemoryDefaults()
         defaults.set("network", forKey: "settingsSection")
         #expect(MainSectionPreference(defaults: defaults).load() == .plans)
         #expect(SettingsPanePreference(defaults: defaults).load() == .general)
@@ -93,9 +91,7 @@ struct AppShellTests {
     }
 
     @Test func theLastSectionIsKeptBetweenLaunches() throws {
-        let name = "RestoreyCoreTests.mainSection.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = MemoryDefaults()
         let preference = MainSectionPreference(defaults: defaults)
         #expect(preference.load() == .plans, "nothing saved yet: Plans")
         for section in MainSection.allCases {
