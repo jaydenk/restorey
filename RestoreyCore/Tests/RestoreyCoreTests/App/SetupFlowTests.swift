@@ -211,9 +211,7 @@ import Testing
     // MARK: Store
 
     private static func withStore(_ body: (SetupProgressStore, UserDefaults) throws -> Void) rethrows {
-        let suite = "SetupProgressStoreTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         try body(SetupProgressStore(defaults: defaults), defaults)
     }
 
@@ -297,9 +295,7 @@ import Testing
 
 @Suite struct SetupOpenAtLoginTests {
     @Test func aSwitchedOffChoiceSurvivesAQuitAndResume() throws {
-        let suite = "restorey-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         var draft = SetupDraft(progress: SetupProgress(planID: nil, step: .permissions, addingPlan: false))
         draft.setOpenAtLogin(false)
         SetupProgressStore(defaults: defaults).save(draft.progress)

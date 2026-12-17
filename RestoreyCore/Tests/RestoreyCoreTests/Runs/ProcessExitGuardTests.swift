@@ -10,7 +10,7 @@ import Testing
 /// `spike/` isn't scanned: it is the platform spike's throwaway code (README), built by nothing Restorey ships or tests.
 struct ProcessExitGuardTests {
     /// The repository's root: four folders up from this file (`RestoreyCore/Tests/RestoreyCoreTests/Runs/`).
-    private static let root = URL(fileURLWithPath: #filePath, isDirectory: false)
+    static let root = URL(fileURLWithPath: #filePath, isDirectory: false)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
 
