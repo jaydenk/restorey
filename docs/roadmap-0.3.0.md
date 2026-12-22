@@ -41,10 +41,11 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
    what restic has looked at, not what is being uploaded: it becomes "Checked 63 of 268 GB · 1.2 GB new so far", from
    a total the agent already keeps. The unlabelled "257 GB, 2 weeks ago" (the repository's size, measured only after
    a prune) gives way to when the last complete backup ran.
-9. **Updating from inside the app, with Sparkle** (the owner, 22 Dec 2026). Finder will not replace the app while it
-   runs, so an update today means quitting first. Design:
-   [in-app updates](superpowers/specs/2026-12-22-in-app-updates-design.md), not yet approved. It may be large enough
-   to move to a release of its own; decided with the design in hand.
+9. **Updating from inside the app, with Sparkle** (the owner, 22 Dec 2026, who put it in this release). Finder will not
+   replace the app while it runs, so an update today means quitting first. Design:
+   [in-app updates](superpowers/specs/2026-12-22-in-app-updates-design.md). Releases stop being marked pre-release
+   from 0.3.0, which the update feed needs; the app is still described as a beta. 0.3.0 itself is installed by hand,
+   as it is the first version that can update itself.
 
 ## Proposed, not yet agreed
 
@@ -63,5 +64,5 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
 1. Item 3's watchdog first, since every later change depends on CI being trustworthy.
 2. Items 1 and 2, which are small and independent.
 3. Items 4, 5, 7 and 8.
-4. Item 9, if its design fits.
+4. Item 9, starting with the test of Sparkle's second copy of the app on a spare Mac or a VM.
 5. Item 6 with the owner, then cut the release.
