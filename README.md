@@ -1080,16 +1080,19 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   folder, which grows with the repository's size, and of the backup listings Restore Files keeps; "not measured yet" until the background process has measured it,
   which it does when it starts and after each backup and its maintenance, at most once an hour except after a
   prune), "Show Last Run Log" (the newest run's log), "Show Logs in Finder" and "Copy Diagnostics" (the versions,
-  macOS and everything the menu shows, in full, on the clipboard). Nothing in it changes a backup or a setting. The
-  section comes with the click and stays until the menu closes; NSMenu reports no change of modifier keys while it
-  is open, and an Option alternate (`isAlternate`) only swaps one existing item for another, so holding Option after
-  opening doesn't add it.
+  macOS and everything the menu shows, in full, on the clipboard, with each plan's destination and repository size
+  whatever its state: "MacBook: Stopped · The repository was not found · Last backed up at 10:16 · Backs up to B2 ·
+  my-backups · Repository size: 257 GB, measured 2 weeks ago"; the destination is the menu's wording, never the
+  repository's address, which can hold a password: only "SFTP" or "REST", say). Nothing in it changes a backup or a
+  setting. The section comes with the click and stays until the menu closes; NSMenu reports no change of modifier keys
+  while it is open, and an Option alternate (`isAlternate`) only swaps one existing item for another, so holding Option
+  after opening doesn't add it.
 - **Open Restorey** (no shortcut), which opens the main window, **Settings…** (⌘,), which opens Settings, the
   Debug-only **Developer…**, and **Quit Restorey** (⌘Q).
 
 Status words are never coloured; a warning or an error has its symbol, a triangle or an octagon, so the state doesn't
 rest on colour alone, and VoiceOver reads each item as one sentence with the plan's name and the severity's word
-("MacBook, Error: Backup failed at 14:16, B2 · my-backups"). Long explanations are tooltips, so the menu stays about
+("MacBook, Error: Backup failed at 14:16, Last backed up at 10:16"). Long explanations are tooltips, so the menu stays about
 as wide as its longest short line. The menu updates while it is open: progress and status change in place under the
 pointer. When rows come or go (a backup starts and its progress bar appears, a problem is raised) the items are
 replaced instead.

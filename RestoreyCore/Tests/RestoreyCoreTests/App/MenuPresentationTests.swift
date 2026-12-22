@@ -186,12 +186,102 @@ struct MenuPresentationTests {
         #expect(item.subtitle == "Checked 63 of 268 GB · 1.2 GB new so far · ~4 min\nLast backed up at 10:16")
         #expect(item.accessibilityLabel
             == "MacBook, Backing up, Checked 63 of 268 GB · 1.2 GB new so far · ~4 min, Last backed up at 10:16")
-        let copied = MenuDiagnostics(
+        #expect(Self.copied(content) == [
+            "MacBook: Backing up · Checked 63 of 268 GB · 1.2 GB new so far · ~4 min · Last backed up at 10:16"
+                + " · Backs up to B2 · my-backups",
+        ])
+    }
+
+    // MARK: Copy Diagnostics
+
+    /// The plans' lines of what Copy Diagnostics copies.
+    private static func copied(_ content: MenuContent) -> [String] {
+        let text = MenuDiagnostics(
             appVersion: "0.3.0", appBuild: "1", health: .healthy, agentVersion: "0.3.0", agentBuild: "1", lastLog: nil,
-            system: "macOS")
-            .text(content)
-        #expect(copied.split(separator: "\n").last
-            == "MacBook: Backing up · Checked 63 of 268 GB · 1.2 GB new so far · ~4 min · Last backed up at 10:16")
+            system: "macOS").text(content)
+        return text.split(separator: "\n").suffix(content.plans.count).map(String.init)
+    }
+
+    private static let measured = RepositorySize(bytes: 257_000_000_000, measuredAt: at(14, 20, daysAgo: 11))
+
+    /// Owner, 22 Dec 2026: read by someone who can't see the menu, so every plan's line says where it backs up and how
+    /// big the repository is, whatever its state. The menu doesn't change.
+    @Test func copiedDiagnosticsSayWhereEveryPlanBacksUpInEveryPhase() {
+        let plan = Self.plan()
+        let failure = Self.record(plan, .wrongPassword, at: Self.at(14, 16))
+        let early = Self.at(10, 16)
+        let cases: [(status: PlanStatus, says: String)] = [
+            (Self.line(plan, size: Self.measured), "Backed up at 14:16 · Next 15:16"),
+            (Self.line(plan, phase: .skipped(.onBattery), size: Self.measured), "Backed up at 14:16 · Skipped while on battery"),
+            (Self.line(plan, phase: .running(nil, retrying: nil), backedUpAt: early, size: Self.measured),
+                "Backing up · Last backed up at 10:16"),
+            (Self.line(plan, phase: .paused(until: Self.at(15, 20)), backedUpAt: early, size: Self.measured),
+                "Paused · Resumes by itself at 15:20 · Last backed up at 10:16"),
+            (Self.line(plan, phase: .stopped(reason: "The repository was not found"), backedUpAt: early, size: Self.measured),
+                "Stopped · The repository was not found · Last backed up at 10:16"),
+            (Self.line(plan, backedUpAt: early, last: failure, alerts: [.backupFailed], size: Self.measured),
+                "Backup failed at 14:16 · wrong password · Last backed up at 10:16"),
+            (Self.line(plan, backedUpAt: nil, size: Self.measured), "No backup yet · Next 15:16"),
+            (Self.line(plan, phase: .running(nil, retrying: nil), backedUpAt: nil, size: Self.measured),
+                "Backing up · No backup yet"),
+        ]
+        for (status, says) in cases {
+            let content = Self.make(Self.status([status]))
+            #expect(Self.copied(content) == [
+                "MacBook: \(says) · Backs up to B2 · my-backups · Repository size: 257 GB, measured 1 week ago",
+            ])
+            let item = MenuLayout.statusItem(content.plans[0])
+            #expect([item.subtitle, item.toolTip, item.accessibilityLabel].allSatisfy {
+                $0?.contains("Backs up to") != true && $0?.contains("257 GB") != true
+            }, "the menu doesn't say it: \(says)")
+        }
+        let updating = Self.make(Self.status([cases[2].status]), health: .updating)
+        #expect(Self.copied(updating) == [
+            "MacBook: Finishing the current backup before updating · Last backed up at 10:16 · Backs up to B2 · my-backups"
+                + " · Repository size: 257 GB, measured 1 week ago",
+        ])
+    }
+
+    /// A name that says where the plan backs up hides the place in the menu, not here; no measurement, no size.
+    @Test func copiedDiagnosticsRepeatAPlanNamedAfterItsDestination() {
+        let named = Self.plan("B2 · my-backups")
+        let content = Self.make(Self.status([Self.line(named), Self.line(named, size: Self.measured)]))
+        #expect(content.plans.map(\.lastLine) == [nil, nil])
+        #expect(Self.copied(content) == [
+            "B2 · my-backups: Backed up at 14:16 · Next 15:16 · Backs up to B2 · my-backups",
+            "B2 · my-backups: Backed up at 14:16 · Next 15:16 · Backs up to B2 · my-backups"
+                + " · Repository size: 257 GB, measured 1 week ago",
+        ])
+    }
+
+    /// The size is the Overview row's own words.
+    @Test func copiedDiagnosticsWordTheSizeAsTheOverviewDoes() throws {
+        let status = Self.status([Self.line(Self.plan(), size: Self.measured)])
+        let overview = MenuPresentation.overview(
+            planID: status.plans[0].plan.id, health: .healthy, status: status, notificationsAuthorised: true, now: Self.now,
+            calendar: Self.calendar, locale: Self.locale)
+        let row = try #require(overview?.repositorySize)
+        #expect(Self.copied(Self.make(status))[0].hasSuffix(" · Repository size: \(row.value)"))
+    }
+
+    /// An address can hold a user name, a password or a storage service's keys: only the kind of place is named.
+    @Test(arguments: [
+        ("rest:https://sam:hunter2@nas.example.com:8000/repo", "REST"),
+        ("rest:https://sam:hun/ter2@nas.example.com/repo", "REST"),
+        ("sftp://sam:hunter2@nas.example.com:22//srv/repo", "SFTP"),
+        ("sftp:sam@nas.example.com:/srv/repo", "SFTP"),
+        ("s3:https://sam:hunter2@s3.example.com/bucket", "S3"),
+        ("rclone::sftp,host=nas.example.com,user=sam,pass=hunter2:repo", "rclone"),
+        ("https://sam:hunter2@nas.example.com/repo", "Remote repository"),
+        ("sam:hunter2@nas.example.com/repo", "Remote repository"),
+    ])
+    func copiedDiagnosticsNeverHoldAnAddress(address: String, place: String) {
+        let plan = Self.plan(repository: .raw(repository: address, environmentNames: []))
+        for phase in [PlanPhase.idle, .running(nil, retrying: nil), .stopped(reason: "Wrong password")] {
+            let line = Self.copied(Self.make(Self.status([Self.line(plan, phase: phase)])))[0]
+            #expect(line.hasSuffix(" · Backs up to \(place)"), "\(phase)")
+            for secret in ["sam", "hun", "ter2", "nas.example.com", "@"] { #expect(!line.contains(secret), "\(phase)") }
+        }
     }
 
     @Test func destinationOfOtherRepositories() {

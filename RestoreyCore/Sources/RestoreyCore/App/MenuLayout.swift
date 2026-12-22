@@ -183,7 +183,9 @@ public struct MenuDiagnostics: Sendable, Equatable {
         return "restic cache: \(DisplayFormat.size(cacheBytes, locale: Locale(identifier: "en_AU")))"
     }
 
-    /// What "Copy Diagnostics" puts on the pasteboard: the versions, then everything the menu shows, in full.
+    /// What "Copy Diagnostics" puts on the pasteboard: the versions, then everything the menu shows, in full, and for each
+    /// plan where it backs up to and the repository's size, which the menu leaves out when it is running, failed or named
+    /// after its destination: whoever reads this can't see the menu.
     public func text(_ content: MenuContent) -> String {
         var lines = [appLine, agentLine, cacheLine, system]
         for banner in content.banners {
@@ -191,7 +193,12 @@ public struct MenuDiagnostics: Sendable, Equatable {
         }
         if let message = content.message { lines.append([message, content.messageDetail].compactMap(\.self).joined(separator: ": ")) }
         for plan in content.plans {
-            let parts = [plan.status, plan.detail, plan.lastLine].compactMap(\.self)
+            let parts = [
+                plan.status, plan.detail,
+                // The menu's last line can be the destination itself, which follows anyway.
+                plan.lastLine == plan.backsUpTo ? nil : plan.lastLine,
+                plan.backsUpTo.map { "Backs up to \($0)" }, plan.repositorySize.map { "Repository size: \($0)" },
+            ].compactMap(\.self)
             lines.append("\(plan.name): \(parts.joined(separator: " · "))")
         }
         return lines.joined(separator: "\n")

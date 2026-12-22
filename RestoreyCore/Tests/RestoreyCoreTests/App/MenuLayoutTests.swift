@@ -422,7 +422,8 @@ struct MenuLayoutTests {
         let banner = MenuBanner(
             severity: .warning, title: "Notifications are off", detail: "Turn them on.", action: .turnOnNotifications)
         let line = PlanLine(
-            id: Self.a, name: "MacBook", status: "Backed up at 14:16", detail: "Next 15:16", lastLine: "B2 · my-backups")
+            id: Self.a, name: "MacBook", status: "Backed up at 14:16", detail: "Next 15:16", lastLine: "B2 · my-backups",
+            backsUpTo: "B2 · my-backups", repositorySize: "257 GB, measured 2 weeks ago")
         let text = Self.diagnostics.text(MenuContent(icon: .warning, banners: [banner], plans: [line]))
         #expect(text == """
             Restorey 0.1.0 (11)
@@ -430,7 +431,7 @@ struct MenuLayoutTests {
             restic cache: 38 GB
             macOS Version 27.2 (Build 27C60)
             Warning: Notifications are off. Turn them on.
-            MacBook: Backed up at 14:16 · Next 15:16 · B2 · my-backups
+            MacBook: Backed up at 14:16 · Next 15:16 · Backs up to B2 · my-backups · Repository size: 257 GB, measured 2 weeks ago
             """)
     }
 

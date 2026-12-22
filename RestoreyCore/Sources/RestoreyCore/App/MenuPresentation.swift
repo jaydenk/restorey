@@ -104,6 +104,12 @@ public struct PlanLine: Sendable, Equatable {
     /// (running, paused, stopped, failed), "Last backed up at 10:16" or "No backup yet" in its place (design of 22 Dec
     /// 2026).
     public var lastLine: String?
+    /// Where the plan backs up to, whatever its name or state ("B2 · my-backups"; never an address). For Copy
+    /// Diagnostics, read by someone who can't see the menu; the menu itself shows only `lastLine`.
+    public var backsUpTo: String?
+    /// The repository's size as the Overview words it ("257 GB, measured 2 weeks ago"), nil before the first
+    /// measurement. For Copy Diagnostics only, as `backsUpTo` is.
+    public var repositorySize: String?
     public var severity: Severity?
     /// A button under the line ("Show details…" after a failed backup).
     public var action: BannerAction?
@@ -116,8 +122,9 @@ public struct PlanLine: Sendable, Equatable {
 
     public init(
         id: UUID, name: String, status: String, detail: String? = nil, menuDetail: String? = nil, progress: Double? = nil,
-        isChecking: Bool = false, lastLine: String?, severity: Severity? = nil, action: BannerAction? = nil,
-        isPaused: Bool = false, isRunning: Bool = false, hasBackup: Bool = false
+        isChecking: Bool = false, lastLine: String?, backsUpTo: String? = nil, repositorySize: String? = nil,
+        severity: Severity? = nil, action: BannerAction? = nil, isPaused: Bool = false, isRunning: Bool = false,
+        hasBackup: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -127,6 +134,8 @@ public struct PlanLine: Sendable, Equatable {
         self.progress = progress
         self.isChecking = isChecking
         self.lastLine = lastLine
+        self.backsUpTo = backsUpTo
+        self.repositorySize = repositorySize
         self.severity = severity
         self.action = action
         self.isPaused = isPaused
@@ -441,7 +450,8 @@ public enum MenuPresentation {
     ) -> PlanLine {
         let plan = status.plan
         var line = PlanLine(
-            id: plan.id, name: plan.name, status: "", lastLine: lastLine(status, format),
+            id: plan.id, name: plan.name, status: "", lastLine: lastLine(status, format), backsUpTo: place(plan.repository),
+            repositorySize: repositorySize(status, format),
             hasBackup: status.lastBackup != nil)
         switch status.phase {
         case .running(let progress, let retrying):
@@ -620,15 +630,26 @@ public enum MenuPresentation {
     /// left out (audit P3). That is a name setup gave it (`StorageForm.planName`: "restic · sftp" for what this line calls
     /// "SFTP") or one that reads as this line's place, compared as a person reads them: case, accents and spacing aside.
     private static func destination(_ status: PlanStatus) -> String? {
-        let place: String
-        switch status.plan.repository {
-        case .s3(let location):
-            place = "\(location.provider == .b2 ? "B2" : "S3") · \(location.bucket)"
-        case .raw(let repository, _):
-            place = rawDestination(repository)
-        }
+        let place = place(status.plan.repository)
         let named = [place, StorageForm.planName(for: status.plan.repository)].contains { readsTheSame($0, status.plan.name) }
         return named ? nil : place
+    }
+
+    /// "B2 · my-backups", "Local · repo", "SFTP". Never an address: a raw repository's can hold a user name and password,
+    /// so one on the network gives only its kind.
+    private static func place(_ repository: Repository) -> String {
+        switch repository {
+        case .s3(let location): "\(location.provider == .b2 ? "B2" : "S3") · \(location.bucket)"
+        case .raw(let repository, _): rawDestination(repository)
+        }
+    }
+
+    /// "257 GB, measured 2 weeks ago", or nil before the first measurement: the Overview's row and Copy Diagnostics.
+    private static func repositorySize(_ status: PlanStatus, _ format: TextContext) -> String? {
+        status.repositorySize.map { size in
+            let age = DisplayFormat.age(of: size.measuredAt, now: format.now, calendar: format.calendar, locale: format.locale)
+            return "\(DisplayFormat.size(size.bytes, locale: format.locale)), measured \(age)"
+        }
     }
 
     private static func readsTheSame(_ a: String, _ b: String) -> Bool {
@@ -662,6 +683,7 @@ public enum MenuPresentation {
             var line = PlanLine(
                 id: plan.plan.id, name: plan.plan.name,
                 status: "Finishing the current backup before updating", lastLine: lastLine(plan, format),
+                backsUpTo: place(plan.plan.repository), repositorySize: repositorySize(plan, format),
                 isRunning: true, hasBackup: plan.lastBackup != nil)
             // Time left means nothing until restic has finished counting (Task 16e).
             if case .running(let progress?, _) = plan.phase, progress.scanFinished, let seconds = progress.secondsRemaining {
@@ -872,7 +894,8 @@ extension MenuPresentation {
             headline: "", reason: nil, progress: nil, severity: nil, isPaused: false,
             lastBackup: lastBackupRow(plan, format), cloudOnlyNote: cloudOnlyNote(plan, locale: locale),
             earlierRemovalNote: earlierRemovalNote(plan), tidyHeldBackNote: plan.tidyHeldBack,
-            biggestAdditions: biggestAdditions(plan, locale: locale), repositorySize: repositorySizeRow(plan, format),
+            biggestAdditions: biggestAdditions(plan, locale: locale),
+            repositorySize: repositorySize(plan, format).map { .init(value: $0, detail: nil) },
             nextBackup: nextBackupRow(plan, format), buttons: [])
         if let line = content.plans.first(where: { $0.id == planID }) {
             headline(plan, line, format, into: &overview)
@@ -986,13 +1009,6 @@ extension MenuPresentation {
             break
         }
         return "Couldn’t remove the earlier snapshots you chose: \(reason)\(retry)"
-    }
-
-    private static func repositorySizeRow(_ plan: PlanStatus, _ format: TextContext) -> PlanOverview.Row? {
-        plan.repositorySize.map { size in
-            let age = DisplayFormat.age(of: size.measuredAt, now: format.now, calendar: format.calendar, locale: format.locale)
-            return .init(value: "\(DisplayFormat.size(size.bytes, locale: format.locale)), measured \(age)", detail: nil)
-        }
     }
 
     private static func nextBackupRow(_ plan: PlanStatus, _ format: TextContext) -> PlanOverview.Row? {
