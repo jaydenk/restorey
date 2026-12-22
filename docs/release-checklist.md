@@ -70,7 +70,8 @@ The DMG is for Apple silicon Macs running macOS 27 or later (`project.yml` sets 
   backup's ID. Delete the restored folder afterwards.
 
 - [ ] **5. An update keeps working (from the second release on; not applicable to 0.1.0).** With the previous release
-  installed and running, drag the new DMG's `Restorey.app` over it in Finder (Replace), then open it. Check:
+  installed, quit Restorey from its menu (Finder won't replace an app that is running; the agent keeps running, which
+  is what this step tests), drag the new DMG's `Restorey.app` over it in Finder (Replace), then open it. Check:
   - `~/Library/Logs/Restorey/agent.log` has the line below (the old agent noticing that its files were replaced),
     followed by a new `Agent started` line from the new build:
 
