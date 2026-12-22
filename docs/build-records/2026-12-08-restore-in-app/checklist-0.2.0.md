@@ -48,7 +48,8 @@ afterwards with scripts that print fixed log lines, counts and sizes only, never
   - Full Disk Access still on: the backup of step 3 ran straight after the update and succeeded. The owner reported no
     problem with Keychain prompts or the menu.
 
-- [ ] **6. Publish, or don't.** The owner said on 22 Dec 2026 that they will publish.
+- [x] **6. Publish, or don't.** Published by the owner on 22 Dec 2026 (04:14 UTC), as a pre-release:
+  https://github.com/jaydenk/restorey/releases/tag/v0.2.0
 
 ## New in 0.2.0
 
