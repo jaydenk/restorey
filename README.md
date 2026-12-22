@@ -78,8 +78,8 @@ the main window's Plans runs the same steps for another plan.
 ("Restorey — Last backup at 14:16", or the worst problem). The menu lists any problem with the whole Mac first, each as
 an item named for its fix with the problem under it (Allow Full Disk Access…, Turn On Notifications…, Restart Backups,
 Turn On in Login Items…); then a section per plan, headed by its name, with its status, progress or next run, and
-destination (choosing it opens the plan in the main window), then that plan's own problems (Finish Setup…, Save Recovery
-Kit…, Add Check-In URL… with Don't Show This Again) and, after a failure, Show Details… for its history; then Resume,
+destination or, while it runs, is paused or stopped, or has failed, when it last backed up (choosing it opens the plan
+in the main window), then that plan's own problems (Finish Setup…, Save Recovery Kit…, Add Check-In URL… with Don't Show This Again) and, after a failure, Show Details… for its history; then Resume,
 Back Up Now and, while a backup runs, Pause and Cancel Backup, then Restore Files…, Open Restorey, Settings… (⌘,) and
 Quit Restorey.
 Pause opens a submenu of how long: For 1 Hour, For 4 Hours or Until Tomorrow (with several backups running, headed All
@@ -115,7 +115,7 @@ The main window:
   Until Tomorrow) and Cancel Backup while it runs, Restore Files…, Show in History and Delete Plan….
   **Overview** (its state; Back Up Now, with Pause (a pull-down menu of the three lengths) and Cancel Backup beside it
   while a backup runs, or Resume while paused; Restore Files… and Copy as restic Command (below); the last and next
-  backup; and
+  backup; the repository's size, once measured; and
   any iCloud files skipped); **Folders** (the name, folders, drives and exclusions; drag folders and drives from
   Finder into the Folders list or the exclusions list, and press Delete to remove the selected ones). The Folders list
   keeps three rules (`FolderDrop`, paths compared by whole components and by where a link leads): a folder inside one
@@ -758,8 +758,9 @@ time: "Setup not finished", then "Stopped", then "New recovery kit needed" (`Pla
   plan's state only ("Up to date", "Backing up — 42%", "Paused", "Backup failed", "Stopped", "Needs attention",
   "Waiting for a new recovery kit", "No backup yet") and the menu's reason under it, coloured only when the plan
   itself needs attention; then the times, only in the Last backup and Next backup rows ("Today at 17:10", "Tomorrow
-  at 09:00"); and Back Up Now, Pause while a backup runs, Resume while paused and Restore Files…, enabled as the menu's
-  items are and asking the agent the same way (`MenuPresentation.overview`, `AgentActions`). They sit under the
+  at 09:00"), with the repository's size and its age once measured ("257 GB, measured 2 weeks ago"; it is measured only
+  after a prune and when a repository is adopted); and Back Up Now, Pause while a backup runs, Resume while paused and
+  Restore Files…, enabled as the menu's items are and asking the agent the same way (`MenuPresentation.overview`, `AgentActions`). They sit under the
   headline: Back Up Now, the most likely action, in the prominent style at the trailing end with Pause or Resume
   beside it, and Restore Files…, a different task, at the leading end (HIG Buttons). There is no Save bar here, since
   nothing on the page is edited, unless a sheet left edits waiting (History likewise). After a backup that
@@ -1028,11 +1029,15 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
 - **A section per plan**, headed by the plan's name. Its status item has the status as its title ("Backed up at
   14:16", "Backing up", "Paused", "Backup failed at 14:16", "Stopped") and a symbol for the state: a tick once backed
   up, a dashed circle before the first backup, an up arrow while backing up, a pause mark, or the warning or error
-  symbol. Under the title, one short detail and the destination: bytes done of the total and time left while backing
-  up, "Resumes by itself at 15:20", the next run, or the first thing that needs attention ("Skipped while on
-  battery (+1 more)"); then "B2 · my-backups · 486 GB, 3 days ago". A plan whose name already says where it backs
-  up (the name setup gave it, such as "restic · sftp" for an SFTP repository, or the line's own words, ignoring case
-  and spacing) shows only the size there, not its place again. A menu line is never restic's raw error: a failure from
+  symbol. Under the title, up to two lines. The first is one short detail: a running backup's progress ("Checked 63 of
+  268 GB · 1.2 GB new so far · ~4 min"), "Resumes by itself at 15:20", the next run, or the first thing that needs
+  attention ("Skipped while on battery (+1 more)"). The second is the destination, "B2 · my-backups", left out when
+  the plan's name already says where it backs up (the name setup gave it, such as "restic · sftp" for an SFTP
+  repository, or the line's own words, ignoring case and spacing). While the title says nothing about the last backup
+  (backing up, paused, finishing before an update, stopped, failed, or no successful backup in N days) the second line
+  is "Last backed up at 10:16" ("yesterday at 09:05", "9 Nov at 09:05") instead, or "No backup yet": the newest backup
+  that saved a snapshot, including one that couldn't read a few files. The repository's size is in the plan's Overview,
+  not here. A menu line is never restic's raw error: a failure from
   restic, a stop's reason or a retry's cause is the item's tooltip and the plan's Overview, one click away (choosing
   the status opens the plan in the main window); Restorey's own short reasons ("Wrong password") do show. A running backup
   has a progress bar under the status, across the menu's width. On a plan's first backup restic counts the files
@@ -1040,7 +1045,12 @@ own menus do: section headers (`NSMenuItem.sectionHeader(title:)`, macOS 14), a 
   100% long before the backup is. Until restic reports the count as finished (`verbose_status` `scan_finished`), the
   bar has no end and the detail reads "Checking for changes… 412,000 files so far", with no percentage and no time
   left (also under "Finishing the current backup before updating" while the agent updates). After that come the bar
-  and "1.2 of 365 GB · ~6 min". If restic never reports it, the checking line stays until the backup ends. Every
+  and "Checked 1.2 of 365 GB · 300 MB new so far · ~6 min": how much of the plan restic has looked at, unchanged files
+  included; the compressed, encrypted data the backup has added to the repository, files and folder listings
+  (`BiggestAdditionsCollector.bytesAdded`, sent as `BackupStatus.bytesAdded`; "nothing new so far" while it is none,
+  and left out when the background process is older than the app); and the time left. A file counts as new when restic
+  finishes it, so one very large file shows nothing until it is done. The Overview and setup's Done step show the same
+  line. If restic never reports it, the checking line stays until the backup ends. Every
   backup after a complete one skips that count (`--no-scan`): it is a second walk of every folder whose only product
   is the totals, and what the last complete backup held is close enough (`PlanRunHistory.completeBackup`,
   `BackupStatus.estimated`). The bar, the percentage and the time left then show from the start, measured against
@@ -1131,7 +1141,7 @@ The agent's plan runner (`RestoreyCore/Sources/AgentCore/PlanRunner.swift`, the 
    stored and other providers may charge for (the Retention tab says which). History shows which part a check
    read back. A successful prune is followed by `restic stats --mode raw-data`,
    whose total (the stored size of the data the snapshots use, a little under what the provider counts,
-   which includes unused packs and indexes) is the repository size the menu shows with its age. Each is its
+   which includes unused packs and indexes) is the repository size the plan's Overview shows with its age. Each is its
    own run with its own log; a failed `check` raises its own alert and never turns the backup into a
    failure, and a failed `stats` raises none and keeps the size measured before (the reason goes to the
    agent log).

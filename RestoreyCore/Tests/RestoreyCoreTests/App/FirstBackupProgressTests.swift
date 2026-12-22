@@ -73,10 +73,10 @@ import Testing
     @Test func runningShowsThePercentageAndTheMenusDetail() {
         let backup = BackupStatus(
             percentDone: 0.384, totalBytes: 505_000_000_000, bytesDone: 191_000_000_000, secondsRemaining: 21_600,
-            scanFinished: true)
+            scanFinished: true, bytesAdded: 150_000_000_000)
         let progress = Self.make(Self.status(.running(backup, retrying: nil)))
         #expect(progress.title == "Backing up — 38%")
-        #expect(progress.detail == "191 of 505 GB · ~6 h")
+        #expect(progress.detail == "Checked 191 of 505 GB · 150 GB new so far · ~6 h")
         #expect(progress.fraction == 0.384)
     }
 

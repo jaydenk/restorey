@@ -84,7 +84,7 @@ public struct MenuBanner: Sendable, Equatable {
 }
 
 /// One plan in the menu: its name (the section header), status, an optional detail and progress bar, and where it
-/// backs up to.
+/// backs up to or when it last did.
 public struct PlanLine: Sendable, Equatable {
     public var id: UUID
     public var name: String
@@ -99,8 +99,10 @@ public struct PlanLine: Sendable, Equatable {
     /// A backup is running but restic is still counting what there is to back up, so there is no fraction to show:
     /// the menu draws a bar with no end (Task 16e). Never set together with `progress`.
     public var isChecking: Bool
-    /// "B2 · my-backups · 486 GB, 3 days ago". Only its new part ("486 GB, 3 days ago") when the plan is named after
-    /// its repository, as setup names a new one; nil when that leaves nothing (audit P3).
+    /// The menu's last line. "B2 · my-backups" where the status says when the last backup was, and nil when the plan is
+    /// named after its repository, as setup names a new one (audit P3). Where the status says nothing of the last backup
+    /// (running, paused, stopped, failed), "Last backed up at 10:16" or "No backup yet" in its place (design of 22 Dec
+    /// 2026).
     public var destination: String?
     public var severity: Severity?
     /// A button under the line ("Show details…" after a failed backup).
@@ -439,7 +441,7 @@ public enum MenuPresentation {
     ) -> PlanLine {
         let plan = status.plan
         var line = PlanLine(
-            id: plan.id, name: plan.name, status: "", destination: destination(status, format),
+            id: plan.id, name: plan.name, status: "", destination: lastLine(status, format),
             hasBackup: status.lastBackup != nil)
         switch status.phase {
         case .running(let progress, let retrying):
@@ -479,6 +481,8 @@ public enum MenuPresentation {
         return line
     }
 
+    /// "Checked 63 of 268 GB · 1.2 GB new so far · ~4 min": how much of the plan restic has looked at, unchanged files
+    /// included; what the backup has added to the repository; and the time left.
     private static func runningDetail(_ progress: BackupStatus?, _ format: TextContext) -> String? {
         guard let progress else { return nil }
         guard progress.scanFinished else {
@@ -486,8 +490,11 @@ public enum MenuPresentation {
         }
         var parts: [String] = []
         if progress.totalBytes > 0 {
-            parts.append(DisplayFormat.progress(done: progress.bytesDone, of: progress.totalBytes, locale: format.locale))
+            let checked = DisplayFormat.progress(done: progress.bytesDone, of: progress.totalBytes, locale: format.locale)
+            parts.append("Checked \(checked)")
         }
+        // Nil from an agent older than the app.
+        if let added = progress.bytesAdded { parts.append(DisplayFormat.newSoFar(bytes: added, locale: format.locale)) }
         if let seconds = progress.secondsRemaining { parts.append(DisplayFormat.remaining(seconds: seconds)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -595,13 +602,24 @@ public enum MenuPresentation {
         return facts
     }
 
-    // MARK: Destination
+    // MARK: The last line
 
-    /// "B2 · my-backups · 486 GB, 3 days ago": the size only once it has been measured. A plan whose name already says
-    /// where it backs up has it in the section header, so the line keeps only what is new, the size, or is left out
-    /// (audit P3). That is a name setup gave it (`StorageForm.planName`: "restic · sftp" for what this line calls
+    /// Where the plan backs up to, or, where its status line doesn't say when the last backup was, that instead (design
+    /// of 22 Dec 2026).
+    private static func lastLine(_ status: PlanStatus, _ format: TextContext) -> String? {
+        let statusHasLastBackup = switch status.phase {
+        case .running, .paused, .stopped: false
+        // The alerts `settled` puts in the status line, in place of "Backed up at …".
+        case .idle, .skipped: !status.alerts.contains(.backupFailed) && !status.alerts.contains(.noRecentSuccess)
+        }
+        if statusHasLastBackup { return destination(status) }
+        return status.lastBackup.map { "Last backed up \(format.when($0.endedAt))" } ?? "No backup yet"
+    }
+
+    /// "B2 · my-backups". A plan whose name already says where it backs up has it in the section header, so the line is
+    /// left out (audit P3). That is a name setup gave it (`StorageForm.planName`: "restic · sftp" for what this line calls
     /// "SFTP") or one that reads as this line's place, compared as a person reads them: case, accents and spacing aside.
-    private static func destination(_ status: PlanStatus, _ format: TextContext) -> String? {
+    private static func destination(_ status: PlanStatus) -> String? {
         let place: String
         switch status.plan.repository {
         case .s3(let location):
@@ -609,13 +627,8 @@ public enum MenuPresentation {
         case .raw(let repository, _):
             place = rawDestination(repository)
         }
-        let size = status.repositorySize.map { size in
-            let age = DisplayFormat.age(of: size.measuredAt, now: format.now, calendar: format.calendar, locale: format.locale)
-            return "\(DisplayFormat.size(size.bytes, locale: format.locale)), \(age)"
-        }
         let named = [place, StorageForm.planName(for: status.plan.repository)].contains { readsTheSame($0, status.plan.name) }
-        let parts = (named ? [] : [place]) + [size].compactMap(\.self)
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return named ? nil : place
     }
 
     private static func readsTheSame(_ a: String, _ b: String) -> Bool {
@@ -648,7 +661,7 @@ public enum MenuPresentation {
         let lines = running.map { plan -> PlanLine in
             var line = PlanLine(
                 id: plan.plan.id, name: plan.plan.name,
-                status: "Finishing the current backup before updating", destination: destination(plan, format),
+                status: "Finishing the current backup before updating", destination: lastLine(plan, format),
                 isRunning: true, hasBackup: plan.lastBackup != nil)
             // Time left means nothing until restic has finished counting (Task 16e).
             if case .running(let progress?, _) = plan.phase, progress.scanFinished, let seconds = progress.secondsRemaining {
@@ -774,7 +787,7 @@ public struct PlanOverview: Sendable, Equatable {
         }
     }
 
-    /// One of the two time rows: the value reads after its label ("Last backup: Today at 17:10").
+    /// A labelled row: the value reads after its label ("Last backup: Today at 17:10").
     public struct Row: Sendable, Equatable {
         public var value: String
         public var detail: String?
@@ -831,6 +844,9 @@ public struct PlanOverview: Sendable, Equatable {
     /// repository (`BiggestAdditionsText.overviewThreshold`), and, like the cloud-only note, while that backup is the one
     /// the row shows (not after a failure). Information only.
     public var biggestAdditions: BiggestAdditionsSummary?
+    /// The repository's size and how long ago it was measured ("257 GB, measured 2 weeks ago"); nil before the first
+    /// measurement. It is measured only after a prune and when a repository is adopted, hence the age.
+    public var repositorySize: Row?
     /// When the next backup is due, or when a pause ends; nil while one runs, while the plan is stopped or waits for
     /// a new kit, or when nothing is due.
     public var nextBackup: Row?
@@ -856,7 +872,7 @@ extension MenuPresentation {
             headline: "", reason: nil, progress: nil, severity: nil, isPaused: false,
             lastBackup: lastBackupRow(plan, format), cloudOnlyNote: cloudOnlyNote(plan, locale: locale),
             earlierRemovalNote: earlierRemovalNote(plan), tidyHeldBackNote: plan.tidyHeldBack,
-            biggestAdditions: biggestAdditions(plan, locale: locale),
+            biggestAdditions: biggestAdditions(plan, locale: locale), repositorySize: repositorySizeRow(plan, format),
             nextBackup: nextBackupRow(plan, format), buttons: [])
         if let line = content.plans.first(where: { $0.id == planID }) {
             headline(plan, line, format, into: &overview)
@@ -970,6 +986,13 @@ extension MenuPresentation {
             break
         }
         return "Couldn’t remove the earlier snapshots you chose: \(reason)\(retry)"
+    }
+
+    private static func repositorySizeRow(_ plan: PlanStatus, _ format: TextContext) -> PlanOverview.Row? {
+        plan.repositorySize.map { size in
+            let age = DisplayFormat.age(of: size.measuredAt, now: format.now, calendar: format.calendar, locale: format.locale)
+            return .init(value: "\(DisplayFormat.size(size.bytes, locale: format.locale)), measured \(age)", detail: nil)
+        }
     }
 
     private static func nextBackupRow(_ plan: PlanStatus, _ format: TextContext) -> PlanOverview.Row? {

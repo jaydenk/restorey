@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Plans → Overview (Task 14c, owner 15 Nov 2026; layout ruling R1; Task 17c): the plan's state with the
 /// menu's reason and the menu's Back Up Now, Pause, Resume and Restore Files… for it, and Copy as restic Command (release
-/// design), then its last and next backup. The words and which
+/// design), then its last and next backup and the repository's size. The words and which
 /// buttons are enabled are `MenuPresentation.overview`'s, from the same inputs as the menu, so it follows the agent
 /// live, progress included.
 struct PlanOverviewTab: View {
@@ -52,6 +52,7 @@ struct PlanOverviewTab: View {
             Section {
                 if let last = overview.lastBackup { row("Last backup", last) }
                 if let next = overview.nextBackup { row("Next backup", next) }
+                if let size = overview.repositorySize { row("Repository size", size) }
                 if let additions = overview.biggestAdditions {
                     LabeledContent {
                         Button("Show…") { showingAdditions = true }

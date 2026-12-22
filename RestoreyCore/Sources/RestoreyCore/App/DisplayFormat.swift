@@ -38,6 +38,11 @@ public enum DisplayFormat {
         return "\(doneText) of \(number(total / unit.size, locale: locale)) \(unit.name)"
     }
 
+    /// "1.2 GB new so far", or "nothing new so far": what a running backup has added to the repository.
+    public static func newSoFar(bytes: Int64, locale: Locale) -> String {
+        "\(bytes > 0 ? size(bytes, locale: locale) : "nothing") new so far"
+    }
+
     /// "Checking for changes… 412,000 files so far": what a backup says while restic is still counting what there is
     /// to back up (Task 16e). `filesDone` is the files restic has looked at; none yet, no count.
     public static func checkingForChanges(filesDone: Int, locale: Locale) -> String {

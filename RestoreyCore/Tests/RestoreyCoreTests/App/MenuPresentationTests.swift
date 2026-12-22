@@ -84,7 +84,7 @@ struct MenuPresentationTests {
         #expect(line.name == "MacBook")
         #expect(line.status == "Backed up at 14:16")
         #expect(line.detail == "Next 15:16")
-        #expect(line.destination == "B2 · my-backups · 486 GB, 3 days ago")
+        #expect(line.destination == "B2 · my-backups", "the repository's size is the Overview's")
         #expect(line.progress == nil)
         #expect(line.severity == nil)
         #expect(!line.isPaused)
@@ -94,9 +94,86 @@ struct MenuPresentationTests {
             plans: [PlanChoice(id: plan.id, name: "MacBook", canBackUp: true, canPause: false, canResume: false, canRestore: true)]))
     }
 
-    @Test func destinationHasNoSizeBeforeTheFirstMeasurement() {
+    @Test func destinationIsTheSameBeforeTheFirstMeasurement() {
         let content = Self.make(Self.status([Self.line(Self.plan())]))
         #expect(content.plans[0].destination == "B2 · my-backups")
+    }
+
+    // MARK: The third line
+
+    /// Design of 22 Dec 2026: where the status line says when the last backup was, the third line is the destination,
+    /// or nothing when the plan's name says it.
+    @Test func theThirdLineIsTheDestinationWhereTheStatusHasTheLastBackup() {
+        let plan = Self.plan(), named = Self.plan("B2 · my-backups")
+        for phase in [PlanPhase.idle, .skipped(.onBattery)] {
+            let lines = Self.make(Self.status([Self.line(plan, phase: phase), Self.line(named, phase: phase)])).plans
+            #expect(lines.map(\.status) == ["Backed up at 14:16", "Backed up at 14:16"], "\(phase)")
+            #expect(lines.map(\.destination) == ["B2 · my-backups", nil], "\(phase)")
+        }
+        #expect(Self.make(Self.status([Self.restoring(Self.line(plan))])).plans[0].destination == "B2 · my-backups")
+    }
+
+    private static let unsettledPhases: [PlanPhase] = [
+        .running(nil, retrying: nil),
+        .running(BackupStatus(percentDone: 0.1, totalBytes: 10, bytesDone: 1, scanFinished: true), retrying: "no route to host"),
+        .paused(until: at(15, 20)),
+        .stopped(reason: "The repository was not found"),
+    ]
+
+    /// Running, paused and stopped: the status says nothing about the last backup, so the third line does, in place of
+    /// the destination.
+    @Test(arguments: unsettledPhases)
+    func theThirdLineIsTheLastBackupWhereTheStatusHasNone(phase: PlanPhase) {
+        let plan = Self.plan()
+        let size = RepositorySize(bytes: 486_000_000_000, measuredAt: Self.at(14, 20, daysAgo: 3))
+        func third(_ backedUpAt: Date?) -> String? {
+            Self.make(Self.status([Self.line(plan, phase: phase, backedUpAt: backedUpAt, size: size)])).plans[0].destination
+        }
+        #expect(third(Self.at(10, 16)) == "Last backed up at 10:16")
+        #expect(third(Self.at(9, 5, daysAgo: 1)) == "Last backed up yesterday at 09:05")
+        #expect(third(Self.at(9, 5, daysAgo: 3)) == "Last backed up 9 Nov at 09:05")
+        #expect(third(nil) == "No backup yet")
+    }
+
+    /// A failure, whatever the phase since, and a plan with no recent success: neither status has the last good backup.
+    @Test func theThirdLineIsTheLastBackupAfterAFailure() {
+        let plan = Self.plan()
+        let failed = Self.record(plan, .wrongPassword, at: Self.at(14, 16))
+        for phase in [PlanPhase.idle, .skipped(.onBattery), .stopped(reason: "Wrong password")] {
+            for alert in [AlertCondition.backupFailed, .noRecentSuccess] {
+                func third(_ backedUpAt: Date?) -> String? {
+                    Self.make(Self.status([Self.line(plan, phase: phase, backedUpAt: backedUpAt, last: failed, alerts: [alert])]))
+                        .plans[0].destination
+                }
+                #expect(third(Self.at(9, 5, daysAgo: 1)) == "Last backed up yesterday at 09:05", "\(phase) \(alert)")
+                #expect(third(nil) == "No backup yet", "\(phase) \(alert)")
+            }
+        }
+    }
+
+    /// "Last backed up" is `lastBackup`: one that couldn't read a few files counts; an interrupted run since doesn't.
+    @Test func theLastBackupIsOneThatSavedASnapshot() {
+        let plan = Self.plan()
+        let interrupted = Self.record(plan, .interrupted, at: Self.at(13, 0))
+        let content = Self.make(Self.status([Self.line(
+            plan, phase: .running(nil, retrying: nil), backedUpAt: Self.at(10, 16), outcome: .warning(unreadable: 3),
+            last: interrupted)]))
+        #expect(content.plans[0].destination == "Last backed up at 10:16")
+    }
+
+    /// The menu's subtitle, its VoiceOver label and Copy Diagnostics all carry the new lines.
+    @Test func theMenuItemReadsTheNewLines() {
+        let progress = BackupStatus(
+            percentDone: 0.23, totalBytes: 268_000_000_000, bytesDone: 63_000_000_000, secondsRemaining: 240,
+            scanFinished: true, bytesAdded: 1_200_000_000)
+        let content = Self.make(Self.status([
+            Self.line(Self.plan(), phase: .running(progress, retrying: nil), backedUpAt: Self.at(10, 16)),
+        ]))
+        let item = MenuLayout.statusItem(content.plans[0])
+        #expect(item.title == "Backing up")
+        #expect(item.subtitle == "Checked 63 of 268 GB · 1.2 GB new so far · ~4 min\nLast backed up at 10:16")
+        #expect(item.accessibilityLabel
+            == "MacBook, Backing up, Checked 63 of 268 GB · 1.2 GB new so far · ~4 min, Last backed up at 10:16")
     }
 
     @Test func destinationOfOtherRepositories() {
@@ -192,7 +269,7 @@ struct MenuPresentationTests {
         #expect(content.icon == .backingUp)
         #expect(content.plans[1].status == "Backing up")
         #expect(content.plans[1].progress == 0.42)
-        #expect(content.plans[1].detail == "1.2 of 2.9 GB · ~6 min")
+        #expect(content.plans[1].detail == "Checked 1.2 of 2.9 GB · ~6 min")
         #expect(content.plans[0].status == "Backed up at 14:16")
         #expect(content.plans[0].progress == nil)
         #expect(content.actions.perPlanSubmenus)
@@ -291,9 +368,32 @@ struct MenuPresentationTests {
         let line = Self.make(Self.status([Self.line(plan, phase: .running(done, retrying: nil))])).plans[0]
         #expect(!line.isChecking)
         #expect(line.progress == 1)
-        #expect(line.detail == "1.2 of 365 GB · ~6 min")
+        #expect(line.detail == "Checked 1.2 of 365 GB · ~6 min")
         #expect(MenuLayout.rows(Self.make(Self.status([Self.line(plan, phase: .running(done, retrying: nil))])), developer: false)
             .contains(.progress(planID: plan.id, name: line.name, fraction: 1)))
+    }
+
+    /// Design of 22 Dec 2026: how much restic has looked at, what the backup has added, and the time left.
+    @Test func theRunningLineSaysWhatIsCheckedAndWhatIsNew() {
+        let plan = Self.plan()
+        func detail(_ added: Int64?, seconds: Int? = 240, retrying: String? = nil) -> String? {
+            let progress = BackupStatus(
+                percentDone: 0.23, totalBytes: 268_000_000_000, bytesDone: 63_000_000_000, secondsRemaining: seconds,
+                scanFinished: true, bytesAdded: added)
+            return Self.make(Self.status([Self.line(plan, phase: .running(progress, retrying: retrying))])).plans[0].menuDetail
+        }
+        #expect(detail(1_200_000_000) == "Checked 63 of 268 GB · 1.2 GB new so far · ~4 min")
+        #expect(detail(0) == "Checked 63 of 268 GB · nothing new so far · ~4 min")
+        #expect(detail(nil) == "Checked 63 of 268 GB · ~4 min", "an agent older than the app sends none")
+        #expect(detail(1_200_000_000, seconds: nil) == "Checked 63 of 268 GB · 1.2 GB new so far")
+        #expect(detail(1_200_000_000, retrying: "no route to host") == "Retrying after a problem")
+    }
+
+    /// While restic is still counting, what is new isn't said.
+    @Test func theCheckingLineIsUnchangedByWhatIsNew() {
+        let counting = BackupStatus(filesDone: 412_000, totalBytes: 9, bytesDone: 9, bytesAdded: 1_200_000_000)
+        let line = Self.make(Self.status([Self.line(Self.plan(), phase: .running(counting, retrying: nil))])).plans[0]
+        #expect(line.menuDetail == "Checking for changes… 412,000 files so far")
     }
 
     /// A restic that never reports the count (an older agent, or a future restic) keeps "Checking for changes…" up,
@@ -636,6 +736,9 @@ struct MenuPresentationTests {
         #expect(content.plans[0].name == "MacBook")
         #expect(content.plans[0].status == "Finishing the current backup before updating")
         #expect(content.plans[0].detail == "~2 min left")
+        #expect(content.plans[0].destination == "Last backed up at 14:16")
+        let first = Self.status([Self.line(plan, phase: .running(progress, retrying: nil), backedUpAt: nil)])
+        #expect(Self.make(first, health: .updating).plans[0].destination == "No backup yet")
         #expect(content.actions == MenuActions(backUpNow: false, pause: false, resume: false, perPlanSubmenus: false))
     }
 
@@ -932,9 +1035,9 @@ struct MenuPresentationTests {
         let named = Self.plan("B2 · my-backups")
         #expect(Self.make(Self.status([Self.line(named)])).plans[0].destination == nil)
         let size = RepositorySize(bytes: 486_000_000_000, measuredAt: Self.at(14, 20, daysAgo: 3))
-        #expect(Self.make(Self.status([Self.line(named, size: size)])).plans[0].destination == "486 GB, 3 days ago")
+        #expect(Self.make(Self.status([Self.line(named, size: size)])).plans[0].destination == nil)
         #expect(Self.make(Self.status([Self.line(Self.plan("MacBook"), size: size)])).plans[0].destination
-            == "B2 · my-backups · 486 GB, 3 days ago")
+            == "B2 · my-backups")
     }
 
     /// Review minor 3: setup names a networked raw repository "restic · sftp" while the line says "SFTP"; either name

@@ -93,6 +93,20 @@ struct ScanFinishedTests {
         #expect(try JSONDecoder().decode(BackupStatus.self, from: Data(old.utf8)).scanFinished == false)
     }
 
+    /// Design of 22 Dec 2026: what the backup has added so far, which an agent from before it doesn't send.
+    @Test func aStatusCarriesWhatIsNewThroughTheAgentsWireFormat() throws {
+        for added: Int64 in [0, 1_200_000_000] {
+            let status = BackupStatus(percentDone: 0.5, totalBytes: 10, bytesDone: 5, scanFinished: true, bytesAdded: added)
+            let data = try JSONEncoder().encode(status)
+            #expect(try JSONDecoder().decode(BackupStatus.self, from: data) == status)
+        }
+        let old = #"{"percentDone":0.5,"totalFiles":2,"filesDone":1,"totalBytes":10,"bytesDone":5,"errorCount":0,"currentFiles":[],"scanFinished":true}"#
+        #expect(try JSONDecoder().decode(BackupStatus.self, from: Data(old.utf8)).bytesAdded == nil)
+        // Totals worked out from the last backup (`--no-scan`) leave it as it is.
+        let status = BackupStatus(filesDone: 1, bytesDone: 5, bytesAdded: 3)
+        #expect(status.estimated(against: BackupSize(files: 2, bytes: 10), elapsed: 1).bytesAdded == 3)
+    }
+
     /// Under the vendored restic: a small backup of a temporary tree into a temporary repository reports the scan as
     /// finished, before its summary, and the line is the one the reader expects.
     @Test(.runsRestic) func realResticReportsTheScanFinishingBeforeTheSummary() async throws {

@@ -147,6 +147,10 @@ public final class BiggestAdditionsCollector: Sendable {
         return overflow ? .max : added
     }
 
+    /// What the backup has added to the repository so far: files and folder listings. It only grows, and at the end is
+    /// `result()`'s two totals together. Safe from any thread.
+    public var bytesAdded: Int64 { state.withLock { Self.adding($0.listings, to: $0.total) } }
+
     /// What was collected; nil when restic printed no verbose line at all (it wasn't asked to, or is a version that
     /// doesn't). A backup that made a snapshot always prints some: the folders that changed, and the scan's end.
     public func result() -> BiggestAdditions? {
