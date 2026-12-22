@@ -80,7 +80,7 @@ xcrun() {
     log) printf '{"logFormatVersion":1,"jobId":"%s","status":"%s","issues":null}' "$3" "$STUB_VERDICT" >"${!#}" ;;
   esac
 }
-# Two waits must fit the workflow's 90-minute job beside the tests and the archive (release.yml).
+# Two waits must fit the workflow's 105-minute job beside the tests and the archive (release.yml).
 expect 0 "waits up to 25 minutes" "the app's zip is notarised, and the wait is said to be 25 minutes" \
   notarise "$WORK/Restorey-app-for-notary.zip" "-app"
 expect 0 "--wait --timeout 25m " "notarytool is told to wait 25 minutes" cat "$WORK/submit-arguments"

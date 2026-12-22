@@ -44,8 +44,9 @@ scripts/test-ci-watchdog.sh
 test_log=build/swift-test.log
 step "Test RestoreyCore" "$test_log"
 # Keep the log, and on failure repeat the failing expectations: a long run buries them. pipefail makes the
-# pipeline's status swift test's, so tee can't hide a failure.
-if ! swift test --package-path RestoreyCore 2>&1 | tee "$test_log"; then
+# pipeline's status swift test's, so tee can't hide a failure. swift test holds its output back when it is piped, and one
+# stopped by the watchdog would lose the name of the test that hung; NSUnbufferedIO makes it write each line at once.
+if ! NSUnbufferedIO=YES swift test --package-path RestoreyCore 2>&1 | tee "$test_log"; then
   echo "error: RestoreyCore tests failed (full log: $test_log). Failing expectations:" >&2
   grep -E "Expectation failed|Issue recorded|recorded an issue" "$test_log" >&2 || true
   exit 1
@@ -55,7 +56,7 @@ fi
 # so they would stall other tests beside them (README: "Building from source"). Skipped in the run above.
 starvation_log=build/starvation-tests.log
 step "Test deadlines under GCD starvation (alone)" "$starvation_log"
-RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
+NSUnbufferedIO=YES RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
   --filter GlobalQueueStarvationTests 2>&1 | tee "$starvation_log"
 # A skipped suite or a filter that matches nothing would also exit 0: require both tests to have passed.
 if [[ $(grep -cE "Test [A-Za-z]+WhileGlobalQueuesAreStarved\(\) passed" "$starvation_log") -ne 2 ]]; then
@@ -69,7 +70,7 @@ fi
 # the suite, where they made a deadline test started with them miss its limit (PR 16).
 timing_log=build/timing-tests.log
 step "Test the backup tree's speed limits and the process storm (alone)" "$timing_log"
-RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
+NSUnbufferedIO=YES RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
   --filter "aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly|manyRunsThatExitAtOnceAllReturn" 2>&1 | tee "$timing_log"
 # A skipped test or a filter that matches nothing would also exit 0: require it to have run and passed.
 if ! grep -q "BACKUP-TREE-TIMINGS judged" "$timing_log" ||

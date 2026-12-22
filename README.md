@@ -278,16 +278,21 @@ against its published SHA-256).
    ```
 
    A run still going after 38 minutes is taken to be hung (healthy ones take 24 to 27 on GitHub's runner). A watchdog
-   (`scripts/lib/ci-watchdog.sh`) then writes where it was stuck to `build/hang/`, stops everything the script started
-   and makes it exit with status 124. `build/hang/` holds:
+   (`scripts/lib/ci-watchdog.sh`) then writes where it was stuck to `build/hang/`, stops the script's processes (its
+   children, theirs and so on) and makes it exit with status 124. A process whose own parent has already ended can't be
+   told apart from any other, so it is left running; if the script is still waiting for one, the script itself is killed
+   (status 137). `build/hang/` holds:
 
    - `summary.txt`: the step, how long it had run, the load average and the free memory;
    - `processes.txt`: the processes the script had running;
+   - `all-processes.txt`: every process on the Mac, to find one that has lost its parent. It includes other apps'
+     command lines, so read it before you share it; it stays in `build/`, which git ignores;
    - `sample-<pid>-<name>.txt`: what each thread was doing, for up to eight test, build and restic processes;
    - `last-lines-<log>`: the last 200 lines of the step's log.
 
-   When a run on GitHub fails, that folder and the logs in `build/` are kept for 14 days as the run's `ci-logs`
-   artefact. On a slower Mac, set a longer limit in seconds:
+   When the CI workflow fails on GitHub, that folder and the logs in `build/` are kept for 14 days as the run's
+   `ci-logs` artefact; the Release workflow keeps them for 7, in `release-logs`. On a slower Mac, set a longer
+   limit in seconds:
 
    ```sh
    RESTOREY_CI_DEADLINE_SECONDS=5400 scripts/ci.sh
