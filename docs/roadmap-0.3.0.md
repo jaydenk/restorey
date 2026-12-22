@@ -35,11 +35,11 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
 6. **Live checks owed since 0.1** that need the owner at the Mac: a restart during a backup, a wake catch-up after
    real sleep, the Network pane.
 
+7. **A per-plan "Back up automatically" switch.** A plan's schedule can only be an interval; there is no way to stop
+   one plan backing up without removing it. The owner needed this on 16 Dec 2026 and agreed to it on 22 Dec 2026.
+
 ## Proposed, not yet agreed
 
-- **A per-plan "Back up automatically" switch.** A plan's schedule can only be an interval; there is no way to stop
-  one plan backing up without removing it. The owner needed this on 16 Dec 2026. Claude recommended adding it to
-  0.3.0; the owner has not said yes to it specifically.
 - **The Folders tab's count of marked items** still asks Spotlight and loses its count on a time-out, and Spotlight
   does not index every mark. Small; fix or drop the count.
 
@@ -54,5 +54,5 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
 
 1. Item 3's watchdog first, since every later change depends on CI being trustworthy.
 2. Items 1 and 2, which are small and independent.
-3. Items 4 and 5.
+3. Items 4, 5 and 7.
 4. Item 6 with the owner, then cut the release.

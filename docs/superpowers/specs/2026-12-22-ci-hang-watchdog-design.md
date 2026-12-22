@@ -1,6 +1,6 @@
 # A watchdog for hung CI runs: design
 
-22 Dec 2026. **Status: proposed, awaiting the owner's approval.** Roadmap: [0.3.0](../../roadmap-0.3.0.md), item 3.
+22 Dec 2026. **Status: approved by the owner on 22 Dec 2026.** Roadmap: [0.3.0](../../roadmap-0.3.0.md), item 3.
 
 ## Why
 
