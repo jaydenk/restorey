@@ -51,11 +51,15 @@ public struct BackupStatus: Codable, Sendable, Equatable {
     /// restic's own seconds since the backup started (`seconds_elapsed`), which the run log's five-minute lines go by
     /// (`BackupTimeline`). Nil when restic leaves it out (its first status can).
     public var secondsElapsed: Int?
+    /// What this backup has added to the repository so far, compressed and encrypted: files and folder listings
+    /// (`BiggestAdditionsCollector.bytesAdded`). Not part of restic's `status` message: the progress feed sets it. Nil
+    /// from an agent that predates it.
+    public var bytesAdded: Int64?
 
     public init(
         percentDone: Double = 0, totalFiles: Int = 0, filesDone: Int = 0, totalBytes: Int = 0,
         bytesDone: Int = 0, secondsRemaining: Int? = nil, errorCount: Int = 0, currentFiles: [String] = [],
-        scanFinished: Bool = false, secondsElapsed: Int? = nil
+        scanFinished: Bool = false, secondsElapsed: Int? = nil, bytesAdded: Int64? = nil
     ) {
         self.percentDone = percentDone
         self.totalFiles = totalFiles
@@ -67,14 +71,16 @@ public struct BackupStatus: Codable, Sendable, Equatable {
         self.currentFiles = currentFiles
         self.scanFinished = scanFinished
         self.secondsElapsed = secondsElapsed
+        self.bytesAdded = bytesAdded
     }
 
     private enum CodingKeys: String, CodingKey {
         case percentDone, totalFiles, filesDone, totalBytes, bytesDone, secondsRemaining, errorCount, currentFiles
-        case scanFinished, secondsElapsed
+        case scanFinished, secondsElapsed, bytesAdded
     }
 
-    /// Spelled out only so `scanFinished` and `secondsElapsed` may be missing: an agent from before them sends none.
+    /// Spelled out only so `scanFinished`, `secondsElapsed` and `bytesAdded` may be missing: an agent from before them
+    /// sends none.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -85,7 +91,8 @@ public struct BackupStatus: Codable, Sendable, Equatable {
             errorCount: try c.decode(Int.self, forKey: .errorCount),
             currentFiles: try c.decode([String].self, forKey: .currentFiles),
             scanFinished: try c.decodeIfPresent(Bool.self, forKey: .scanFinished) ?? false,
-            secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed))
+            secondsElapsed: try c.decodeIfPresent(Int.self, forKey: .secondsElapsed),
+            bytesAdded: try c.decodeIfPresent(Int64.self, forKey: .bytesAdded))
     }
 }
 

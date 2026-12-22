@@ -2191,6 +2191,40 @@ struct PlanRunnerTests {
         _ = try await run.value
     }
 
+    /// Design of 22 Dec 2026: each status carries what the backup has added so far, files and folder listings, as of
+    /// that status; nothing yet is 0, never missing.
+    @Test(.runsRestic) func whatIsNewReachesTheProgress() async throws {
+        let status = { (percent: Double) in
+            #"{"message_type":"status","percent_done":\#(percent),"total_files":2,"files_done":1,"total_bytes":10,"bytes_done":5}"#
+        }
+        let item = { (path: String, data: Int, listing: Int) in
+            #"{"message_type":"verbose_status","action":"new","item":"\#(path)","duration":0.1,"data_size":10,"data_size_in_repo":\#(data),"metadata_size":0,"metadata_size_in_repo":\#(listing),"total_files":0}"#
+        }
+        let summary = #"{"message_type":"summary","files_new":1,"files_changed":0,"files_unmodified":0,"data_added":1,"data_added_packed":1,"total_files_processed":1,"total_bytes_processed":1,"total_duration":1,"snapshot_id":"abc123"}"#
+        let stepped = try steppedBackupStub([
+            .out(status(0.1)), .out(item("/s/a", 700, 0)), .out(status(0.2)), .out(item("/s/", 0, 50)), .out(status(0.3)),
+            .out(summary),
+        ])
+        defer { stepped.finish() }
+
+        let f = try await RunnerFixture.make(executable: stepped.stub)
+        defer { f.remove() }
+        let run = Task { try await f.runner.runBackup(planID: f.planID, trigger: .scheduled) }
+
+        try await f.waitForPhase { $0.progress?.percentDone == 0.1 }
+        #expect(await f.status().phase.progress?.bytesAdded == 0)
+        stepped.go(1)
+        stepped.go(2)
+        try await f.waitForPhase { $0.progress?.percentDone == 0.2 }
+        #expect(await f.status().phase.progress?.bytesAdded == 700)
+        stepped.go(3)
+        stepped.go(4)
+        try await f.waitForPhase { $0.progress?.percentDone == 0.3 }
+        #expect(await f.status().phase.progress?.bytesAdded == 750)
+        stepped.go(5)
+        _ = try await run.value
+    }
+
     // MARK: Actions from the app
 
     @Test(.runsRestic) func backUpNowRunsInTheBackgroundAndIgnoresTheSchedule() async throws {

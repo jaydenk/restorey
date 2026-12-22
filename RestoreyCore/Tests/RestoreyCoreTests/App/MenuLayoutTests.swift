@@ -14,7 +14,7 @@ struct MenuLayoutTests {
     ) -> PlanLine {
         PlanLine(
             id: id, name: name, status: status, detail: menuDetail, menuDetail: menuDetail, progress: progress,
-            destination: "B2 · my-backups", action: action, isRunning: running, hasBackup: true)
+            lastLine: "B2 · my-backups", action: action, isRunning: running, hasBackup: true)
     }
 
     private static func choice(
@@ -218,7 +218,7 @@ struct MenuLayoutTests {
     @Test func pausedOffersResumeFirstAndNoPause() {
         let paused = PlanLine(
             id: Self.a, name: "MacBook", status: "Paused", detail: "Resumes by itself at 15:00",
-            menuDetail: "Resumes by itself at 15:00", destination: "B2 · my-backups", isPaused: true, hasBackup: true)
+            menuDetail: "Resumes by itself at 15:00", lastLine: "B2 · my-backups", isPaused: true, hasBackup: true)
         let content = MenuContent(
             icon: .paused, plans: [paused],
             actions: Self.actions([Self.choice(Self.a, "MacBook", pause: false, resume: true)]))
@@ -245,7 +245,7 @@ struct MenuLayoutTests {
             action: .addCheckInURL(Self.a), dismiss: .dismissOffMacNote(Self.a), planID: Self.a)
         let failed = PlanLine(
             id: Self.a, name: "MacBook", status: "Backup failed at 14:16", detail: "Fatal: unable to open config file",
-            destination: "B2 · my-backups", severity: .error, action: .showDetails(Self.a), hasBackup: true)
+            lastLine: "B2 · my-backups", severity: .error, action: .showDetails(Self.a), hasBackup: true)
         let content = MenuContent(
             icon: .error, banners: [fda, note], plans: [failed], actions: Self.actions([Self.choice(Self.a, "MacBook")]))
         let rows = MenuLayout.rows(content, developer: false)
@@ -323,7 +323,7 @@ struct MenuLayoutTests {
     /// The symbol follows the plan's state; the tooltip is the full detail only when the menu shows less of it.
     @Test func statusItemSymbolsAndTooltips() {
         func item(_ line: PlanLine) -> MenuItem { MenuLayout.statusItem(line) }
-        var line = PlanLine(id: Self.a, name: "MacBook", status: "No backup yet", destination: nil)
+        var line = PlanLine(id: Self.a, name: "MacBook", status: "No backup yet", lastLine: nil)
         #expect(item(line).symbol == .noBackup)
         #expect(item(line).subtitle == nil)
         #expect(item(line).accessibilityLabel == "MacBook, No backup yet")
@@ -422,7 +422,8 @@ struct MenuLayoutTests {
         let banner = MenuBanner(
             severity: .warning, title: "Notifications are off", detail: "Turn them on.", action: .turnOnNotifications)
         let line = PlanLine(
-            id: Self.a, name: "MacBook", status: "Backed up at 14:16", detail: "Next 15:16", destination: "B2 · my-backups")
+            id: Self.a, name: "MacBook", status: "Backed up at 14:16", detail: "Next 15:16", lastLine: "B2 · my-backups",
+            backsUpTo: "B2 · my-backups", repositorySize: "257 GB, measured 2 weeks ago")
         let text = Self.diagnostics.text(MenuContent(icon: .warning, banners: [banner], plans: [line]))
         #expect(text == """
             Restorey 0.1.0 (11)
@@ -430,7 +431,7 @@ struct MenuLayoutTests {
             restic cache: 38 GB
             macOS Version 27.2 (Build 27C60)
             Warning: Notifications are off. Turn them on.
-            MacBook: Backed up at 14:16 · Next 15:16 · B2 · my-backups
+            MacBook: Backed up at 14:16 · Next 15:16 · Backs up to B2 · my-backups · Repository size: 257 GB, measured 2 weeks ago
             """)
     }
 

@@ -141,11 +141,19 @@ final class StepLog: Sendable {
 /// With an `estimate` (the backup runs with `--no-scan`, `ResticContext.backupEstimate`) restic reports no totals and
 /// no such line: each status gets its totals, percentage and time left from the estimate instead
 /// (`BackupStatus.estimated`).
+///
+/// Each status is stamped with what `additions` has counted by then (`BackupStatus.bytesAdded`), on the drain thread as
+/// it is sent, so it goes with that status however late the state takes it.
 final class ProgressFeed: Sendable {
+    private let additions: BiggestAdditionsCollector?
     private let continuation: AsyncStream<ResticMessage>.Continuation
     private let consumer: Task<Void, Never>
 
-    init(state: AgentState, planID: UUID, redactor: Redactor, estimate: BackupSize? = nil) {
+    init(
+        state: AgentState, planID: UUID, redactor: Redactor, estimate: BackupSize? = nil,
+        additions: BiggestAdditionsCollector? = nil
+    ) {
+        self.additions = additions
         let (stream, continuation) = AsyncStream<ResticMessage>.makeStream()
         self.continuation = continuation
         let started = ContinuousClock.now
@@ -181,8 +189,9 @@ final class ProgressFeed: Sendable {
     /// Cheap and non-blocking: safe on the drain thread.
     func send(_ message: ResticMessage) {
         switch message {
-        case .status:
-            continuation.yield(message)
+        case .status(var status):
+            status.bytesAdded = additions?.bytesAdded
+            continuation.yield(.status(status))
         case .verboseStatus(let item?) where item.isScanFinished:
             continuation.yield(message)
         case .unparseable(let line) where line.localizedCaseInsensitiveContains("retrying"):

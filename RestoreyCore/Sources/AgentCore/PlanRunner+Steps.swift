@@ -107,10 +107,12 @@ extension PlanRunner {
         if let intent = handle?.attach(process) {
             await process.interrupt(intent, killAfter: deps.interruptGracePeriod)
         }
-        let feed = progress
-            ? ProgressFeed(state: deps.state, planID: plan.id, redactor: session.redactor, estimate: context.backupEstimate)
-            : nil
         let additions = op == .backup ? BiggestAdditionsCollector(sources: plan.sources) : nil
+        let feed = progress
+            ? ProgressFeed(
+                state: deps.state, planID: plan.id, redactor: session.redactor, estimate: context.backupEstimate,
+                additions: additions)
+            : nil
         let timeline = op == .backup ? BackupTimeline() : nil
         let filesRead = op == .backup ? FilesReadCollector(gate: deps.filesReadGate) : nil
         let restoreFeed = op.isRestore ? RestoreFeed(state: deps.state, planID: plan.id) : nil

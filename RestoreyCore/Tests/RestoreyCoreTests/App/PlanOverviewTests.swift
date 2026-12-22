@@ -104,6 +104,20 @@ struct PlanOverviewTests {
         #expect(Self.enabled(overview) == [.backUpNow: false, .pause: true, .cancel: true, .restoreFiles: true])
     }
 
+    /// Design of 22 Dec 2026: the repository's size is here, with its age, not in the menu.
+    @Test func theRepositorysSizeHasARowOnceMeasured() {
+        var plan = Self.status()
+        #expect(Self.overview(plan).repositorySize == nil, "not measured: no row")
+        plan.repositorySize = RepositorySize(bytes: 257_000_000_000, measuredAt: Self.at(14, 20, day: 1))
+        let row = PlanOverview.Row(value: "257 GB, measured 2 weeks ago", detail: nil)
+        #expect(Self.overview(plan).repositorySize == row)
+        // It is a fact about the repository, whatever the plan is doing.
+        for phase in [PlanPhase.running(nil, retrying: nil), .paused(until: Self.at(15, 0)), .stopped(reason: "x")] {
+            plan.phase = phase
+            #expect(Self.overview(plan).repositorySize == row, "\(phase)")
+        }
+    }
+
     @Test func aBackupStillBeingCountedHasNoPercentageOrFraction() {
         let progress = BackupStatus(percentDone: 1, totalFiles: 52_000, filesDone: 52_000, totalBytes: 9, bytesDone: 9)
         let overview = Self.overview(Self.status(phase: .running(progress, retrying: nil)))

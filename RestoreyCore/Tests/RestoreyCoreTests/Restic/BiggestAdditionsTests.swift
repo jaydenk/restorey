@@ -244,6 +244,30 @@ struct BiggestAdditionsTests {
             files: [], folders: [entry("/s/a", 300), entry("/s", 200)], totalBytesAdded: 0, listingsBytesAdded: 600))
     }
 
+    /// Design of 22 Dec 2026: the running total the app shows as "new so far".
+    @Test func theRunningTotalNeverDecreasesAndEndsAtTheFinalTotal() throws {
+        let collector = BiggestAdditionsCollector(sources: [Self.home])
+        #expect(collector.bytesAdded == 0)
+        var totals: [Int64] = [0]
+        for line in try Fixtures.lines("backup-verbose.ndjson") {
+            if ResticMessageParser.isUnchangedVerboseLine(Array(line.utf8)[...]) { continue }
+            collector.collect(ResticMessageParser.parse(line))
+            totals.append(collector.bytesAdded)
+        }
+        #expect(totals == totals.sorted())
+        #expect(Set(totals).count > 2, "it grows along the way, not only at the end")
+        let result = try #require(collector.result())
+        #expect(collector.bytesAdded == result.totalBytesAdded + (result.listingsBytesAdded ?? 0))
+        #expect(collector.bytesAdded == 1_120_737_213 + 121_578)
+    }
+
+    @Test func theRunningTotalIsHeldAtItsLimitRatherThanWrapping() {
+        let collector = BiggestAdditionsCollector(sources: ["/s"])
+        collector.collect(.verboseStatus(VerboseItem(action: "new", item: "/s/a", dataSizeInRepo: .max)))
+        collector.collect(.verboseStatus(VerboseItem(action: "new", item: "/s/", dataSizeInRepo: 0, metadataSizeInRepo: 5)))
+        #expect(collector.bytesAdded == .max)
+    }
+
     @Test func theTopTenDoesntDependOnArrivalOrder() throws {
         let items = (0..<40).map { VerboseItem(action: "new", item: "/s/f\($0)", dataSizeInRepo: Int64($0 % 7) * 100 + 1) }
         func run(_ order: [VerboseItem]) -> BiggestAdditions? {
