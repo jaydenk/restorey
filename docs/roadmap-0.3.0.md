@@ -37,6 +37,14 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
 
 7. **A per-plan "Back up automatically" switch.** A plan's schedule can only be an interval; there is no way to stop
    one plan backing up without removing it. The owner needed this on 16 Dec 2026 and agreed to it on 22 Dec 2026.
+8. **The menu's lines while a backup runs** (the owner, 22 Dec 2026, during the 0.2.0 walkthrough). "63 of 268 GB" is
+   what restic has looked at, not what is being uploaded: it becomes "Checked 63 of 268 GB · 1.2 GB new so far", from
+   a total the agent already keeps. The unlabelled "257 GB, 2 weeks ago" (the repository's size, measured only after
+   a prune) gives way to when the last complete backup ran.
+9. **Updating from inside the app, with Sparkle** (the owner, 22 Dec 2026). Finder will not replace the app while it
+   runs, so an update today means quitting first. Design:
+   [in-app updates](superpowers/specs/2026-12-22-in-app-updates-design.md), not yet approved. It may be large enough
+   to move to a release of its own; decided with the design in hand.
 
 ## Proposed, not yet agreed
 
@@ -54,5 +62,6 @@ The owner agreed not to design the skipping now, and to make 0.3.0 a small relea
 
 1. Item 3's watchdog first, since every later change depends on CI being trustworthy.
 2. Items 1 and 2, which are small and independent.
-3. Items 4, 5 and 7.
-4. Item 6 with the owner, then cut the release.
+3. Items 4, 5, 7 and 8.
+4. Item 9, if its design fits.
+5. Item 6 with the owner, then cut the release.
