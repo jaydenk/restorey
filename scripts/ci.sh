@@ -5,9 +5,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-step() { printf '\n==> %s\n' "$1"; }
+# shellcheck source=lib/ci-watchdog.sh
+source scripts/lib/ci-watchdog.sh
+
+# step <name> [the log it writes, so the watchdog can keep the end of it]
+step() { printf '\n==> %s\n' "$1"; ci_watchdog_step "$@"; }
 log=build/xcodebuild.log
 mkdir -p build
+# A run still going after 38 minutes (RESTOREY_CI_DEADLINE_SECONDS) is hung: the watchdog records where in build/hang/,
+# stops it, and this script exits 124, before the workflow's 45-minute limit cancels the job and loses the log.
+ci_watchdog_start build
 
 # Run xcodebuild quietly, keep the full log, and print the tail so failures stay readable.
 # build <configuration> <derived data> [xcodebuild settings…]
@@ -31,11 +38,15 @@ scripts/fetch-binaries.sh
 step "Release script checks (canned input)"
 scripts/test-release.sh
 
-step "Test RestoreyCore"
-# Keep the log, and on failure repeat the failing expectations: a long run buries them. pipefail makes the
-# pipeline's status swift test's, so tee can't hide a failure.
+step "Watchdog checks (a stand-in that hangs)"
+scripts/test-ci-watchdog.sh
+
 test_log=build/swift-test.log
-if ! swift test --package-path RestoreyCore 2>&1 | tee "$test_log"; then
+step "Test RestoreyCore" "$test_log"
+# Keep the log, and on failure repeat the failing expectations: a long run buries them. pipefail makes the
+# pipeline's status swift test's, so tee can't hide a failure. swift test holds its output back when it is piped, and one
+# stopped by the watchdog would lose the name of the test that hung; NSUnbufferedIO makes it write each line at once.
+if ! NSUnbufferedIO=YES swift test --package-path RestoreyCore 2>&1 | tee "$test_log"; then
   echo "error: RestoreyCore tests failed (full log: $test_log). Failing expectations:" >&2
   grep -E "Expectation failed|Issue recorded|recorded an issue" "$test_log" >&2 || true
   exit 1
@@ -43,9 +54,9 @@ fi
 
 # Deadlines under GCD starvation, on their own: these park every constrained global-queue thread in the test process,
 # so they would stall other tests beside them (README: "Building from source"). Skipped in the run above.
-step "Test deadlines under GCD starvation (alone)"
 starvation_log=build/starvation-tests.log
-RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
+step "Test deadlines under GCD starvation (alone)" "$starvation_log"
+NSUnbufferedIO=YES RESTOREY_STARVATION_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
   --filter GlobalQueueStarvationTests 2>&1 | tee "$starvation_log"
 # A skipped suite or a filter that matches nothing would also exit 0: require both tests to have passed.
 if [[ $(grep -cE "Test [A-Za-z]+WhileGlobalQueuesAreStarved\(\) passed" "$starvation_log") -ne 2 ]]; then
@@ -57,9 +68,9 @@ fi
 # wall-clock, so beside the rest of the suite it measured the runner's load and held up other tests' deadlines (PR 14).
 # Skipped in the run above. With it, the 400 quick processes that check an exit is never lost: 15.8 s on CI beside
 # the suite, where they made a deadline test started with them miss its limit (PR 16).
-step "Test the backup tree's speed limits and the process storm (alone)"
 timing_log=build/timing-tests.log
-RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
+step "Test the backup tree's speed limits and the process storm (alone)" "$timing_log"
+NSUnbufferedIO=YES RESTOREY_TIMING_TESTS=1 swift test --package-path RestoreyCore --skip-build --no-parallel \
   --filter "aHomeFoldersIndexOpensBrowsesTicksAndSearchesQuickly|manyRunsThatExitAtOnceAllReturn" 2>&1 | tee "$timing_log"
 # A skipped test or a filter that matches nothing would also exit 0: require it to have run and passed.
 if ! grep -q "BACKUP-TREE-TIMINGS judged" "$timing_log" ||
@@ -74,25 +85,25 @@ xcodegen generate --quiet
 
 # verify-bundle.sh also checks the Developer window: in every Debug build (all its types found, the positive
 # control) and absent from every Release build, so a Release that compiled it in fails here.
-step "Build Debug (unsigned)"
+step "Build Debug (unsigned)" "$log"
 build Debug build/DerivedData-unsigned CODE_SIGNING_ALLOWED=NO
 scripts/verify-bundle.sh build/DerivedData-unsigned/Build/Products/Debug/RestoreyDev.app --skip-signature
 
 # The release identity and settings are built on every run too, so a Release-only break (a
 # configuration-specific name, a setting) shows up before a release is cut. Signing it is Plan 3's.
-step "Build Release (unsigned)"
+step "Build Release (unsigned)" "$log"
 build Release build/DerivedData-release-unsigned CODE_SIGNING_ALLOWED=NO
 scripts/verify-bundle.sh build/DerivedData-release-unsigned/Build/Products/Release/Restorey.app --skip-signature
 
 if [[ -f Config/Local.xcconfig ]]; then
-  step "Build Debug (signed)"
+  step "Build Debug (signed)" "$log"
   build Debug build/DerivedData-signed -allowProvisioningUpdates
   scripts/verify-bundle.sh build/DerivedData-signed/Build/Products/Debug/RestoreyDev.app
 
   # The release signature check must tell a development-signed build from a Developer ID one: on this Debug app it
   # has to fail (no Developer ID authority, no secure timestamp, get-task-allow). Passing here means it checks nothing.
-  step "Release signature check rejects the development-signed Debug app (positive control)"
   release_check_log=build/verify-release-signing-debug.log
+  step "Release signature check rejects the development-signed Debug app (positive control)" "$release_check_log"
   if scripts/verify-release-signing.sh build/DerivedData-signed/Build/Products/Debug/RestoreyDev.app \
       >"$release_check_log" 2>&1; then
     cat "$release_check_log" >&2
@@ -116,7 +127,8 @@ if [[ -f Config/Local.xcconfig ]]; then
   # The host is the agent's own executable, which takes its test-host branch and runs none of its start-up
   # (Ruling R66). The tests must never reach the real identity's files or the installed build: the
   # helper's negative control against the running agent is scripts/check-helper-refusal.sh, a live check.
-  step "Hosted tests (signed agent as test host)"
+  hosted_log=build/xcodebuild-hosted.log
+  step "Hosted tests (signed agent as test host)" "$hosted_log"
   if grep -nE 'logsDirectory|applicationSupportDirectory|cachesDirectory|Library/(Logs|Application Support)|/Applications/' \
       AgentHostedTests/*.swift; then
     echo "error: a hosted test refers to the real identity's folders or the installed app (above)" >&2
@@ -124,7 +136,6 @@ if [[ -f Config/Local.xcconfig ]]; then
   fi
   hosted_derived="${RESTOREY_HOSTED_DERIVED_DATA:-$HOME/Library/Caches/restorey-ci/DerivedData-hosted}"
   mkdir -p "$hosted_derived"
-  hosted_log=build/xcodebuild-hosted.log
   if ! xcodebuild test -project Restorey.xcodeproj -scheme AgentHostedTests -configuration Debug \
       -destination 'platform=macOS' -derivedDataPath "$hosted_derived" -allowProvisioningUpdates \
       >"$hosted_log" 2>&1; then

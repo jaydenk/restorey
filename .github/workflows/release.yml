@@ -21,10 +21,10 @@ jobs:
   release:
     runs-on: xcode-27
     environment: release
-    # The limit, worst case: the tests (ci.sh, 9 to 14 minutes, up to about 25 on a slow runner), a clean archive
+    # The limit, worst case: the tests (ci.sh, usually 24 to 27 minutes; its watchdog stops them at 38), a clean archive
     # (about 4 minutes), and two notary waits of at most 25 minutes each (release.sh's --timeout 25m; usually a few
-    # minutes): 25 + 4 + 25 + 25 = 79, which leaves 11 for the tools, the keychain steps and the upload.
-    timeout-minutes: 90
+    # minutes): 38 + 4 + 25 + 25 = 92, which leaves 13 for the tools, the keychain steps and the upload.
+    timeout-minutes: 105
     # One release at a time, and never one cut short by the next: a cancelled run can leave a notary submission
     # half-watched.
     concurrency:
@@ -133,7 +133,9 @@ jobs:
             "$DMG" "$DMG.sha256"
 
       # Also after a failure. Never the DMG, the archive, the export or derived data: the repository is public and any
-      # signed-in GitHub user can download an artefact. Named files only, at build/release's top level.
+      # signed-in GitHub user can download an artefact. Named files only, at build/release's top level, then ci.sh's own
+      # logs and, if its watchdog stopped a hung run, build/hang/ (its list of processes is taken while no signing
+      # material is on the machine).
       - name: Keep the logs and the signing report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -145,6 +147,8 @@ jobs:
             build/release/notary-log-app.json
             build/release/notary-log.json
             build/release/Restorey-*.dmg.sha256
+            build/*.log
+            build/hang/
           retention-days: 7
 
       # A backstop, also after a cancellation: the removal above normally leaves nothing for it to do.

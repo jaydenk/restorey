@@ -289,7 +289,7 @@ notarise() {
   local file="$1" suffix="$2" submit_status=0 id
   local reply="$OUT/notary-submit$suffix.json" log="$OUT/notary-log$suffix.json"
   local said="$OUT/notary-submit$suffix.log" fetch_said="$OUT/notary-log-fetch$suffix.log"
-  # 25 minutes each: two waits must fit the workflow's 90-minute job beside the tests and the archive (release.yml).
+  # 25 minutes each: two waits must fit the workflow's 105-minute job beside the tests and the archive (release.yml).
   step "Notarise $(basename "$file"): uploads it to Apple's notary service and waits up to 25 minutes"
   xcrun notarytool submit "$file" "${notary_auth[@]}" --wait --timeout 25m -f json \
     >"$reply" 2>"$said" || submit_status=$?

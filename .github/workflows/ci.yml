@@ -5,8 +5,10 @@ on:
 jobs:
   build-and-test:
     runs-on: xcode-27
-    # Runs take 9 to 14 minutes. 45 leaves room for a slow runner or a cold cache yet stops a hung test (the suites'
-    # own limits are 3 minutes each) long before GitHub's 6 hour default.
+    # Healthy runs take 24 to 27 minutes. A hung one is stopped by scripts/ci.sh itself at 38 minutes, as an ordinary
+    # failure that says where it hung (build/hang/, uploaded below). A job that reaches this limit is cancelled, and its
+    # log can be lost. The 7 minutes between the two also hold the set-up before the script and, at worst, 4 minutes of
+    # recording (200 s) and stopping (35 s) after its deadline, so at least 3 are left for the set-up and the upload.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -14,6 +16,19 @@ jobs:
       - uses: ./.github/actions/setup-tools
       - name: Run the CI checks
         run: scripts/ci.sh
+      # First of the uploads, so nothing after it can cost a hung run its evidence; also when the job is cancelled at its
+      # limit. build/hang/ is there only if the watchdog stopped the run (scripts/lib/ci-watchdog.sh); the logs are
+      # there whichever step failed.
+      - name: Upload the test logs and where a hung run was stuck
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs
+          path: |
+            build/hang/
+            build/*.log
+          if-no-files-found: ignore
+          retention-days: 14
       # fullDiskFails' disk image has vanished mid-test on this runner (six failed runs, once since R71),
       # never on a Mac at a desk (30 of 30 passed). Keep what the disk services logged, so the next
       # failure shows what unmounted it.

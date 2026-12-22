@@ -151,7 +151,7 @@ catches a tag put on the wrong commit by mistake.
    password fails the run in its first minutes, and the check removes everything it installed), runs the tests,
    installs the signing material afresh, builds, signs, notarises and staples the DMG, removes the signing material,
    then creates a **draft** pre-release with the DMG, its `.sha256` file and the changelog section. Each of the two
-   notarisation waits (the app's, then the DMG's) is limited to 25 minutes, so both fit the job's 90-minute limit;
+   notarisation waits (the app's, then the DMG's) is limited to 25 minutes, so both fit the job's 105-minute limit;
    they usually take a few minutes. If one runs out, the job fails, and re-running the job submits again.
 7. Before starting the checklist, open the draft's page in a private browser window (signed out of GitHub) and check
    that neither the draft nor its assets can be seen.
@@ -166,8 +166,8 @@ tag, or after changing the workflow or the script.
 
 1. On GitHub, go to Actions ▸ Release ▸ Run workflow, choose the `main` branch and run it.
 2. When it finishes, open the run. It keeps the logs, the SHA-256 checksum and the signing report for 7 days, in the
-   `release-logs` artefact. A good dry run is green, creates no release (`gh release list` shows none new), and its
-   `signing-report.txt` contains exactly two `source=Notarized Developer ID` lines (the DMG, then the app inside it),
+   `release-logs` artefact: the release's own files are in its `release` folder, beside the test and build logs. A
+   good dry run is green, creates no release (`gh release list` shows none new), and its `signing-report.txt` contains exactly two `source=Notarized Developer ID` lines (the DMG, then the app inside it),
    followed by the staple validation of the mounted app (`The validate action worked!`) and
    `syspolicy_check: no findings`.
 3. It never keeps the DMG. The repository is public, and any signed-in GitHub user can download a workflow artefact,
@@ -178,8 +178,8 @@ A dry run can only run from `main`, because the `release` environment admits onl
 ### If a dry run fails
 
 The step that failed and its message say where to look. The first two failures are expected possibilities on a new
-runner, each with a known fix in `.github/scripts/signing-material.sh`; the other two are the runner's, not the
-build's:
+runner, each with a known fix in `.github/scripts/signing-material.sh`; the next two are the runner's, not the
+build's, and the last can be either:
 
 - **"Check the signing credentials" reports 0 valid identities.** The runner lacks Apple's Developer ID G2
   intermediate certificate, so the imported certificate doesn't chain to a trusted root. Download `DeveloperIDG2CA.cer`
@@ -196,6 +196,9 @@ build's:
   deliberate follow-up change through a pull request with its own test, not an ad hoc edit to get a run through.
 - **The DMG can't be attached on the runner** ("couldn't mount … read-only"). Disk images have failed on this runner
   before (the note in `.github/workflows/ci.yml` about the disk image that vanished mid-test). Run the job again.
+- **The CI checks stop with "CI checks still running after 38 minutes, in step …".** A test or a build hung, and the
+  watchdog in `scripts/ci.sh` stopped it (exit status 124; README, "Building from source"). The message names the step,
+  and the `hang` folder in the `release-logs` artefact says where in it.
 
 Change it through a pull request, as for any change to the pipeline, then run the dry run again.
 
