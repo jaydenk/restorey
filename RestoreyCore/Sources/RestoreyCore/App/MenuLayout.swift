@@ -191,7 +191,7 @@ public struct MenuDiagnostics: Sendable, Equatable {
         }
         if let message = content.message { lines.append([message, content.messageDetail].compactMap(\.self).joined(separator: ": ")) }
         for plan in content.plans {
-            let parts = [plan.status, plan.detail, plan.destination].compactMap(\.self)
+            let parts = [plan.status, plan.detail, plan.lastLine].compactMap(\.self)
             lines.append("\(plan.name): \(parts.joined(separator: " · "))")
         }
         return lines.joined(separator: "\n")
@@ -200,7 +200,7 @@ public struct MenuDiagnostics: Sendable, Equatable {
 
 public enum MenuLayout {
     /// The menu's rows (Task 17d, audit P2 and P4): problems about the whole Mac first; then a section per plan, its
-    /// name as the header, its status with the detail and destination under it, its progress bar, and its own
+    /// name as the header, its status with the detail and last line under it, its progress bar, and its own
     /// problems and actions; then the actions, Option's diagnostics, Settings and Quit.
     public static func rows(_ content: MenuContent, developer: Bool, diagnostics: MenuDiagnostics? = nil) -> [MenuRow] {
         var rows: [MenuRow] = []
@@ -311,10 +311,10 @@ public enum MenuLayout {
         return restoring.map { .item(MenuItem("Cancel Restore of \($0.name)", command: .cancelRestore($0.id))) }
     }
 
-    /// A plan's status: the line's status as the title, its detail and destination as the subtitle, and its state's
+    /// A plan's status: the line's status as the title, its detail and last line as the subtitle, and its state's
     /// symbol. Choosing it opens the plan in Settings, where the full detail is (its tooltip has it too).
     static func statusItem(_ line: PlanLine) -> MenuItem {
-        let subtitleLines = [line.menuDetail, line.destination].compactMap(\.self).filter { !$0.isEmpty }
+        let subtitleLines = [line.menuDetail, line.lastLine].compactMap(\.self).filter { !$0.isEmpty }
         let subtitle = subtitleLines.isEmpty ? nil : subtitleLines.joined(separator: "\n")
         // The severity's word first for VoiceOver, since the symbol isn't read; the plan's name, since the header
         // above isn't read with the item.

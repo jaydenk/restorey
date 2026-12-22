@@ -84,7 +84,7 @@ struct MenuPresentationTests {
         #expect(line.name == "MacBook")
         #expect(line.status == "Backed up at 14:16")
         #expect(line.detail == "Next 15:16")
-        #expect(line.destination == "B2 · my-backups", "the repository's size is the Overview's")
+        #expect(line.lastLine == "B2 · my-backups", "the repository's size is the Overview's")
         #expect(line.progress == nil)
         #expect(line.severity == nil)
         #expect(!line.isPaused)
@@ -96,7 +96,7 @@ struct MenuPresentationTests {
 
     @Test func destinationIsTheSameBeforeTheFirstMeasurement() {
         let content = Self.make(Self.status([Self.line(Self.plan())]))
-        #expect(content.plans[0].destination == "B2 · my-backups")
+        #expect(content.plans[0].lastLine == "B2 · my-backups")
     }
 
     // MARK: The third line
@@ -108,9 +108,21 @@ struct MenuPresentationTests {
         for phase in [PlanPhase.idle, .skipped(.onBattery)] {
             let lines = Self.make(Self.status([Self.line(plan, phase: phase), Self.line(named, phase: phase)])).plans
             #expect(lines.map(\.status) == ["Backed up at 14:16", "Backed up at 14:16"], "\(phase)")
-            #expect(lines.map(\.destination) == ["B2 · my-backups", nil], "\(phase)")
+            #expect(lines.map(\.lastLine) == ["B2 · my-backups", nil], "\(phase)")
         }
-        #expect(Self.make(Self.status([Self.restoring(Self.line(plan))])).plans[0].destination == "B2 · my-backups")
+        #expect(Self.make(Self.status([Self.restoring(Self.line(plan))])).plans[0].lastLine == "B2 · my-backups")
+    }
+
+    /// Never backed up: the status already says so, or why (a skip), so "No backup yet" isn't said again under it.
+    @Test func theThirdLineIsTheDestinationBeforeTheFirstBackup() {
+        let plan = Self.plan(), named = Self.plan("B2 · my-backups")
+        for (phase, status) in [(PlanPhase.idle, "No backup yet"), (.skipped(.onBattery), "Skipped while on battery")] {
+            let lines = Self.make(Self.status([
+                Self.line(plan, phase: phase, backedUpAt: nil), Self.line(named, phase: phase, backedUpAt: nil),
+            ])).plans
+            #expect(lines.map(\.status) == [status, status])
+            #expect(lines.map(\.lastLine) == ["B2 · my-backups", nil], "\(status)")
+        }
     }
 
     private static let unsettledPhases: [PlanPhase] = [
@@ -127,7 +139,7 @@ struct MenuPresentationTests {
         let plan = Self.plan()
         let size = RepositorySize(bytes: 486_000_000_000, measuredAt: Self.at(14, 20, daysAgo: 3))
         func third(_ backedUpAt: Date?) -> String? {
-            Self.make(Self.status([Self.line(plan, phase: phase, backedUpAt: backedUpAt, size: size)])).plans[0].destination
+            Self.make(Self.status([Self.line(plan, phase: phase, backedUpAt: backedUpAt, size: size)])).plans[0].lastLine
         }
         #expect(third(Self.at(10, 16)) == "Last backed up at 10:16")
         #expect(third(Self.at(9, 5, daysAgo: 1)) == "Last backed up yesterday at 09:05")
@@ -143,7 +155,7 @@ struct MenuPresentationTests {
             for alert in [AlertCondition.backupFailed, .noRecentSuccess] {
                 func third(_ backedUpAt: Date?) -> String? {
                     Self.make(Self.status([Self.line(plan, phase: phase, backedUpAt: backedUpAt, last: failed, alerts: [alert])]))
-                        .plans[0].destination
+                        .plans[0].lastLine
                 }
                 #expect(third(Self.at(9, 5, daysAgo: 1)) == "Last backed up yesterday at 09:05", "\(phase) \(alert)")
                 #expect(third(nil) == "No backup yet", "\(phase) \(alert)")
@@ -158,7 +170,7 @@ struct MenuPresentationTests {
         let content = Self.make(Self.status([Self.line(
             plan, phase: .running(nil, retrying: nil), backedUpAt: Self.at(10, 16), outcome: .warning(unreadable: 3),
             last: interrupted)]))
-        #expect(content.plans[0].destination == "Last backed up at 10:16")
+        #expect(content.plans[0].lastLine == "Last backed up at 10:16")
     }
 
     /// The menu's subtitle, its VoiceOver label and Copy Diagnostics all carry the new lines.
@@ -174,6 +186,12 @@ struct MenuPresentationTests {
         #expect(item.subtitle == "Checked 63 of 268 GB · 1.2 GB new so far · ~4 min\nLast backed up at 10:16")
         #expect(item.accessibilityLabel
             == "MacBook, Backing up, Checked 63 of 268 GB · 1.2 GB new so far · ~4 min, Last backed up at 10:16")
+        let copied = MenuDiagnostics(
+            appVersion: "0.3.0", appBuild: "1", health: .healthy, agentVersion: "0.3.0", agentBuild: "1", lastLog: nil,
+            system: "macOS")
+            .text(content)
+        #expect(copied.split(separator: "\n").last
+            == "MacBook: Backing up · Checked 63 of 268 GB · 1.2 GB new so far · ~4 min · Last backed up at 10:16")
     }
 
     @Test func destinationOfOtherRepositories() {
@@ -182,7 +200,7 @@ struct MenuPresentationTests {
         let local = Self.plan(repository: .raw(repository: "/Volumes/Backup/repo", environmentNames: []))
         let sftp = Self.plan(repository: .raw(repository: "sftp:me@host:/srv/repo", environmentNames: []))
         let content = Self.make(Self.status([Self.line(plain), Self.line(local), Self.line(sftp)]))
-        #expect(content.plans.map(\.destination) == ["S3 · b", "Local · repo", "SFTP"])
+        #expect(content.plans.map(\.lastLine) == ["S3 · b", "Local · repo", "SFTP"])
     }
 
     @Test func anUnchangedRunStillReadsBackedUpAt() {
@@ -736,9 +754,9 @@ struct MenuPresentationTests {
         #expect(content.plans[0].name == "MacBook")
         #expect(content.plans[0].status == "Finishing the current backup before updating")
         #expect(content.plans[0].detail == "~2 min left")
-        #expect(content.plans[0].destination == "Last backed up at 14:16")
+        #expect(content.plans[0].lastLine == "Last backed up at 14:16")
         let first = Self.status([Self.line(plan, phase: .running(progress, retrying: nil), backedUpAt: nil)])
-        #expect(Self.make(first, health: .updating).plans[0].destination == "No backup yet")
+        #expect(Self.make(first, health: .updating).plans[0].lastLine == "No backup yet")
         #expect(content.actions == MenuActions(backUpNow: false, pause: false, resume: false, perPlanSubmenus: false))
     }
 
@@ -1033,10 +1051,10 @@ struct MenuPresentationTests {
     /// Audit P3: a plan named after its repository (setup's default) doesn't repeat it under its name.
     @Test func theDestinationDoesNotRepeatThePlansName() {
         let named = Self.plan("B2 · my-backups")
-        #expect(Self.make(Self.status([Self.line(named)])).plans[0].destination == nil)
+        #expect(Self.make(Self.status([Self.line(named)])).plans[0].lastLine == nil)
         let size = RepositorySize(bytes: 486_000_000_000, measuredAt: Self.at(14, 20, daysAgo: 3))
-        #expect(Self.make(Self.status([Self.line(named, size: size)])).plans[0].destination == nil)
-        #expect(Self.make(Self.status([Self.line(Self.plan("MacBook"), size: size)])).plans[0].destination
+        #expect(Self.make(Self.status([Self.line(named, size: size)])).plans[0].lastLine == nil)
+        #expect(Self.make(Self.status([Self.line(Self.plan("MacBook"), size: size)])).plans[0].lastLine
             == "B2 · my-backups")
     }
 
@@ -1045,12 +1063,12 @@ struct MenuPresentationTests {
     @Test func theDestinationComparesNamesAsTheyRead() {
         let sftp = Repository.raw(repository: "sftp:me@host:/srv/repo", environmentNames: [])
         for name in ["restic · sftp", "SFTP", " sftp "] {
-            #expect(Self.make(Self.status([Self.line(Self.plan(name, repository: sftp))])).plans[0].destination == nil, "\(name)")
+            #expect(Self.make(Self.status([Self.line(Self.plan(name, repository: sftp))])).plans[0].lastLine == nil, "\(name)")
         }
-        #expect(Self.make(Self.status([Self.line(Self.plan("Server", repository: sftp))])).plans[0].destination == "SFTP")
+        #expect(Self.make(Self.status([Self.line(Self.plan("Server", repository: sftp))])).plans[0].lastLine == "SFTP")
         let local = Repository.raw(repository: "/Volumes/Backup/repo", environmentNames: [])
-        #expect(Self.make(Self.status([Self.line(Self.plan("Local · repo", repository: local))])).plans[0].destination == nil)
-        #expect(Self.make(Self.status([Self.line(Self.plan("b2 · MY-BACKUPS"))])).plans[0].destination == nil)
+        #expect(Self.make(Self.status([Self.line(Self.plan("Local · repo", repository: local))])).plans[0].lastLine == nil)
+        #expect(Self.make(Self.status([Self.line(Self.plan("b2 · MY-BACKUPS"))])).plans[0].lastLine == nil)
     }
 
     /// Audit T9: the status item's tooltip.
@@ -1095,7 +1113,7 @@ struct MenuPresentationTests {
 
     private static func text(of content: MenuContent) -> String {
         var parts: [String] = content.banners.flatMap { [$0.title, $0.detail] }
-        parts += content.plans.flatMap { [$0.name, $0.status, $0.detail ?? "", $0.menuDetail ?? "", $0.destination ?? ""] }
+        parts += content.plans.flatMap { [$0.name, $0.status, $0.detail ?? "", $0.menuDetail ?? "", $0.lastLine ?? ""] }
         parts.append(content.message ?? "")
         return parts.joined(separator: "\n")
     }

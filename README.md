@@ -78,10 +78,11 @@ the main window's Plans runs the same steps for another plan.
 ("Restorey — Last backup at 14:16", or the worst problem). The menu lists any problem with the whole Mac first, each as
 an item named for its fix with the problem under it (Allow Full Disk Access…, Turn On Notifications…, Restart Backups,
 Turn On in Login Items…); then a section per plan, headed by its name, with its status, progress or next run, and
-destination or, while it runs, is paused or stopped, or has failed, when it last backed up (choosing it opens the plan
-in the main window), then that plan's own problems (Finish Setup…, Save Recovery Kit…, Add Check-In URL… with Don't Show This Again) and, after a failure, Show Details… for its history; then Resume,
-Back Up Now and, while a backup runs, Pause and Cancel Backup, then Restore Files…, Open Restorey, Settings… (⌘,) and
-Quit Restorey.
+destination or, while it runs, finishes before an update, is paused or stopped, or has failed or had no successful
+backup in N days, when it last backed up (choosing it opens the plan in the main window), then that plan's own problems
+(Finish Setup…, Save Recovery Kit…, Add Check-In URL… with Don't Show This Again) and, after a failure, Show Details…
+for its history; then Resume, Back Up Now and, while a backup runs, Pause and Cancel Backup, then Restore Files…, Open
+Restorey, Settings… (⌘,) and Quit Restorey.
 Pause opens a submenu of how long: For 1 Hour, For 4 Hours or Until Tomorrow (with several backups running, headed All
 Plans and then each running plan by name). Cancel Backup stops the backup in progress only: nothing is paused, no alert
 or check-in is sent, and the schedule doesn't move: with a backup every 4 hours, cancelling the 12:00 one still lets the
@@ -760,13 +761,14 @@ time: "Setup not finished", then "Stopped", then "New recovery kit needed" (`Pla
   itself needs attention; then the times, only in the Last backup and Next backup rows ("Today at 17:10", "Tomorrow
   at 09:00"), with the repository's size and its age once measured ("257 GB, measured 2 weeks ago"; it is measured only
   after a prune and when a repository is adopted); and Back Up Now, Pause while a backup runs, Resume while paused and
-  Restore Files…, enabled as the menu's items are and asking the agent the same way (`MenuPresentation.overview`, `AgentActions`). They sit under the
-  headline: Back Up Now, the most likely action, in the prominent style at the trailing end with Pause or Resume
-  beside it, and Restore Files…, a different task, at the leading end (HIG Buttons). There is no Save bar here, since
-  nothing on the page is edited, unless a sheet left edits waiting (History likewise). After a backup that
-  couldn't read some files, "Show…" under the reason opens "Files that couldn't be read" (see below). It follows the agent
-  live, progress included. The window is at least as wide as the list and the row of six tabs, measured with the
-  system's fonts each time a main window opens (`PlanTabPicker.naturalWidth`), so a text-size change applies from the next one.
+  Restore Files…, enabled as the menu's items are and asking the agent the same way (`MenuPresentation.overview`,
+  `AgentActions`). They sit under the headline: Back Up Now, the most likely action, in the prominent style at the
+  trailing end with Pause or Resume beside it, and Restore Files…, a different task, at the leading end (HIG Buttons).
+  There is no Save bar here, since nothing on the page is edited, unless a sheet left edits waiting (History
+  likewise). After a backup that couldn't read some files, "Show…" under the reason opens "Files that couldn't be
+  read" (see below). It follows the agent live, progress included. The window is at least as wide as the list and the
+  row of six tabs, measured with the system's fonts each time a main window opens (`PlanTabPicker.naturalWidth`), so a
+  text-size change applies from the next one.
 - **Folders** ("What" until Task 17c): its name, the folders and drives, the exclusions (setup's line and "Review Exclusions…" sheet), and a
   line counting the items apps mark as not for backup ("Also skipped: 1,145 items apps mark as not for backup") with
   "Show…", a sheet with the plan's switch for them and the list, each with "Back up anyway". Folders and drives

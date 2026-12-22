@@ -103,7 +103,7 @@ public struct PlanLine: Sendable, Equatable {
     /// named after its repository, as setup names a new one (audit P3). Where the status says nothing of the last backup
     /// (running, paused, stopped, failed), "Last backed up at 10:16" or "No backup yet" in its place (design of 22 Dec
     /// 2026).
-    public var destination: String?
+    public var lastLine: String?
     public var severity: Severity?
     /// A button under the line ("Show details…" after a failed backup).
     public var action: BannerAction?
@@ -116,7 +116,7 @@ public struct PlanLine: Sendable, Equatable {
 
     public init(
         id: UUID, name: String, status: String, detail: String? = nil, menuDetail: String? = nil, progress: Double? = nil,
-        isChecking: Bool = false, destination: String?, severity: Severity? = nil, action: BannerAction? = nil,
+        isChecking: Bool = false, lastLine: String?, severity: Severity? = nil, action: BannerAction? = nil,
         isPaused: Bool = false, isRunning: Bool = false, hasBackup: Bool = false
     ) {
         self.id = id
@@ -126,7 +126,7 @@ public struct PlanLine: Sendable, Equatable {
         self.menuDetail = menuDetail
         self.progress = progress
         self.isChecking = isChecking
-        self.destination = destination
+        self.lastLine = lastLine
         self.severity = severity
         self.action = action
         self.isPaused = isPaused
@@ -441,7 +441,7 @@ public enum MenuPresentation {
     ) -> PlanLine {
         let plan = status.plan
         var line = PlanLine(
-            id: plan.id, name: plan.name, status: "", destination: lastLine(status, format),
+            id: plan.id, name: plan.name, status: "", lastLine: lastLine(status, format),
             hasBackup: status.lastBackup != nil)
         switch status.phase {
         case .running(let progress, let retrying):
@@ -661,7 +661,7 @@ public enum MenuPresentation {
         let lines = running.map { plan -> PlanLine in
             var line = PlanLine(
                 id: plan.plan.id, name: plan.plan.name,
-                status: "Finishing the current backup before updating", destination: lastLine(plan, format),
+                status: "Finishing the current backup before updating", lastLine: lastLine(plan, format),
                 isRunning: true, hasBackup: plan.lastBackup != nil)
             // Time left means nothing until restic has finished counting (Task 16e).
             if case .running(let progress?, _) = plan.phase, progress.scanFinished, let seconds = progress.secondsRemaining {
