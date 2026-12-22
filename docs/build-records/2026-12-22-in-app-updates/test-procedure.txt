@@ -1,0 +1,247 @@
+RESTOREY + SPARKLE: THROWAWAY TEST BUILDS
+=========================================
+
+The question, first and above all: while Sparkle installs an update it keeps a second complete Restorey.app under
+~/Library/Caches. Does that disturb the launchd agent's registration?
+
+Run this on a spare Mac only, never on the owner's Mac. Needs Apple silicon, macOS 27 or later, python3, and the test
+account LOGGED IN at the Mac's screen (a locked screen should do): the agent lives in that login session's launchd
+domain, gui/<uid>. The commands work over ssh as the same user. Never use a real backup repository here.
+
+
+WHAT IS HERE
+------------
+Restorey-0.2.90.dmg            version 0.2.90, build 9001. Install this one.
+Restorey-0.2.91.dmg            version 0.2.91, build 9002. The update. Otherwise identical.
+Restorey-0.2.91-altered.dmg    the 0.2.91 DMG with one byte changed in the middle, same length
+appcast.xml                    good feed for 0.2.91
+appcast-wrongkey.xml           same feed, with the DMG and the feed signed by a different key
+appcast-altered.xml            properly signed feed that points at the altered DMG
+SHA256SUMS                     check the copy with: shasum -a 256 -c SHA256SUMS
+
+Both apps are signed with Developer ID (team X72LEXP4DY), notarised and stapled, with the release bundle ID
+com.jaydenkerr.restorey, so the agent registers exactly as in production. Sparkle is 2.11.0 without its XPC services.
+
+
+WHAT EACH BUILD DOES ON LAUNCH
+------------------------------
+1. Refuses to touch anything unless it is under /Applications and not translocated (unchanged production check).
+2. Registers its agent within a second or so. This happens at launch, on a clean Mac, WITHOUT any setup step:
+     App/RestoreyApp.swift      setUp() calls supervisor.start()
+     App/AgentSupervisor.swift  start() -> heartbeat() -> perform(.register)
+     RestoreyCore/Sources/RestoreyCore/App/AgentHealth.swift:264  notFound or notRegistered -> .register
+   macOS may show a "Background Items Added" banner. No approval was needed in the earlier spike.
+3. Starts Sparkle, checks the feed at once, then downloads and stages the update by itself, with no window.
+4. Does NOT install yet. See "What triggers the install".
+
+Setup need not be completed. Its window opens only when the app is activated ("open -g" doesn't activate it; the
+relaunch in test 2 may). Leave it alone. With no plan set up, the agent runs idle, which is what this test needs.
+Not covered without someone at the screen: Full Disk Access surviving the update, and updating during a backup.
+
+Settings, each a user default read at launch (no rebuild):
+  feed (Sparkle reads the user default before Info.plist)
+     defaults write com.jaydenkerr.restorey SUFeedURL http://127.0.0.1:8123/appcast-wrongkey.xml
+     defaults delete com.jaydenkerr.restorey SUFeedURL        # back to http://127.0.0.1:8123/appcast.xml
+  install and relaunch by itself, N seconds after staging
+     defaults write com.jaydenkerr.restorey SpikeInstallAfterSeconds -int 90
+     defaults delete com.jaydenkerr.restorey SpikeInstallAfterSeconds
+
+
+WHAT TRIGGERS THE INSTALL
+-------------------------
+Default: the update installs when Restorey's process ends, however it ends. Sparkle's own helper waits for that. It
+does NOT open the new version afterwards; you do.
+     kill $(pgrep -x Restorey)
+Use kill, not osascript 'quit app': over ssh, osascript needs an Automation permission that has to be clicked.
+With SpikeInstallAfterSeconds: Sparkle quits the app, swaps it and opens the new one, as "Install and Relaunch"
+will in the real design.
+
+
+LOGS
+----
+~/Library/Logs/Restorey/app.log     the app, and every Sparkle step ("Sparkle: ..."). Times are UTC.
+~/Library/Logs/Restorey/agent.log   the agent
+Unified log, for Sparkle's helper, launchd and Background Task Management:
+  log show --last 15m --info --predicate 'subsystem == "org.sparkle-project.Sparkle" OR ((process == "launchd" OR process == "smd" OR process == "backgroundtaskmanagementd") AND eventMessage CONTAINS[c] "restorey")'
+
+
+PREPARE
+-------
+In ssh session A, in this folder. Leave it running:
+  shasum -a 256 -c SHA256SUMS
+  python3 -m http.server 8123 --bind 127.0.0.1
+
+In ssh session B, in this folder. Start bash first (interactive zsh trips on the comments), then paste these helpers:
+
+  bash
+
+  L=com.jaydenkerr.restorey.agent
+  reg() {   # the registration, and where the agent really runs from
+    launchctl print gui/$(id -u)/$L | grep -E 'path =|state =|program identifier|parent bundle|pid =|last exit code|LWCR update|runs ='
+    P=$(launchctl print gui/$(id -u)/$L | awk '$1=="pid"{print $3; exit}')
+    [ -n "$P" ] && ps -o pid,lstart,command -p "$P"
+    [ -n "$P" ] && lsof -a -p "$P" -d txt -Fn | grep 'MacOS/RestoreyAgent$'
+  }
+  ver() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' -c 'Print CFBundleVersion' /Applications/Restorey.app/Contents/Info.plist; }
+  cache() { find ~/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle -name '*.app' -prune -print -o -name '*.dmg' -print; }
+  install90() {
+    mkdir -p /tmp/r90 && hdiutil attach -nobrowse -readonly -mountpoint /tmp/r90 Restorey-0.2.90.dmg &&
+    rm -rf /Applications/Restorey.app && ditto /tmp/r90/Restorey.app /Applications/Restorey.app
+    hdiutil detach /tmp/r90; ver
+  }
+
+Make sure the Mac is clean. All three should find nothing:
+  ls -d /Applications/Restorey.app; launchctl print gui/$(id -u)/$L; ls ~/Library/Logs/Restorey
+
+Quarantine: files copied with scp or rsync carry no quarantine flag, and that is what you want. With the flag (a
+browser download or AirDrop), macOS asks a first-open question at the screen and may run the app translocated, and it
+then refuses to register. Check with: xattr -p com.apple.quarantine Restorey-0.2.90.dmg   -> "No such xattr".
+Don't open the app inside the DMG: running a second copy is the very thing that broke the registration before.
+
+If a command over ssh says "Operation not permitted" when REPLACING the app in /Applications, that is macOS's App
+Management protection against sshd, not Sparkle. Allow Full Disk Access for remote users (System Settings > General >
+Sharing > Remote Login), or do the copy at the screen.
+
+
+TEST 1: THE QUESTION (install on quit)
+--------------------------------------
+1. Install and launch:
+     install90                       # 0.2.90 / 9001
+     open -g /Applications/Restorey.app
+2. Within about 15 s app.log has, in this order apart from the agent lines, which can fall between the Sparkle ones:
+     App 0.2.90 (9001) started at /Applications/Restorey.app
+     Sparkle: updater created, feed http://127.0.0.1:8123/appcast.xml, automatic checks true, automatic downloads true
+     Sparkle: check started
+     Registered the agent; status is now enabled
+     Sparkle: appcast loaded, 1 item(s)
+     Sparkle: update found, 0.2.91 (9002) at http://127.0.0.1:8123/Restorey-0.2.91.dmg
+     Sparkle: download started, 0.2.91 (9002)
+     Sparkle: download finished, 0.2.91 (9002)
+     Sparkle: extraction started, 0.2.91 (9002)
+     Sparkle: extraction step over, 0.2.91 (9002); copies in Sparkle's cache: ...     (often "none" this early)
+     Sparkle: 0.2.91 (9002) is staged and installs when Restorey quits; copies in Sparkle's cache: <path>
+     Sparkle: update cycle finished, no error
+     Agent health: enabled, 0.2.90 (9001) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/..., app 0.2.90 (9001), plist unchanged → none
+   The "is staged" line is the one that proves the update passed its checks. agent.log has:
+     Agent started, label com.jaydenkerr.restorey.agent, pid <pid>
+3. WHILE IT IS STAGED, record:
+     reg; cache; launchctl list | grep com.jaydenkerr.restorey
+   Reading "reg": launchctl gives no absolute program path for this kind of job. It shows
+     program identifier = Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent (mode: 2)
+     parent bundle identifier = com.jaydenkerr.restorey, and parent bundle version = 9001
+   and "ps" shows only that same relative path, with the start time. The line that settles it is the last, from lsof:
+     n/Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent
+   That is where the running agent's file is now. The app logs the path as well ("Agent health: ... at <path>").
+   "parent bundle version" is recorded when the agent is registered and can stay 9001 after a good update (on the build
+   Mac it still names an older build than the one installed), so don't read it as the running version.
+   "cache" shows the second copy:
+     ~/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle/Installation/<random>/<random>/Restorey.app
+   Sparkle's own two temporary jobs are com.jaydenkerr.restorey-sparkle-updater and ...-sparkle-progress.
+   Leave it staged for at least 5 minutes and run "reg" again: the pid and the path must not have changed.
+4. Optional, only if it answers (it hung in the earlier spike, and needs an administrator):
+     sudo sfltool dumpbtm | grep -i -B3 -A14 restorey
+   The app's URL must be file:///Applications/Restorey.app/ .
+5. Trigger the install, and sample the agent while it happens:
+     kill $(pgrep -x Restorey); for i in $(seq 1 15); do date -u +%T; reg; sleep 2; done
+   Sparkle swaps the two apps in place, so for a moment the OLD app is the copy in Caches, and is then deleted. lsof
+   may show the old agent there until it exits; that alone is not a failure. The agent looks every 5 s and exits.
+6. Check BEFORE opening the app, because the app repairs a wrong registration and would hide the fault:
+     ver                             # 0.2.91 / 9002
+     reg                             # state = running, a NEW pid, and the lsof line under /Applications/Restorey.app/
+     cache                           # nothing
+   agent.log has the fixed line from docs/release-checklist.md step 5, then a new start:
+     This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+     Agent started, label com.jaydenkerr.restorey.agent, pid <new pid>
+7. Open the new version and wait 30 s:
+     open -g /Applications/Restorey.app
+   app.log:
+     App 0.2.91 (9002) started at /Applications/Restorey.app
+     Sparkle: no update found: SUSparkleErrorDomain 1001 "You’re up to date!"
+     (then an ERROR line and an "update cycle finished" line with the same 1001. That is normal.)
+     Agent health: enabled, 0.2.91 (9002) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/..., app 0.2.91 (9002), plist unchanged → none
+8. If someone can log in at the screen: restart the Mac, log in, then "reg" again. Same result expected.
+
+PASS: the job exists throughout, the new agent's lsof path is under /Applications, and the agent came back as 9002 by itself.
+
+FAIL, stop and report (keep both logs and the "log show" output):
+   - launchctl print says "Could not find service": the job was removed.
+   - lsof shows the NEW agent running from ~/Library/Caches, or "reg" shows LWCR update, or last exit code 78.
+   - app.log has any of these. They mean the registration was wrong and the app had to repair it:
+       → reregisterAfterDrain
+       Asking the agent to finish any run in progress before re-registering it
+       Re-registered the agent; status is now ...
+
+
+TEST 2: INSTALL AND RELAUNCH (the real design's route)
+------------------------------------------------------
+     kill $(pgrep -x Restorey); sleep 2
+     install90; sleep 20; reg        # the agent restarts as the older build; wait until it is running again
+     defaults write com.jaydenkerr.restorey SpikeInstallAfterSeconds -int 90
+     open -g /Applications/Restorey.app
+After staging, app.log has:
+     Sparkle: SpikeInstallAfterSeconds is set: installing and relaunching in 90 s
+     Sparkle: installing and relaunching now
+     Sparkle: will install 0.2.91 (9002)
+     Sparkle: will relaunch Restorey
+     App 0.2.91 (9002) started at /Applications/Restorey.app
+Run "reg" while staged, then every 2 s through the swap. Here the new app meets the old agent. It should wait, with
+"→ waitForReplacedAgent" and "The agent's connection refuses it for its signature: an update replaced its file while
+it runs...", or restart it, ending "The agent restarted and now runs 0.2.91 (9002)". Then "→ none". Same PASS and
+FAIL lists. Afterwards:
+     defaults delete com.jaydenkerr.restorey SpikeInstallAfterSeconds
+
+
+TEST 3: A FEED SIGNED WITH THE WRONG KEY IS REFUSED
+---------------------------------------------------
+     kill $(pgrep -x Restorey); sleep 2; install90; sleep 20
+     defaults write com.jaydenkerr.restorey SUFeedURL http://127.0.0.1:8123/appcast-wrongkey.xml
+     open -g /Applications/Restorey.app; sleep 15
+app.log, straight after "check started", with no "update found" and no download:
+     ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 1000 "The update feed is improperly signed and could not be validated. ..." caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. ..."
+     INFO Sparkle: update cycle finished, SUSparkleErrorDomain 1000 ...
+Then: kill $(pgrep -x Restorey); sleep 10; ver     -> still 0.2.90 / 9001, and "cache" shows nothing.
+
+
+TEST 4: AN ALTERED DMG IS REFUSED
+---------------------------------
+     defaults write com.jaydenkerr.restorey SUFeedURL http://127.0.0.1:8123/appcast-altered.xml
+     open -g /Applications/Restorey.app; sleep 20
+app.log has "update found", "download finished", "extraction started" and "extraction step over" (Sparkle says that
+last one even when it then refuses the file), then:
+     ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 4005 "The update is improperly signed and could not be validated. ..." caused by SUSparkleErrorDomain 4005 "(Ed)DSA signature validation before unarchiving failed for update ..." caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. ..."
+There must be NO "is staged" line.
+Then: kill $(pgrep -x Restorey); sleep 10; ver     -> still 0.2.90 / 9001.
+     defaults delete com.jaydenkerr.restorey SUFeedURL
+
+
+CLEAN UP
+--------
+Copy the logs off first: ~/Library/Logs/Restorey, and the "log show" output.
+     kill $(pgrep -x Restorey)
+     launchctl bootout gui/$(id -u)/com.jaydenkerr.restorey.agent
+     launchctl list | grep com.jaydenkerr.restorey    # if a -sparkle-updater or -sparkle-progress job is left:
+                                                      #   launchctl bootout gui/$(id -u)/<its name>
+     rm -rf /Applications/Restorey.app
+     rm -rf ~/Library/"Application Support"/com.jaydenkerr.restorey
+     rm -rf ~/Library/Caches/com.jaydenkerr.restorey ~/Library/Caches/com.jaydenkerr.restorey.agent
+     rm -rf ~/Library/HTTPStorages/com.jaydenkerr.restorey ~/Library/HTTPStorages/com.jaydenkerr.restorey.agent
+     rm -rf ~/Library/Logs/Restorey
+     defaults delete com.jaydenkerr.restorey; defaults delete com.jaydenkerr.restorey.agent   # "not found" is fine
+     rmdir /tmp/r90
+then stop the web server and delete this folder.
+
+- The app has no "remove the agent" command, so the registration is removed by bootout and by deleting the app. An
+  entry can linger in System Settings > General > Login Items & Extensions until macOS notices the app has gone or the
+  Mac restarts. Don't use "sfltool resetbtm" to clear it unless you accept that it resets EVERY login and background
+  item on that Mac.
+- Keychain: nothing is created before setup saves a password. If someone does go through setup, delete the items whose
+  service is com.jaydenkerr.restorey in Keychain Access.
+- Open at login is only registered by setup's permissions step, so there is none to remove if setup wasn't run.
+
+
+WHAT WAS TRIED BEFORE THIS WAS HANDED OVER
+------------------------------------------
+On the build Mac: every signature, Gatekeeper and staple check on both DMGs and the apps in them, and sign_update's
+verdict on all three feeds. The Sparkle log lines above, both install triggers and both refusals were seen with a
+small stand-in app holding the same Sparkle code and settings, not with Restorey. Restorey itself was never launched,
+so everything about its agent here is read from its code and docs, not seen.

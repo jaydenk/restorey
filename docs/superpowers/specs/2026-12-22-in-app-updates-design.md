@@ -1,6 +1,8 @@
 # In-app updates with Sparkle: design
 
-22 Dec 2026. **Status: proposed, awaiting the owner's approval of the design.** The owner asked for Sparkle and put it
+22 Dec 2026. **Status: approved by the owner on 22 Dec 2026.** The hand test's first four parts passed on a
+spare Mac the same day ([results](../../build-records/2026-12-22-in-app-updates/sparkle-hand-test.md)), with five
+corrections to this document listed there. The owner asked for Sparkle and put it
 in 0.3.0 on 22 Dec 2026 ([roadmap](../../roadmap-0.3.0.md), item 9); the product design had it in v1.0 (§13). The
 owner's decisions are at the end.
 

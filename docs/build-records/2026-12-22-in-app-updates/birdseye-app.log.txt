@@ -1,0 +1,71 @@
+2026-12-22T04:47:15.397Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:47:15.421Z INFO App 0.2.90 (9001) started at /Applications/Restorey.app
+2026-12-22T04:47:15.423Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast.xml, automatic checks true, automatic downloads true
+2026-12-22T04:47:15.423Z INFO Sparkle: check started
+2026-12-22T04:47:15.437Z INFO Agent health: notFound, unreachable, app 0.2.90 (9001), plist changed → register
+2026-12-22T04:47:15.473Z INFO Registered the agent; status is now enabled
+2026-12-22T04:47:15.497Z INFO Sparkle: appcast loaded, 1 item(s)
+2026-12-22T04:47:15.497Z INFO Sparkle: update found, 0.2.91 (9002) at http://127.0.0.1:8123/Restorey-0.2.91.dmg
+2026-12-22T04:47:15.498Z INFO Sparkle: download started, 0.2.91 (9002)
+2026-12-22T04:47:15.522Z INFO Sparkle: download finished, 0.2.91 (9002)
+2026-12-22T04:47:15.522Z INFO Sparkle: extraction started, 0.2.91 (9002)
+2026-12-22T04:47:15.534Z INFO Sparkle: extraction step over, 0.2.91 (9002); copies in Sparkle's cache: none under /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle
+2026-12-22T04:47:16.319Z INFO Sparkle: 0.2.91 (9002) is staged and installs when Restorey quits; copies in Sparkle's cache: /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle/Installation/dzUYdg8AI/d8UwRgNWZ/Restorey.app
+2026-12-22T04:47:16.321Z INFO Sparkle: update cycle finished, no error
+2026-12-22T04:47:17.570Z INFO Agent health: enabled, 0.2.90 (9001) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.90 (9001), plist unchanged → none
+2026-12-22T04:53:16.948Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:53:16.971Z INFO App 0.2.91 (9002) started at /Applications/Restorey.app
+2026-12-22T04:53:16.973Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast.xml, automatic checks true, automatic downloads true
+2026-12-22T04:53:16.973Z INFO Sparkle: check started
+2026-12-22T04:53:17.011Z INFO Sparkle: appcast loaded, 1 item(s)
+2026-12-22T04:53:17.012Z INFO Sparkle: no update found: SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:53:17.012Z INFO Agent health: enabled, 0.2.91 (9002) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.91 (9002), plist unchanged → none
+2026-12-22T04:53:17.017Z ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:53:17.017Z INFO Sparkle: update cycle finished, SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:54:16.228Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:54:16.255Z INFO App 0.2.90 (9001) started at /Applications/Restorey.app
+2026-12-22T04:54:16.256Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast.xml, automatic checks true, automatic downloads true
+2026-12-22T04:54:16.257Z INFO Sparkle: check started
+2026-12-22T04:54:16.294Z INFO Agent health: enabled, 0.2.90 (9001) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.90 (9001), plist unchanged → none
+2026-12-22T04:54:16.296Z INFO Sparkle: appcast loaded, 1 item(s)
+2026-12-22T04:54:16.297Z INFO Sparkle: update found, 0.2.91 (9002) at http://127.0.0.1:8123/Restorey-0.2.91.dmg
+2026-12-22T04:54:16.297Z INFO Sparkle: download started, 0.2.91 (9002)
+2026-12-22T04:54:16.344Z INFO Sparkle: download finished, 0.2.91 (9002)
+2026-12-22T04:54:16.344Z INFO Sparkle: extraction started, 0.2.91 (9002)
+2026-12-22T04:54:16.358Z INFO Sparkle: extraction step over, 0.2.91 (9002); copies in Sparkle's cache: none under /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle
+2026-12-22T04:54:17.450Z INFO Sparkle: 0.2.91 (9002) is staged and installs when Restorey quits; copies in Sparkle's cache: /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle/Installation/kudFd1F19/qSQbghrnF/Restorey.app
+2026-12-22T04:54:17.451Z INFO Sparkle: SpikeInstallAfterSeconds is set: installing and relaunching in 90 s
+2026-12-22T04:55:50.219Z INFO Sparkle: installing and relaunching now
+2026-12-22T04:55:50.257Z INFO Sparkle: will install 0.2.91 (9002)
+2026-12-22T04:55:50.257Z INFO Sparkle: will relaunch Restorey
+2026-12-22T04:55:50.643Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:55:50.663Z INFO App 0.2.91 (9002) started at /Applications/Restorey.app
+2026-12-22T04:55:50.664Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast.xml, automatic checks true, automatic downloads true
+2026-12-22T04:55:50.664Z INFO Sparkle: check started
+2026-12-22T04:55:50.918Z INFO Sparkle: appcast loaded, 1 item(s)
+2026-12-22T04:55:50.920Z INFO Sparkle: no update found: SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:55:50.920Z ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:55:50.920Z INFO Sparkle: update cycle finished, SUSparkleErrorDomain 1001 "You’re up to date!"
+2026-12-22T04:55:52.824Z INFO Agent health: enabled, refused for its signature (its file was replaced while it runs), app 0.2.91 (9002), plist unchanged → waitForReplacedAgent
+2026-12-22T04:55:52.825Z INFO The agent's connection refuses it for its signature: an update replaced its file while it runs. Waiting for it to finish any restic step in flight and restart by itself; it is never re-registered automatically
+2026-12-22T04:56:03.444Z INFO Agent health: enabled, 0.2.91 (9002) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.91 (9002), plist unchanged → none
+2026-12-22T04:57:28.404Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:57:28.422Z INFO App 0.2.90 (9001) started at /Applications/Restorey.app
+2026-12-22T04:57:28.423Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast-wrongkey.xml, automatic checks true, automatic downloads true
+2026-12-22T04:57:28.424Z INFO Sparkle: check started
+2026-12-22T04:57:28.460Z ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 1000 "The update feed is improperly signed and could not be validated. Please try again later or contact the app developer." caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. Data of the appcast being checked is different than data that has been signed, or the public key and the private key are not from the same set. The downloaded appcast is likely not signed correctly because the file has the expected content length (1093 bytes) which matches the appcast item."
+2026-12-22T04:57:28.460Z INFO Sparkle: update cycle finished, SUSparkleErrorDomain 1000 "The update feed is improperly signed and could not be validated. Please try again later or contact the app developer." caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. Data of the appcast being checked is different than data that has been signed, or the public key and the private key are not from the same set. The downloaded appcast is likely not signed correctly because the file has the expected content length (1093 bytes) which matches the appcast item."
+2026-12-22T04:57:28.460Z INFO Agent health: enabled, 0.2.90 (9001) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.90 (9001), plist unchanged → none
+2026-12-22T04:57:53.587Z INFO The app's connection to the agent requires com.jaydenkerr.restorey.agent signed by its team
+2026-12-22T04:57:53.607Z INFO App 0.2.90 (9001) started at /Applications/Restorey.app
+2026-12-22T04:57:53.608Z INFO Sparkle: updater created, feed http://127.0.0.1:8123/appcast-altered.xml, automatic checks true, automatic downloads true
+2026-12-22T04:57:53.608Z INFO Sparkle: check started
+2026-12-22T04:57:53.629Z INFO Agent health: enabled, 0.2.90 (9001) at /Applications/Restorey.app/Contents/Helpers/RestoreyAgent.app/Contents/MacOS/RestoreyAgent, app 0.2.90 (9001), plist unchanged → none
+2026-12-22T04:57:53.643Z INFO Sparkle: appcast loaded, 1 item(s)
+2026-12-22T04:57:53.643Z INFO Sparkle: update found, 0.2.91 (9002) at http://127.0.0.1:8123/Restorey-0.2.91-altered.dmg
+2026-12-22T04:57:53.643Z INFO Sparkle: download started, 0.2.91 (9002)
+2026-12-22T04:57:53.688Z INFO Sparkle: download finished, 0.2.91 (9002)
+2026-12-22T04:57:53.688Z INFO Sparkle: extraction started, 0.2.91 (9002)
+2026-12-22T04:57:53.701Z INFO Sparkle: extraction step over, 0.2.91 (9002); copies in Sparkle's cache: none under /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle
+2026-12-22T04:57:53.838Z ERROR Sparkle: stopped with an error: SUSparkleErrorDomain 4005 "The update is improperly signed and could not be validated. Please try again later or contact the app developer." caused by SUSparkleErrorDomain 4005 "(Ed)DSA signature validation before unarchiving failed for update /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle/Installation/lIzSD7tZa/291350FE-B5D2-4117-A01A-78FD6AE7135C.2.91-altered.dmg" caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. Data of the update being checked is different than data that has been signed, or the public key and the private key are not from the same set. The downloaded update (291350FE-B5D2-4117-A01A-78FD6AE7135C.2.91-altered.dmg) is likely not signed correctly because the file has the expected content length (23094205 bytes) which matches the appcast item."
+2026-12-22T04:57:53.839Z INFO Sparkle: update cycle finished, SUSparkleErrorDomain 4005 "The update is improperly signed and could not be validated. Please try again later or contact the app developer." caused by SUSparkleErrorDomain 4005 "(Ed)DSA signature validation before unarchiving failed for update /Users/kerrj/Library/Caches/com.jaydenkerr.restorey/org.sparkle-project.Sparkle/Installation/lIzSD7tZa/291350FE-B5D2-4117-A01A-78FD6AE7135C.2.91-altered.dmg" caused by SUSparkleErrorDomain 3002 "EdDSA signature does not match. Data of the update being checked is different than data that has been signed, or the public key and the private key are not from the same set. The downloaded update (291350FE-B5D2-4117-A01A-78FD6AE7135C.2.91-altered.dmg) is likely not signed correctly because the file has the expected content length (23094205 bytes) which matches the appcast item."

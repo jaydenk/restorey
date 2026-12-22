@@ -1,6 +1,6 @@
 # The menu's lines while a backup runs: design
 
-22 Dec 2026. **Status: proposed, awaiting the owner's approval.** Roadmap: [0.3.0](../../roadmap-0.3.0.md), item 8.
+22 Dec 2026. **Status: approved by the owner on 22 Dec 2026**, with the four choices below as written. Roadmap: [0.3.0](../../roadmap-0.3.0.md), item 8.
 
 ## Why
 
@@ -64,7 +64,7 @@ old; measuring it more often is not part of this change.
 
 ## Choices made by Claude, for the owner to change
 
-The owner was asked about these on 22 Dec 2026 and had not answered when this was written:
+The owner approved the design with these on 22 Dec 2026:
 
 1. The time left stays, at the end of line 2. The menu gets wider.
 2. The repository's size moves to the Overview; it is not removed.

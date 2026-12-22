@@ -1,0 +1,46 @@
+2026-12-22T04:47:15.686Z INFO Agent started, label com.jaydenkerr.restorey.agent, pid 70560
+2026-12-22T04:47:15.718Z INFO Listening on com.jaydenkerr.restorey.agent for com.jaydenkerr.restorey
+2026-12-22T04:47:15.719Z INFO Listening on com.jaydenkerr.restorey.agent.helper for com.jaydenkerr.restorey.agent in helper mode
+2026-12-22T04:47:15.721Z INFO Recovery finished; the runner is accepting runs
+2026-12-22T04:47:15.721Z INFO Scheduler started: checking when each plan falls due, and at least every minute
+2026-12-22T04:47:17.566Z INFO Accepted an app connection from pid 70555
+2026-12-22T04:52:41.525Z INFO App connection from pid 70555 closed
+2026-12-22T04:52:44.667Z INFO This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+2026-12-22T04:52:44.667Z INFO Exiting so launchd starts the agent's replaced executable
+2026-12-22T04:52:45.614Z INFO Agent started, label com.jaydenkerr.restorey.agent, pid 71054
+2026-12-22T04:52:45.636Z INFO Listening on com.jaydenkerr.restorey.agent for com.jaydenkerr.restorey
+2026-12-22T04:52:45.637Z INFO Listening on com.jaydenkerr.restorey.agent.helper for com.jaydenkerr.restorey.agent in helper mode
+2026-12-22T04:52:45.639Z INFO Recovery finished; the runner is accepting runs
+2026-12-22T04:52:45.639Z INFO Scheduler started: checking when each plan falls due, and at least every minute
+2026-12-22T04:53:17.003Z INFO Accepted an app connection from pid 71301
+2026-12-22T04:53:46.764Z INFO App connection from pid 71301 closed
+2026-12-22T04:53:53.769Z INFO This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+2026-12-22T04:53:53.770Z INFO Exiting so launchd starts the agent's replaced executable
+2026-12-22T04:53:55.030Z INFO Agent started, label com.jaydenkerr.restorey.agent, pid 71412
+2026-12-22T04:53:55.060Z INFO Listening on com.jaydenkerr.restorey.agent for com.jaydenkerr.restorey
+2026-12-22T04:53:55.061Z INFO Listening on com.jaydenkerr.restorey.agent.helper for com.jaydenkerr.restorey.agent in helper mode
+2026-12-22T04:53:55.062Z INFO Recovery finished; the runner is accepting runs
+2026-12-22T04:53:55.063Z INFO Scheduler started: checking when each plan falls due, and at least every minute
+2026-12-22T04:54:16.289Z INFO Accepted an app connection from pid 71445
+2026-12-22T04:55:50.264Z INFO App connection from pid 71445 closed
+2026-12-22T04:55:50.680Z INFO Accepted an app connection from pid 71915
+2026-12-22T04:55:55.165Z INFO This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+2026-12-22T04:55:55.165Z INFO Exiting so launchd starts the agent's replaced executable
+2026-12-22T04:55:55.978Z INFO Agent started, label com.jaydenkerr.restorey.agent, pid 72002
+2026-12-22T04:55:55.995Z INFO Listening on com.jaydenkerr.restorey.agent for com.jaydenkerr.restorey
+2026-12-22T04:55:55.995Z INFO Listening on com.jaydenkerr.restorey.agent.helper for com.jaydenkerr.restorey.agent in helper mode
+2026-12-22T04:55:55.997Z INFO Recovery finished; the runner is accepting runs
+2026-12-22T04:55:55.997Z INFO Scheduler started: checking when each plan falls due, and at least every minute
+2026-12-22T04:55:56.854Z INFO Accepted an app connection from pid 71915
+2026-12-22T04:56:59.457Z INFO App connection from pid 71915 closed
+2026-12-22T04:57:04.281Z INFO This agent's executable was replaced by an update: finishing the restic step in progress, then exiting so launchd starts the new one
+2026-12-22T04:57:04.281Z INFO Exiting so launchd starts the agent's replaced executable
+2026-12-22T04:57:12.906Z INFO Agent started, label com.jaydenkerr.restorey.agent, pid 72328
+2026-12-22T04:57:12.926Z INFO Listening on com.jaydenkerr.restorey.agent for com.jaydenkerr.restorey
+2026-12-22T04:57:12.926Z INFO Listening on com.jaydenkerr.restorey.agent.helper for com.jaydenkerr.restorey.agent in helper mode
+2026-12-22T04:57:12.931Z INFO Recovery finished; the runner is accepting runs
+2026-12-22T04:57:12.931Z INFO Scheduler started: checking when each plan falls due, and at least every minute
+2026-12-22T04:57:28.454Z INFO Accepted an app connection from pid 72361
+2026-12-22T04:57:43.309Z INFO App connection from pid 72361 closed
+2026-12-22T04:57:53.625Z INFO Accepted an app connection from pid 72428
+2026-12-22T04:58:13.507Z INFO App connection from pid 72428 closed
