@@ -178,8 +178,8 @@ A dry run can only run from `main`, because the `release` environment admits onl
 ### If a dry run fails
 
 The step that failed and its message say where to look. The first two failures are expected possibilities on a new
-runner, each with a known fix in `.github/scripts/signing-material.sh`; the other two are the runner's, not the
-build's:
+runner, each with a known fix in `.github/scripts/signing-material.sh`; the next two are the runner's, not the
+build's, and the last can be either:
 
 - **"Check the signing credentials" reports 0 valid identities.** The runner lacks Apple's Developer ID G2
   intermediate certificate, so the imported certificate doesn't chain to a trusted root. Download `DeveloperIDG2CA.cer`
@@ -196,6 +196,9 @@ build's:
   deliberate follow-up change through a pull request with its own test, not an ad hoc edit to get a run through.
 - **The DMG can't be attached on the runner** ("couldn't mount … read-only"). Disk images have failed on this runner
   before (the note in `.github/workflows/ci.yml` about the disk image that vanished mid-test). Run the job again.
+- **The CI checks stop with "CI checks still running after 38 minutes, in step …".** A test or a build hung, and the
+  watchdog in `scripts/ci.sh` stopped it (exit status 124; README, "Building from source"). The message names the step.
+  This workflow doesn't keep `build/hang/`, which says where in the step; the CI workflow does, as `ci-logs`.
 
 Change it through a pull request, as for any change to the pipeline, then run the dry run again.
 

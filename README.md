@@ -277,6 +277,22 @@ against its published SHA-256).
    scripts/ci.sh
    ```
 
+   A run still going after 38 minutes is taken to be hung (healthy ones take 24 to 27 on GitHub's runner). A watchdog
+   (`scripts/lib/ci-watchdog.sh`) then writes where it was stuck to `build/hang/`, stops everything the script started
+   and makes it exit with status 124. `build/hang/` holds:
+
+   - `summary.txt`: the step, how long it had run, the load average and the free memory;
+   - `processes.txt`: the processes the script had running;
+   - `sample-<pid>-<name>.txt`: what each thread was doing, for up to eight test, build and restic processes;
+   - `last-lines-<log>`: the last 200 lines of the step's log.
+
+   When a run on GitHub fails, that folder and the logs in `build/` are kept for 14 days as the run's `ci-logs`
+   artefact. On a slower Mac, set a longer limit in seconds:
+
+   ```sh
+   RESTOREY_CI_DEADLINE_SECONDS=5400 scripts/ci.sh
+   ```
+
    GitHub's runners have few cores, so Swift concurrency's thread pool (one thread per core) and GCD's global
    queues fill up there long before they do on a desktop Mac. Neither the code nor the tests may block a Swift
    concurrency thread (a semaphore wait, `waitUntilExit`, a synchronous call that can hang): blocking work runs
